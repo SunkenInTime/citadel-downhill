@@ -15,7 +15,7 @@ import { L, S, sstep, sstep5 } from './stamps';
 import { type TrackSpine, type TerrainComposer, type Weave, weaveAt } from './spline';
 import { buildGate, buildRamp, buildAqueduct, buildParapet, buildWall, buildCliff, arcRings, gatePillars } from './placement';
 import { bankStamps } from './wallBank';
-import { WALL_X, WALKWAY_H, WALK_STONE } from './types';
+import { WALL_X, WALKWAY_H } from './types';
 import { hash2 } from '../core/rng';
 import { clamp } from '../core/math';
 import { PHYS } from '../config/tuning';
@@ -683,7 +683,8 @@ export function rampartLeap(ctx: LevelCtx, z: number, o: { gap: number; name?: s
   const sp = ctx.spine;
   const x = sp.wallX(z) + 3.6;
   const slope = (sp.y(z - 18) - sp.y(z)) / 18;
-  buildRamp(ctx.c, x, z, 0, { sx: 0.6, y: sp.y(z) + WALK_STONE - 0.02, slope, name: o.name ?? 'The Leap' });
+  // its toe sits flush on the wall-walk's paving slab
+  buildRamp(ctx.c, x, z, 0, { sx: 0.6, y: sp.y(z) + WALKWAY_H - 0.02, slope, name: o.name ?? 'The Leap' });
   const zTop = z - 22, zBot = zTop - o.gap;
   const zm = (zTop + zBot) / 2;
   // the flight line along the battlements stands clear: no turret between the lip and the landing

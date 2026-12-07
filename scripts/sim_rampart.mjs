@@ -64,6 +64,15 @@ try {
     return { gap: best, who };
   };
 
+  /** The collider's stone radius over a rider's height (its measured profile when it has one, as Course.collide reads it). */
+  const drumR = (c, y) => {
+    if (!c.prof) return c.r;
+    const at = (h) => { const p = c.prof; if (h <= p[0][0]) return p[0][1]; for (let i = 1; i < p.length; i++) if (h <= p[i][0]) return p[i - 1][1] + (p[i][1] - p[i - 1][1]) * (h - p[i - 1][0]) / (p[i][0] - p[i - 1][0]); return p[p.length - 1][1]; };
+    const a = y - c.foot, b = a + 1.6;
+    let m = Math.max(at(a), at(b));
+    for (const [h, r] of c.prof) if (h > a && h < b) m = Math.max(m, r);
+    return m;
+  };
   const run = (label, init, input, seconds) => {
     const ev = new EventBus();
     const log = [];
@@ -86,7 +95,7 @@ try {
       if (s.mode === 'air' || s.mode === 'ground') {
         for (const c of course.colliders) {
           if (c.name !== 'turret' || Math.abs(c.z - s.z) > 12 || s.y > c.y1 - 0.15 || s.y + 1.6 < c.y0) continue;
-          minCollider = Math.min(minCollider, Math.hypot(s.x - c.x, s.z - c.z) - c.r - 0.35);
+          minCollider = Math.min(minCollider, Math.hypot(s.x - c.x, s.z - c.z) - drumR(c, s.y) - 0.35);
         }
       }
       if (s.mode === 'grind') grindDist += Math.abs(z0 - s.z);

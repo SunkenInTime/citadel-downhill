@@ -22,7 +22,7 @@ export const ASSET_FALLBACK: Partial<Record<AssetId, AssetId>> = {
   wallB: 'wall', wallC: 'wall', turretLB: 'turretL', cliffB: 'cliffA', cliffButtress: 'cliffA', cliffA: 'cliff',
 };
 
-/** Nominal envelopes of the cliff pieces (depth x, crown y, skirt below origin, width z). */
+/** Nominal envelopes of the cliff pieces (depth x, crown y, skirt below origin, width z). Their rock faces are in cliffFace.ts. */
 export const CLIFF_KIT: Partial<Record<AssetId, { depth: number; height: number; skirt: number; width: number }>> = {
   cliff: { depth: 60, height: 240, skirt: 0, width: 80 },
   cliffA: { depth: 75, height: 260, skirt: 15, width: 90 },
@@ -44,6 +44,8 @@ export interface Placement {
   castShadow: boolean;
   /** Zone 5 alabaster re-shade of kit pieces. */
   alabaster: boolean;
+  /** The ninety-degree bay that turns a wall head's corner (it carries its own box collider, not the wall-walk). */
+  corner?: boolean;
 }
 
 export interface Rail {
@@ -80,10 +82,13 @@ export interface Deck {
 }
 
 export interface Collider {
-  kind: 'cyl' | 'box';
+  /** cyl: drum round (x, z). box: centred box turned by rot. rock: a cliff piece, see `rock`. */
+  kind: 'cyl' | 'box' | 'rock';
   x: number;
   z: number;
+  /** cyl: nominal radius (what the ride logic plans round); the stone itself is `prof` when given. */
   r: number;
+  /** box: half extents. rock: depth into the hill from the origin plane (x) and half its width (z). */
   halfX: number;
   halfZ: number;
   cos: number;
@@ -92,6 +97,42 @@ export interface Collider {
   y1: number;
   thread: boolean;
   name: string;
+  /**
+   * cyl: the stone's radius by height, [metres above `foot`, radius] pairs (world metres, sorted).
+   * A rider meets the proudest stone over their own height, and the drum's top (y1) carries one.
+   */
+  prof?: readonly (readonly [number, number])[];
+  foot?: number;
+  /** box: y0 / y1 hold at the centre and rise by `shear` per metre of local -Z (a sloped deck's parapet). */
+  shear?: number;
+  /**
+   * cyl: a turret's recessed roof deck (world y) inside its crenellated parapet ring, whose inner
+   * face stands `roofR` from the axis: the deck carries a rider, the ring stands round them.
+   */
+  roof?: number;
+  roofR?: number;
+  /** rock: the cliff piece as placed (Course.reindex builds these from the placements). */
+  rock?: RockPiece;
+}
+
+/** A cliff piece's measured face (cliffFace.ts) and the placement that sets it in the world. */
+export interface RockPiece {
+  /** The proudest rock, piece-frame x (unscaled), slice-major [slice * CLIFF_FACE_BANDS + band]. */
+  face: Float32Array;
+  slices: number;
+  sx: number; sy: number; sz: number;
+  /** The piece's origin height and its shear (dy per metre of local -Z). */
+  y: number;
+  shear: number;
+}
+
+/** A straight 24 m wall bay as placed (asset `wall` / `wallB` / `wallC`), indexed for the wall-walk. */
+export interface WallBay {
+  x: number; y: number; z: number;
+  cos: number; sin: number;
+  /** Run along local -Z (m) and vertical shear (dy per metre of it). */
+  len: number;
+  shear: number;
 }
 
 export interface Gate {
@@ -147,9 +188,20 @@ export interface ShadowCaster {
 
 export const WALL_X = 30;
 export const WALL_THICK = 6;
+/** Top of the wall-walk's paving slab (the kit's Fortress_TrimLight slab, piece x 0.47..6.00): what the wheels roll on. */
 export const WALKWAY_H = 12.69;
-/** Top of the wall-walk's paving inside the wall body (the kit's ashlar floor, below the coping trim). */
+/** The ashlar floor under that slab (the terrace floor below is set from it). */
 export const WALK_STONE = 12.43;
+/**
+ * The wall bay's section in its own frame (x across from the meadow face line, y above its foot),
+ * measured off fortress_wall_bay*.glb: the paving slab, the front breastwork and merlons, the rear curb.
+ */
+export const BAY = {
+  slabX: [0.47, 6.0] as const,
+  merlonX: [0.53, 1.18] as const,
+  curbX: [5.44, 5.93] as const,
+  curbTop: 13.15,
+} as const;
 /**
  * The terrace heightfield behind the coping is held this far below the walk's paving inside the wall
  * footprint, so terrain triangles never lie coplanar with (and z-fight against) the wall crest.

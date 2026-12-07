@@ -15,6 +15,29 @@ export const WATCH_OUT = 1.15;
 export const RETURN_LEN = 14;
 /** How far a large turret's splayed foot reaches below its origin, less a working margin (m). */
 const TURRET_REACH = 1.9;
+/**
+ * The turrets' stone radius by height, [m above the piece origin, radius] in the piece's own units,
+ * measured off fortress_turret_large(_b).glb and fortress_turret_small.glb (masonry only). The
+ * splayed aprons below them lie under the wall-foot bank (world/wallBank), which meets the drum at
+ * the first radius. Large: shaft tapering 4.4 -> 4.1 past the wall-walk, then the corbel courses
+ * step out (4.39 m at 14, 5.27 at 14.5, the 5.55 m crown at 15.5). Watch: plinth ring to 3 m, a
+ * 1.9-2.0 m shaft, corbelled out to the 2.4 m crown by 12.5 m.
+ */
+const TURRET_L_PROF: readonly (readonly [number, number])[] = [
+  [0, 4.47], [3, 4.39], [7, 4.24], [10, 4.15], [13, 4.09], [13.49, 4.09], [13.5, 4.2], [13.99, 4.2], [14, 4.39], [14.49, 4.39],
+  [14.5, 5.27], [15.49, 5.27], [15.5, 5.55], [18, 5.55],
+];
+const TURRET_S_PROF: readonly (readonly [number, number])[] = [
+  [1, 2.0], [1.5, 2.86], [2.99, 2.86], [3, 2.0], [11, 1.92], [11.5, 1.97], [12, 2.3], [12.5, 2.4], [14, 2.4],
+];
+/**
+ * The roof deck inside each turret's crenellated parapet: [its height, the ring's inner radius], in
+ * piece units off the same GLBs (large: the deck at 16.96 under merlons to 18; watch: 13.14 under 14).
+ */
+const TURRET_L_ROOF = [16.96, 4.86] as const;
+const TURRET_S_ROOF = [13.14, 1.71] as const;
+const scaleProf = (p: readonly (readonly [number, number])[], sy: number, sr: number) =>
+  p.map(([h, r]) => [h * sy, r * sr] as const);
 /** Lowest meadow-side ground in rings round a footing (the terrace behind the face is ignored). */
 function meadowFloor(c: Course, x: number, z: number, r: number) {
   let m = Infinity;
@@ -65,10 +88,10 @@ function ensureCCW(p: number[]) {
   return p;
 }
 
-export function collider(c: Course, o: Partial<Collider> & { kind: 'cyl' | 'box'; x: number; z: number; y0: number; y1: number }): Collider {
-  const rot = (o as { rot?: number }).rot ?? 0;
+export function collider(c: Course, o: Partial<Collider> & { kind: Collider['kind']; x: number; z: number; y0: number; y1: number; rot?: number }): Collider {
+  const { rot = 0, ...rest } = o;
   const col: Collider = {
-    r: 0, halfX: 0, halfZ: 0, cos: Math.cos(rot), sin: Math.sin(rot), thread: false, name: '', ...o,
+    r: 0, halfX: 0, halfZ: 0, cos: Math.cos(rot), sin: Math.sin(rot), thread: false, name: '', ...rest,
   };
   c.colliders.push(col);
   return col;
@@ -111,6 +134,8 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
   let lastBay = -1, largeCount = 0;
   c.walls.push({ zTop, zBot: zTop - bays * 24 });
   const turretZ: { z: number; r: number }[] = [];
+  /** Each bay's chord (its ends' x and foot height), for the merlon rails to sit on the stone as built. */
+  const chords: { z0: number; x0: number; x1: number; y0: number; y1: number }[] = [];
   const wx = c.wallX;
   if (opts.returnWall) {
     // The hill uphill of the wall climbs to the terrace's height over RETURN_LEN metres from the
@@ -119,7 +144,7 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     // and stands a hand in front of its end, so no two faces are coplanar.
     const y = base(zTop) - 0.2;
     const wxTop = wx(zTop);
-    place(c, 'wallB', wxTop + 1 + RETURN_LEN, y, zTop + 0.15, { rotY: Math.PI / 2, sz: RETURN_LEN / 24, alabaster: !!opts.alabaster });
+    place(c, 'wallB', wxTop + 1 + RETURN_LEN, y, zTop + 0.15, { rotY: Math.PI / 2, sz: RETURN_LEN / 24, alabaster: !!opts.alabaster, corner: true });
     const cx = wxTop + 1 + RETURN_LEN / 2;
     collider(c, { kind: 'box', x: cx, z: zTop - 2.85, halfX: RETURN_LEN / 2, halfZ: 3.1, y0: y - 2, y1: y + MERLON_H, thread: false, name: 'wall' });
     c.casters.push(boxCaster(cx, zTop - 2.85, RETURN_LEN / 2, 3, 0, y - 2, y + MERLON_H - 1));
@@ -133,6 +158,7 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     const rotY = Math.abs(dx) < 1e-6 ? 0 : Math.atan2(-dx, -dz);
     const co = Math.cos(rotY), si = Math.sin(rotY);
     const shear = (y1 - y0) / segLen; // dy per metre of local -Z
+    chords.push({ z0, x0, x1, y0, y1 });
     // three authored bays, shuffled by world position and never the same one twice running
     let pick = Math.floor(hash2(Math.round(z0 / 24), 11, 5) * 3);
     if (pick === lastBay) pick = (pick + 1 + Math.floor(hash2(Math.round(z0 / 24), 29, 5) * 2)) % 3;
@@ -168,7 +194,8 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
       // TURRET_REACH below its origin) meets the lowest ground round it
       const yb = Math.min(base(zt) - 0.2, meadowFloor(c, tx, tz, 6.2 * girth) + TURRET_REACH);
       pieces.push(place(c, largeCount++ % 2 ? 'turretLB' : 'turretL', tx, yb, tz, { rotY: rnd() * Math.PI * 2, sx: girth, sz: girth, sy: tall, alabaster: !!opts.alabaster }));
-      collider(c, { kind: 'cyl', x: tx, z: tz, r: 4.5 * girth, y0: yb - 2, y1: yb + 18 * tall, thread: true, name: 'turret' });
+      collider(c, { kind: 'cyl', x: tx, z: tz, r: 4.5 * girth, y0: yb - 2, y1: yb + 18 * tall, thread: true, name: 'turret', prof: scaleProf(TURRET_L_PROF, tall, girth), foot: yb,
+        roof: yb + TURRET_L_ROOF[0] * tall, roofR: TURRET_L_ROOF[1] * girth });
       c.casters.push(cylCaster(tx, tz, 4.5 * girth, yb - 2, yb + 18 * tall));
       turretZ.push({ z: zt, r: 5.2 * girth });
     } else if (joint % stride === 0) {
@@ -178,7 +205,8 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
       const r = 2.4 * s, off = r - WATCH_OUT;
       const cx = x0 + co * off, cz = z0 - si * off;
       pieces.push(place(c, 'turretS', cx, yb, cz, { rotY: rnd() * Math.PI * 2, sx: s, sz: s, alabaster: !!opts.alabaster }));
-      collider(c, { kind: 'cyl', x: cx, z: cz, r, y0: yb - 2, y1: yb + 14, thread: false, name: 'watch' });
+      collider(c, { kind: 'cyl', x: cx, z: cz, r, y0: yb - 2, y1: yb + 14, thread: false, name: 'watch', prof: scaleProf(TURRET_S_PROF, 1, s), foot: yb,
+        roof: yb + TURRET_S_ROOF[0], roofR: TURRET_S_ROOF[1] * s });
       c.casters.push(cylCaster(cx, cz, r, yb - 2, yb + 14));
     }
   }
@@ -192,15 +220,28 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     segStart = Math.min(segStart, t.z - t.r);
   }
   if (segStart - 4 > zEnd) segs.push([segStart, zEnd]);
+  // The rail rides the merlons' outer edge (bay frame x 0.55) on each bay's own chord and shear, so
+  // on a curving wall it never floats off the stone between bay joints.
+  const onChord = (z: number, pts: number[]) => {
+    const i = Math.min(chords.length - 1, Math.max(0, Math.floor((zTop - z) / 24 + 1e-9)));
+    const k = chords[i];
+    const t = (k.z0 - z) / 24;
+    const dx = k.x1 - k.x0, len = Math.hypot(dx, 24);
+    // the bay's local +x (across, into the wall) is (24, dx) / len in world x, z
+    pts.push(k.x0 + dx * t + (0.55 * 24) / len, k.y0 + (k.y1 - k.y0) * t + MERLON_H, z + (0.55 * dx) / len);
+  };
   for (const [a, b] of segs) {
     const pts: number[] = [];
-    const n = Math.max(2, Math.ceil((a - b) / 6) + 1);
-    for (let k = 0; k < n; k++) {
-      const z = a + ((b - a) * k) / (n - 1);
-      const ws = c.wallSlope(z);
-      const inv = ws === 0 ? 1 : 1 / Math.hypot(1, ws);
-      pts.push(wx(z) + 0.55 * inv, base(z) + MERLON_H, z - 0.55 * ws * inv);
+    // samples at every bay joint between the ends, and no more than 6 m apart between them
+    const zs = [a];
+    for (let j = Math.ceil((zTop - a) / 24 + 1e-6); zTop - j * 24 > b; j++) zs.push(zTop - j * 24);
+    zs.push(b);
+    for (let q = 0; q < zs.length - 1; q++) {
+      const n = Math.max(1, Math.ceil((zs[q] - zs[q + 1]) / 6));
+      for (let k = 0; k < n; k++) onChord(zs[q] + ((zs[q + 1] - zs[q]) * k) / n, pts);
     }
+    // the far end belongs to the bay it lies in (a joint goes to the bay that starts there)
+    onChord(b, pts);
     c.rails.push(makeRail(c.rails.length, 'Rampart', pts, true));
   }
   return pieces;
@@ -308,6 +349,11 @@ export function buildAqueduct(c: Course, x: number, spans: [number, number][], d
     place(c, 'aqueduct', x, yc, zc, { sz: len / 36, shear: slope, alabaster: !!o.alabaster });
     c.decks.push({ kind: 'box', x, z: zc, rotY: 0, cos: 1, sin: 0, halfW: 4.5, len: len / 2, y0: yc, slope, rampH: 0, rampExp: 1, name });
     c.casters.push(boxCaster(x, zc, 4.5, len / 2, 0, yc - 2.2, yc + 0.75));
+    // the parapets along both deck edges (aqueduct_arch: 0.75 m of stone, ~0.6 m thick): a wall to
+    // ride against, topped a hair under the rail on their coping so a grind latches clean
+    for (const side of [-1, 1]) {
+      collider(c, { kind: 'box', x: x + side * 4.1, z: zc, halfX: 0.32, halfZ: len / 2, y0: yc - 0.2, y1: yc + 0.71, shear: slope, name: 'parapet' });
+    }
     for (const pz of [za - 1.6, zb + 1.6]) {
       const py = deckY(pz);
       collider(c, { kind: 'box', x, z: pz, halfX: 4.5, halfZ: 1.6, y0: py - 40, y1: py - 2.0, thread: o.threadPiers ?? true, name: 'pier' });
@@ -333,7 +379,11 @@ export function buildParapet(c: Course, x: number, zTop: number, zBot: number, n
   c.rails.push(makeRail(c.rails.length, name, pts));
   const zc = (zTop + zBot) / 2;
   const ya = H(c, x, zTop), yb = H(c, x, zBot);
-  place(c, 'parapet', x, (ya + yb) / 2, zc, { sz: zTop - zBot, shear: (yb - ya) / (zTop - zBot) });
+  const shear = (yb - ya) / (zTop - zBot);
+  place(c, 'parapet', x, (ya + yb) / 2, zc, { sz: zTop - zBot, shear });
+  // the stone itself (0.6 x 0.75 m): topped a hair under the rail, so a grind latches clean and a
+  // rider who meets it side-on hops it or slides along it
+  collider(c, { kind: 'box', x, z: zc, halfX: 0.3, halfZ: (zTop - zBot) / 2, y0: (ya + yb) / 2 - 0.6, y1: (ya + yb) / 2 + 0.71, shear, name: 'parapet' });
 }
 
 /** Wind rings along a ballistic arc from a lip. */

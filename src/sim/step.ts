@@ -4,8 +4,8 @@ import {
 } from '../config/tuning';
 import type { EventBus } from '../core/events';
 import { clamp, dampRate, invLerp, lerp, smoothstep, wrapAngle } from '../core/math';
-import type { Course, GroundHit, RailHit, CollideHit } from '../world/Course';
-import { WALL_X, MERLON_H } from '../world/types';
+import { type Course, type GroundHit, type RailHit, type CollideHit, type BayHit, drumRadius } from '../world/Course';
+import { WALL_X, MERLON_H, WALKWAY_H, BAY, type Collider } from '../world/types';
 import { WATCH_OUT } from '../world/placement';
 import { grindLock, type InputFrame, type RiderState } from './RiderState';
 import { addFlow, bankLine, lineAction, lineTick, loseLine, updateLine } from './flow';
@@ -32,7 +32,13 @@ const hit: GroundHit = { h: 0, nx: 0, ny: 1, nz: 0, stone: false, deck: null, wa
 const hit2: GroundHit = { h: 0, nx: 0, ny: 1, nz: 0, stone: false, deck: null, walkway: false };
 const rh: RailHit = { rail: null!, seg: 0, s: 0, dist: 0, px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 };
 const ch: CollideHit = { hit: false, nx: 0, nz: 0, depth: 0, collider: null, wall: false };
+const bayHit: BayHit = { bay: null, lx: 0, f: 0, foot: 0 };
 const threadCooldown = new Map<object, number>();
+/** The most a bike scraping along a wall leans toward it (rad). */
+const WALL_SCRAPE_LEAN = 0.12;
+/** Stone this close to the rider's body (m) limits the lean toward it: tan(lean) <= gap / LEAN_ARM. */
+const LEAN_REACH = 0.8, LEAN_ARM = 1.3;
+const ch2: CollideHit = { hit: false, nx: 0, nz: 0, depth: 0, collider: null, wall: false };
 
 const fwdX = (h: number) => -Math.sin(h);
 const fwdZ = (h: number) => -Math.cos(h);
@@ -533,7 +539,8 @@ function hop(s: RiderState, ctx: SimContext, kind: 'light' | 'release', charge: 
   const wsHop = course.wallSlope(s.z);
   const invHop = wsHop === 0 ? 1 : 1 / Math.hypot(1, wsHop);
   const vInHop = s.vx * invHop - s.vz * wsHop * invHop;
-  const wallHop = kind === 'light' && (s.steerCmd > 0.25 || vInHop > 2.5) && s.speed >= WALL.entrySpeed && (wxHop - s.x) * invHop < WALL.hopReach && s.x < wxHop
+  // (on the sediment bank the rider can stand a little behind the wall line, against the battered plinth)
+  const wallHop = kind === 'light' && (s.steerCmd > 0.25 || vInHop > 2.5) && s.speed >= WALL.entrySpeed && (wxHop - s.x) * invHop < WALL.hopReach && (s.x - wxHop) * invHop < 0.9
     && course.wallAt(s.z) && course.wallAt(s.z - 6);
   if (wallHop) {
     const rise = course.wallBase(s.z) + WALL.entryMin + WALL.hopClear - s.y;
@@ -917,7 +924,12 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
   s.speed = Math.max(0, speed);
   if (vt > 0.5) s.heading = Math.atan2(-tx, -tz);
   // crowned onto the wall-walk: the bike straightens down it rather than running off its back edge
-  if (g.walkway && s.crownT < 2) { s.heading = tz <= 0 ? 0 : Math.PI; s.steerCmd = 0; }
+  // (along the wall's own line: on a curving Endless wall that is not world -Z)
+  if (g.walkway && s.crownT < 2) {
+    const along = Math.atan(ctx.course.wallSlope(s.z));
+    s.heading = -tx * Math.sin(along) - tz * Math.cos(along) >= 0 ? along : wrapAngle(along + Math.PI);
+    s.steerCmd = 0;
+  }
   s.pitch = surfPitch;
   s.diving = false;
   s.softLand = false;
@@ -945,6 +957,76 @@ const repeatWorth = (s: RiderState, kind: string, value: number) =>
  * off that side. E kicks the frame across the coping (Smith / Feeble: more score, livelier), Shift
  * tucks and drives the bike down the rail, F hops and re-centres, Space pops off.
  */
+const walkV: [number, number, number] = [0, 0, 0];
+const near: Collider[] = [];
+
+/**
+ * Seconds from leaving a rail at `vy0` (m/s, absolute) until the bike is `drop` m below the rail's
+ * own line, which falls at `vr` m/s (the rail's slope at the bike's speed), as the walk under it does.
+ */
+function dropTime(vy0: number, vr: number, drop: number) {
+  const gR = PHYS.gravRise, gF = PHYS.gravFall;
+  let t = 0, h = 0;
+  if (vy0 > 0) { t = vy0 / gR; h = vy0 * t - 0.5 * gR * t * t - vr * t; }
+  const w = Math.min(vy0, 0) - vr; // rising (+) or sinking against the rail's line as the fall starts
+  return t + (w + Math.sqrt(w * w + 2 * gF * Math.max(0, h + drop))) / gF;
+}
+
+/**
+ * Off the merlons onto the wall-walk past a large turret, into `out` (vx, vy, vz): the bike touches
+ * down `dropTime` later, a run of `v` on, in the lane between the drum's shaft and the rear curb
+ * (the corbelled crown overhangs it, but above a rider down on the paving). False with no bay there.
+ */
+function walkOff(s: RiderState, course: Course, c: Collider, v: number, ux: number, uz: number, vr: number, up: number, out: [number, number, number]) {
+  if (!course.bayAt(c.x, c.z, bayHit)) return false;
+  const shaft = drumRadius(c, bayHit.foot + WALKWAY_H);
+  const lo = bayHit.lx + shaft + 0.35 + 0.1, hi = BAY.curbX[0] - 0.35 - 0.05;
+  const lx = lo < hi ? (lo + hi) / 2 : hi;
+  const tf = dropTime(vr + up, vr, MERLON_H - WALKWAY_H);
+  const gx = s.x + ux * v * tf, gz = s.z + uz * v * tf;
+  if (!course.bayAt(gx, gz, bayHit)) return false;
+  const b = bayHit.bay!;
+  out[0] = (b.x + lx * b.cos - bayHit.f * b.sin - s.x) / tf;
+  out[2] = (b.z - lx * b.sin - bayHit.f * b.cos - s.z) / tf;
+  out[1] = vr + up;
+  return true;
+}
+
+/**
+ * Whether a slip off the merlons at (vx, vy, vz) drops clear of every turret drum: its flight down,
+ * and a moment's run on from where it lands.
+ */
+function slipClear(s: RiderState, course: Course, vx: number, vy: number, vz: number, vr: number) {
+  const T = 1.2, dt = 0.04, reach = Math.hypot(vx, vz) * T + 8;
+  near.length = 0;
+  for (const c of course.colliders) {
+    if ((c.name === 'turret' || c.name === 'watch') && Math.abs(c.z - s.z) < reach && Math.abs(c.x - s.x) < reach) near.push(c);
+  }
+  if (!near.length) return true;
+  let x = s.x, y = s.y, z = s.z, w = vy, landed = -1;
+  for (let t = dt; t <= T; t += dt) {
+    x += vx * dt; z += vz * dt;
+    if (landed < 0) {
+      w -= (w > 0 ? PHYS.gravRise : PHYS.gravFall) * dt;
+      y += w * dt;
+      // (down onto the paving or the meadow, not the merlons it leaves from: the rail's line falls at vr)
+      const g = course.groundAt(x, z, y + 0.4, hit2).h;
+      if (y <= g && g < s.y + vr * t - 0.5) { y = g; landed = t; }
+    } else {
+      if (t - landed > 0.3) break;
+      y = course.groundAt(x, z, y + 0.4, hit2).h;
+    }
+    for (let i = 0; i < near.length; i++) {
+      const c = near[i];
+      if (y > c.y1 - 0.15 || y + 1.6 < c.y0) continue;
+      const R = drumRadius(c, y) + 0.35 + 0.1;
+      const dx = x - c.x, dz = z - c.z;
+      if (dx * dx + dz * dz < R * R) return false;
+    }
+  }
+  return true;
+}
+
 function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   const ev = ctx.ev;
   const course = ctx.course;
@@ -1087,26 +1169,37 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
     // slip waits the moment it takes to be past it (dropping onto its drum is the same bail).
     // Nor does it slip in the last second of a rail: what lies past a rail's end (an aqueduct's
     // gap) is met off the end of the rail, with the pop still in hand, not from the deck beside it.
-    let toWalk = false, wait = remaining < s.speed * GRIND.tipEndLook;
+    let toWalk: Collider | null = null, wait = remaining < s.speed * GRIND.tipEndLook;
+    const vr = rh.ty * dir * v;
+    // right of travel is (-tz, tx)
+    let vx = tx * v - tz * side * GRIND.tipOut, vz = tz * v + tx * side * GRIND.tipOut, vy = vr + GRIND.tipUp;
     if (r.merlon) {
-      const along = Math.sign(rh.tz * dir) || -1;
+      const ul = Math.hypot(tx, tz) || 1, ux = tx / ul, uz = tz / ul;
       for (const c of course.colliders) {
-        if (c.name !== 'turret' && c.name !== 'watch') continue;
-        const ahead = (c.z - s.z) * along;
-        if (Math.abs(c.x - s.x) > c.r + 2.5) continue;
+        if (c.name !== 'turret') continue;
+        const ahead = (c.x - s.x) * ux + (c.z - s.z) * uz;
+        if (Math.abs((c.z - s.z) * ux - (c.x - s.x) * uz) > c.r + 2.5) continue;
         // (the drop is still to come: a drum whose top is below the rail here may not be by the time the bike reaches it)
-        if (c.name === 'turret') { if (ahead > 0 && ahead <= c.r + s.speed * GRIND.tipTurretLook) toWalk = true; }
-        else if (ahead > -(c.r + 0.6) && ahead < c.r + s.speed * GRIND.tipWatchLook) wait = true;
+        if (ahead > 0 && ahead <= c.r + s.speed * GRIND.tipTurretLook) toWalk = c;
       }
+      if (toWalk && walkOff(s, course, toWalk, v, ux, uz, vr, GRIND.walkUp, walkV)) { vx = walkV[0]; vy = walkV[1]; vz = walkV[2]; }
+      else if (toWalk) {
+        // (no bay under the turret: square into the wall at walkOut)
+        const ws = course.wallSlope(s.z), inv = 1 / Math.hypot(1, ws);
+        vx = tx * v + GRIND.walkOut * inv; vz = tz * v - GRIND.walkOut * ws * inv; vy = vr + GRIND.walkUp;
+      }
+      // every drum the slip would pass on its way down (a watch turret's crown under the rail, or
+      // the drum it stands against further down) is waited out: the bike stays on until it is past
+      // (dropping onto it, or glancing off it into the curb, is a bail)
+      else if (!slipClear(s, course, vx, vy, vz, vr)) wait = true;
     }
     if (!wait || toWalk) {
-      // right of travel is (-tz, tx)
-      if (toWalk) leave(GRIND.walkOut, rh.ty * dir * v + GRIND.walkUp, tz * v, false, false);
-      else leave(tx * v - tz * side * GRIND.tipOut, rh.ty * dir * v + GRIND.tipUp, tz * v + tx * side * GRIND.tipOut, false, false);
+      leave(vx, vy, vz, false, false);
       s.railLock = Math.max(s.railLock, GRIND.tipLock);
       s.immune = Math.max(s.immune, 0.6);
       s.softLand = true;
       s.lean = (toWalk ? 1 : side) * 0.25;
+      if (toWalk) s.crownT = 0;
       ev.emit({ type: 'callout', text: 'SLIPPED OFF' });
       return;
     }
@@ -1120,14 +1213,26 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   // behind the merlons, early enough to pass behind the turret (forgiving, like the wall ride's
   // kick-off from the face below).
   if (r.merlon) {
-    const along = Math.sign(rh.tz * dir) || -1;
-    const look = s.speed * GRIND.turretLook;
+    const v = s.speed, vr = rh.ty * dir * v;
+    const hx = rh.tx * dir, hz = rh.tz * dir, hl = Math.hypot(hx, hz) || 1, ux = hx / hl, uz = hz / hl;
+    // how long the drop to the paving takes (the rail and the walk fall together along the wall)
+    const tf = dropTime(vr + GRIND.walkUp, vr, MERLON_H - WALKWAY_H);
     for (const c of course.colliders) {
-      if (c.name !== 'turret') continue;
-      const ahead = (c.z - s.z) * along;
-      if (ahead <= 0 || ahead > c.r + look || s.y > c.y1 || Math.abs(c.x - s.x) > c.r + 1) continue;
-      const v = s.speed;
-      s.vx = GRIND.walkOut; s.vz = along * v; s.vy = GRIND.walkUp;
+      if (c.name !== 'turret' || s.y > c.y1) continue;
+      const ahead = (c.x - s.x) * ux + (c.z - s.z) * uz;
+      // Its corbelled crown overhangs the walk: the bike is down on the paving (its head under the
+      // corbels) a margin before the crown's reach, wherever across the walk the flight goes.
+      const crown = Math.max(drumRadius(c, s.y - (MERLON_H - WALKWAY_H)), drumRadius(c, s.y + 0.2));
+      if (ahead <= 0 || ahead > v * tf + crown + 0.35 + GRIND.stepOffMargin) continue;
+      if (Math.abs((c.z - s.z) * ux - (c.x - s.x) * uz) > crown + 1) continue;
+      if (walkOff(s, course, c, v, ux, uz, vr, GRIND.walkUp, walkV)) {
+        s.vx = walkV[0]; s.vy = walkV[1]; s.vz = walkV[2];
+      } else {
+        const ws = course.wallSlope(s.z), inv = 1 / Math.hypot(1, ws);
+        s.vx = ux * v + GRIND.walkOut * inv; s.vz = uz * v - GRIND.walkOut * ws * inv; s.vy = vr + GRIND.walkUp;
+      }
+      // it touches down along the walk's line, not angled at the curb
+      s.crownT = 0;
       s.mode = 'air';
       s.airT = 0; s.popped = false; s.coyote = 0;
       s.entrySpeed = v; s.takeoffZ = s.z; s.takeoffX = s.x; s.takeoffMode = 'grind';
@@ -1168,7 +1273,9 @@ function tryWall(s: RiderState, ctx: SimContext): boolean {
   const ws = course.wallSlope(s.z);
   const inv = ws === 0 ? 1 : 1 / Math.hypot(1, ws);
   const dist = (wx - s.x) * inv;
-  if (dist < -0.2 || dist > WALL.entryDist) return false;
+  // (the masonry stands up to ~1 m behind the wall line, so a hop that brushed the battered plinth
+  // can be that far in and still take the face)
+  if (dist < -1.1 || dist > WALL.entryDist) return false;
   const h = s.y - course.wallBase(s.z);
   if (h < WALL.entryMin || h > WALL.yMax + 2) return false;
   // a hop aimed at the wall is taken however it arrives (it may already have brushed the face)
@@ -1193,6 +1300,7 @@ function tryWall(s: RiderState, ctx: SimContext): boolean {
   s.speed = hs;
   s.vx = -ws * inv * hs;
   s.vz = -inv * hs;
+  s.heading = Math.atan(ws);
   s.squashV += 5;
   ctx.ev.emit({ type: 'wallStart' });
   ctx.ev.emit({ type: 'callout', text: 'WALL RIDE' });
@@ -1229,7 +1337,8 @@ function wall(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   s.z -= inv * s.speed * dt;
   s.y += s.vy * dt;
   s.vz = -inv * s.speed; s.vx = -ws * inv * s.speed;
-  s.heading = ws === 0 ? 0 : -Math.atan(ws);
+  // the heading of that velocity (atan2(-vx, -vz)): along the wall's own line
+  s.heading = ws === 0 ? 0 : Math.atan(ws);
   const base = wallFoot(course, s.z);
   let h = s.y - base;
   // the merlon tops are as high as the face goes
@@ -1291,9 +1400,12 @@ function wall(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   s.shake = Math.max(s.shake, 0.1);
   trickInput(s, inp);
 
+  // Off the face: along the wall at the bike's speed plus `vxOut` square to it (+ into the wall).
+  // The wall's normal is (inv, -ws * inv): on a curving wall a kick goes square off the stone.
   const leave = (vxOut: number, vyAdd: number) => {
     s.mode = 'air';
-    s.vx = vxOut; s.vy += vyAdd;
+    s.vx = -ws * inv * s.speed + vxOut * inv; s.vz = -inv * s.speed - vxOut * ws * inv;
+    s.vy += vyAdd;
     s.airT = 0; s.popped = true; s.coyote = 0;
     s.entrySpeed = s.speed;
     s.takeoffZ = s.z; s.takeoffX = s.x; s.takeoffMode = 'wall';
@@ -1312,7 +1424,8 @@ function wall(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
     if (s.vy > -0.5 && !blocked) {
       s.mode = 'air';
       s.y = base + top;
-      s.vx = WALL.crownIn; s.vy = WALL.crownUp;
+      s.vx = -ws * inv * s.speed + WALL.crownIn * inv; s.vz = -inv * s.speed - WALL.crownIn * ws * inv;
+      s.vy = WALL.crownUp;
       s.airT = 0; s.popped = true; s.coyote = 0;
       s.entrySpeed = s.speed;
       s.takeoffZ = s.z; s.takeoffX = s.x; s.takeoffMode = 'wall';
@@ -1333,7 +1446,6 @@ function wall(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   if (s.lightBuffer > 0 && s.wallT > 0.1) {
     s.lightBuffer = 0;
     s.speed += WALL.kickBoost;
-    s.vz = -s.speed;
     s.wallKickT = WALL.kickShow;
     s.squashV -= PHYS.suspPop * 0.8;
     leave(-WALL.kickOut, WALL.kickUp);
@@ -1382,6 +1494,19 @@ function bail(s: RiderState, ctx: SimContext, dt: number) {
   s.speed = Math.max(0, s.speed - 18 * dt);
   const fx = fwdX(s.heading), fz = fwdZ(s.heading);
   s.x += fx * s.speed * dt; s.z += fz * s.speed * dt;
+  // the tumble meets the same stone as the ride: it slides along a merlon or a drum, never through
+  // it (and never bails again: it is already a bail)
+  course.collide(s.x, s.y, s.z, 0.35, ch);
+  if (ch.hit) {
+    s.x += ch.nx * ch.depth; s.z += ch.nz * ch.depth;
+    // what was carrying it into the stone stops; what runs along it keeps going
+    const vn = fx * ch.nx + fz * ch.nz;
+    if (vn < 0) {
+      const ax = fx - ch.nx * vn, az = fz - ch.nz * vn, al = Math.hypot(ax, az);
+      s.speed *= al;
+      if (al > 1e-3) s.heading = Math.atan2(-ax, -az);
+    }
+  }
   course.groundAt(s.x, s.z, s.y + 0.5, hit);
   if (s.y > hit.h) { s.vy -= G * dt; s.y = Math.max(hit.h, s.y + s.vy * dt); } else s.y = hit.h;
   s.trick.roll = s.bailT * 9;
@@ -1488,24 +1613,43 @@ function collisions(s: RiderState, ctx: SimContext) {
   if (s.mode === 'grind' || s.mode === 'wall') return;
   const course = ctx.course;
   course.collide(s.x, s.y, s.z, 0.35, ch);
-  if (!ch.hit) return;
-  const vn = -(s.vx * ch.nx + s.vz * ch.nz);
-  // a hop aimed at the rampart may brush the wall or a watch turret's drum on its way onto the face
-  const seeking = s.wallSeek > 0 && (ch.wall || ch.collider?.name === 'watch');
-  if (vn > BAIL.headOnSpeed && s.immune <= 0 && !seeking) {
-    // glancing blows at speed along the wall are slides, not bails
-    const hs = Math.hypot(s.vx, s.vz) || 1;
-    if (vn / hs > 0.45) {
-      doBail(s, ctx, ch.wall ? 'wall' : ch.collider ? ch.collider.name : 'collide');
-      return;
+  if (ch.hit) {
+    const vn = -(s.vx * ch.nx + s.vz * ch.nz);
+    // a hop aimed at the rampart may brush the wall or a watch turret's drum on its way onto the face
+    const seeking = s.wallSeek > 0 && (ch.wall || ch.collider?.name === 'watch');
+    // (out of the stone either way: a bail tumbles on from its face, not from inside it)
+    s.x += ch.nx * ch.depth;
+    s.z += ch.nz * ch.depth;
+    if (vn > BAIL.headOnSpeed && s.immune <= 0 && !seeking) {
+      // glancing blows at speed along the wall are slides, not bails
+      const hs = Math.hypot(s.vx, s.vz) || 1;
+      if (vn / hs > 0.45) {
+        doBail(s, ctx, ch.wall ? 'wall' : ch.collider ? ch.collider.name : 'collide');
+        return;
+      }
+    }
+    if (vn > 0) {
+      s.vx += ch.nx * vn; s.vz += ch.nz * vn;
+      const hs = Math.hypot(s.vx, s.vz);
+      s.speed = hs;
+      if (hs > 0.5 && s.mode === 'ground') s.heading = Math.atan2(-s.vx, -s.vz);
     }
   }
-  s.x += ch.nx * ch.depth;
-  s.z += ch.nz * ch.depth;
-  if (vn > 0) {
-    s.vx += ch.nx * vn; s.vz += ch.nz * vn;
-    const hs = Math.hypot(s.vx, s.vz);
-    s.speed = hs;
-    if (hs > 0.5 && s.mode === 'ground') s.heading = Math.atan2(-s.vx, -s.vz);
-  }
+  if (s.mode === 'ground') leanOffStone(s, course);
+}
+
+/**
+ * Riding along stone (a merlon breastwork, the curb, a drum, the rock), the bike never leans into
+ * it further than the gap allows: whatever the steer asks, the bars and the shoulder stay out of
+ * the stone, down to WALL_SCRAPE_LEAN scraping along it. Right of travel is (cos h, -sin h); the
+ * stone's normal points away from it.
+ */
+function leanOffStone(s: RiderState, course: Course) {
+  course.collide(s.x, s.y, s.z, 0.35 + LEAN_REACH, ch2);
+  if (!ch2.hit) return;
+  const gap = Math.max(0, LEAN_REACH - ch2.depth);
+  const max = Math.max(WALL_SCRAPE_LEAN, Math.atan(gap / LEAN_ARM));
+  const right = ch2.nx * Math.cos(s.heading) - ch2.nz * Math.sin(s.heading);
+  if (right < -0.2) s.lean = Math.min(s.lean, max); // the stone on the right
+  else if (right > 0.2) s.lean = Math.max(s.lean, -max); // on the left
 }

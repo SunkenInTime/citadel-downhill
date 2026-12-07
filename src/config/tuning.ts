@@ -390,8 +390,6 @@ export const GRIND = {
   tipLock: 0.7,
   /** On the merlons within this many seconds of travel of a large turret's drum, a slip goes to the wall-walk (at `walkOut`), never into the stone. */
   tipTurretLook: 1.7,
-  /** ...and within this many seconds of travel of a watch turret's crown (or over it), a slip waits until it is past. */
-  tipWatchLook: 0.5,
   /** No slip inside the last this-many seconds of a rail: the bike hangs on to its end. */
   tipEndLook: 1,
   /** Smith / Feeble (E): score and Flow ticks x `smithScore`, the balance `smithLive` livelier, the frame kicked `smithYaw` across the rail at `smithRate` (1/s). */
@@ -417,10 +415,11 @@ export const GRIND = {
   jointKick: 1.5,
   /**
    * A stretch of merlon rail ends at a large turret. The grind steps off ahead of it, onto the
-   * wall-walk behind the merlons: `turretLook` seconds of travel before the drum, sideways at
-   * `walkOut` m/s with a hop of `walkUp`, which carries the rider past behind the turret.
+   * wall-walk behind the merlons, with a hop of `walkUp`: timed to be down on the paving, in the
+   * lane between the drum and the curb, `stepOffMargin` m before the turret's crown reaches over
+   * the walk. `walkOut` m/s is the sideways throw where there is no bay to aim at.
    */
-  turretLook: 0.9,
+  stepOffMargin: 1.5,
   walkOut: 5.5,
   walkUp: 2.2,
   walkLock: 0.7,
