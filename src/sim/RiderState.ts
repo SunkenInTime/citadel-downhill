@@ -1,6 +1,6 @@
 // Deterministic rider state (pure data, no three imports).
-import type { Collider, Rail } from '../world/types';
-import { DRIFT, GRIND, WALL } from '../config/tuning';
+import type { Collider, Rail, Ring } from '../world/types';
+import { DRIFT, GRIND, PHYS, TRICK, WALL } from '../config/tuning';
 
 export interface InputFrame {
   steer: number; // -1 left .. +1 right
@@ -49,6 +49,8 @@ export interface TrickState {
   yawDrive: number;
   pitchV: number;
   pitchDrive: number;
+  /** The way the yaw was last driven (-1, 0, +1, as `yawV`): a spin come to rest on a half-turn still knows which way it was going. */
+  lastSpinDir: number;
   /** Body english for the rig, 0..1: hands off the bars, feet off the pedals, curled in. */
   hands: number;
   feet: number;
@@ -150,6 +152,8 @@ export interface RiderState {
   /** This take-off was a lip scrub (once per take-off), and the seconds its whip is still being thrown. */
   scrubbed: boolean;
   scrubT: number;
+  /** The scrub's score is still to come: paid once the flight is more than a skim, dropped if it touches down silently. */
+  scrubOwed: boolean;
   /** Seconds a crooked or fakie landing's slide holds without the brake (the revert's grace). */
   revertT: number;
   /** Render: body yaw (rad, + nose left) a landing left beyond the slip angle (a half-turn landed fakie), unwinding to 0. */
@@ -233,6 +237,8 @@ export interface RiderState {
   ringChain: number;
   /** The chain of the last wind ring flown through (-1 none): consecutive rings of one chain count up. */
   ringLastChain: number;
+  /** Wind rings already flown through this run: a respawn behind them does not score them again. */
+  collectedRings: Set<Ring>;
   boostT: number;
   capBoostT: number;
   /** Seconds left of the rail's raised soft cap (GRIND.capRaise): held while grinding, carried GRIND.capCarry s after. */
@@ -268,7 +274,7 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     steerCmd: 0, curv: 0, preloadArmed: false, preload: 0, squash: 0, squashV: 0, braking: false, brakeLever: 0, pedaling: false, pedalPhase: 0, wheelSpin: 0, steerAngle: 0,
     drifting: false, driftDir: 0, driftAngle: 0, driftT: 0, driftCharge: 0, driftBoostT: 0,
     glideCharge: 1.6, gliding: false, entrySpeed: 0, diving: false, trimPitch: 0, pitchLatch: 0, whip: 0, whipV: 0,
-    lipWindUp: 0, scrubbed: false, scrubT: 0, revertT: 0, revertYaw: 0,
+    lipWindUp: 0, scrubbed: false, scrubT: 0, scrubOwed: false, revertT: 0, revertYaw: 0,
     predLand: { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, valid: false },
     rail: null, railS: 0, railDir: 1, railT: 0, merlonAcc: 0, magnet: 0, magnetRail: null, magnetS: 0, railLock: 0,
     grindBalance: 0, grindBalanceV: 0, grindSweetT: 0, grindTier: 0, grindEdgeT: 0, grindSmith: false, grindSide: 1, grindKick: 0,
@@ -278,10 +284,10 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     bailT: 0, bailReason: '', immune: 0, safe: [],
     flow: 0, tier: 0,
     line: { open: false, sum: 0, kinds: new Set(), idle: 0, mult: 1, repeats: new Map(), total: 0 },
-    score: 0, gateChain: 0, gateLastChain: -1, ringChain: 0, ringLastChain: -1, boostT: 0, capBoostT: 0, railBoostT: 0,
+    score: 0, gateChain: 0, gateLastChain: -1, ringChain: 0, ringLastChain: -1, collectedRings: new Set(), boostT: 0, capBoostT: 0, railBoostT: 0,
     trick: {
       name: null, t: 0, dur: 0, dir: 1, yaw: 0, pitch: 0, roll: 0, fork: 0, frame: 0, arms: 0,
-      yawV: 0, yawDrive: 0, pitchV: 0, pitchDrive: 0, hands: 0, feet: 0, curl: 0, queued: 0, queuedT: 0, done: [], pending: [],
+      yawV: 0, yawDrive: 0, lastSpinDir: 0, pitchV: 0, pitchDrive: 0, hands: 0, feet: 0, curl: 0, queued: 0, queuedT: 0, done: [], pending: [],
     },
     manual: false, draft: false, shadowed: false, takeoffZ: 0, takeoffX: 0, takeoffMode: 'ground', stillness: 0,
     distance: 0, bellT: 9, shake: 0, landedT: 9, landGrade: '', finished: false, started: false, runTime: 0,
@@ -369,6 +375,10 @@ const lerpA = (a: number, b: number, t: number) => {
   return a + d * t;
 };
 
+/** The bike's yaw off the line as drawn (rad, + nose left): the spin, the whip, a landing's leftover past the slip angle, and the slip. */
+export const drawnYaw = (sn: RiderSnapshot) =>
+  sn.trickYaw - sn.whip * PHYS.whipYaw * (1 - sn.scrub * (1 - TRICK.scrubYaw)) + sn.revertYaw - sn.driftAngle;
+
 export function lerpSnapshot(a: RiderSnapshot, b: RiderSnapshot, t: number, o: RiderSnapshot) {
   for (const k in o) {
     const key = k as keyof RiderSnapshot;
@@ -378,5 +388,12 @@ export function lerpSnapshot(a: RiderSnapshot, b: RiderSnapshot, t: number, o: R
       o[key] = a[key] + (b[key] - a[key]) * t;
     }
   }
+  // A touchdown hands the spin's yaw over to the slide (`trickYaw` to `driftAngle` + `revertYaw`)
+  // a whole turn apart: the same pose, but blended part by part it would swing round through
+  // forward. The bike turns the short way between the two ticks.
+  const spin = lerpA(a.trickYaw, b.trickYaw, 1) - a.trickYaw;
+  const drawn = spin + (drawnYaw(b) - b.trickYaw) - (drawnYaw(a) - a.trickYaw);
+  const turn = Math.round(drawn / (Math.PI * 2)) * Math.PI * 2;
+  if (turn !== 0) o.revertYaw -= turn * t;
   return o;
 }

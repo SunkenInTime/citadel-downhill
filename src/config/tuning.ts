@@ -454,9 +454,13 @@ export const GRIND = {
    * `transferSteer`), within `transferDy` m of height and `transferAngle` of the line. The hop pops
    * `transferUp` m/s, carries `transferCarry` m/s more along, and is aimed at the target: while it
    * flies the magnet sees only that rail, `transferMagnet` times wider, and the rail left behind
-   * stays invisible to it for `transferIgnore` s after the hop would have landed.
+   * stays invisible to it for `transferIgnore` s after the hop would have landed. A hop that would
+   * come down on the target (falling onto it in the rails' own frame) in under `transferMinT` s, or
+   * need more than `transferLatMax` m/s sideways to reach it, is not a transfer: F is a rail switch.
    */
   transferLook: 0.28,
+  transferMinT: 0.14,
+  transferLatMax: 12,
   transferLat: [1.4, 4.8] as const,
   transferSteer: 0.25,
   transferDy: 1.8,

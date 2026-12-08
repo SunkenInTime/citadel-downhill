@@ -729,6 +729,7 @@ function takeOff(s: RiderState, ctx: SimContext, popped: boolean) {
   s.lipWindUp = clamp(0.5 * (s.speed * s.curv) / TRICK.windUpOmega + 0.5 * s.lean / TRICK.windUpLean, -1, 1);
   s.scrubbed = false;
   s.scrubT = 0;
+  s.scrubOwed = false;
   // Lip scrub: crouched and leaning over a lip without popping it, the rider lays the bike flat and
   // keeps it low. Part of the throw is held down and turned along the line instead.
   if (!popped && s.tuck > TRICK.scrubTuck && Math.abs(s.lean) > TRICK.scrubLean && s.vy > TRICK.scrubVy) {
@@ -739,9 +740,8 @@ function takeOff(s: RiderState, ctx: SimContext, popped: boolean) {
     if (hs > 1) { const k = (hs + add) / hs; s.vx *= k; s.vz *= k; s.speed = hs + add; }
     s.scrubbed = true;
     s.scrubT = TRICK.scrubHold;
-    addFlow(s, FLOW.gain.scrub, ctx.ev);
-    lineAction(s, 'scrub', SCORE.scrub, ctx.ev);
-    ctx.ev.emit({ type: 'callout', text: 'SCRUB' });
+    // (paid once the flight is more than a skim: one that touches straight back down is the same lip)
+    s.scrubOwed = true;
   }
   s.mode = 'air';
   s.airT = 0;
@@ -751,6 +751,13 @@ function takeOff(s: RiderState, ctx: SimContext, popped: boolean) {
   s.wallFromRamp = s.lastRamp < 0.3 ? 0 : 9;
   s.predLand.valid = false;
   s.manual = false;
+}
+
+function payScrub(s: RiderState, ev: EventBus) {
+  s.scrubOwed = false;
+  addFlow(s, FLOW.gain.scrub, ev);
+  lineAction(s, 'scrub', SCORE.scrub, ev);
+  ev.emit({ type: 'callout', text: 'SCRUB' });
 }
 
 // ---------------------------------------------------------------- air
@@ -792,6 +799,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
     const a = (skim ? PHYS.skimSteer : PHYS.airSteer) * (spin && (rotating(s.trick) || Math.abs(inp.steer) > 0.4) ? 0 : inp.steer);
     s.vx += rx * a * dt; s.vz += rz * a * dt;
   }
+  if (s.scrubOwed && s.airT >= PHYS.groundStickMinAir) payScrub(s, ev);
   if (s.airT > 0.15) lineTick(s, 'air', SCORE.airPerS, dt);
   hs = Math.hypot(s.vx, s.vz);
   // the air is not free: drag, and the same soft cap as on the ground, so a hill cannot be hopped faster than ridden
@@ -905,17 +913,25 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number) {
   const vLat = s.vx * -tdz + s.vz * tdx; // + = arriving from the left, moving right
   s.grindBalance = clamp(vLat / GRIND.latchTiltSpeed, -1, 1) * GRIND.latchTilt * (clean ? GRIND.latchClean : 1);
   // a transfer's hop is aimed: it comes down across the coping as a clean latch does
-  if (s.transferRail === r.rail) s.grindBalance = clamp(vLat / GRIND.latchTiltSpeed, -1, 1) * GRIND.latchTilt * GRIND.latchClean;
+  const transfer = s.transferRail === r.rail;
+  if (transfer) s.grindBalance = clamp(vLat / GRIND.latchTiltSpeed, -1, 1) * GRIND.latchTilt * GRIND.latchClean;
   s.transferRail = null; s.transferT = 0;
+  s.scrubbed = false; s.scrubT = 0; s.scrubOwed = false; s.lipWindUp = 0;
   s.grindBalanceV = 0;
   s.grindSweetT = clean ? GRIND.lockTime * GRIND.latchCleanLock : 0;
   s.grindTier = 0; s.grindEdgeT = 0; s.grindSmith = false;
   s.grindSwitchT = 0; s.grindSwitchCd = 0; s.grindCalm = 0;
   s.grindPhase = r.rail.id * 2.399 + r.s * 0.37;
   s.softLand = false;
-  if (landTricks(s, ev) === 'crash' && s.immune <= 0) { doBail(s, ctx, 'trick'); return; }
+  if (landTricks(s, ev, false) === 'crash' && s.immune <= 0) { doBail(s, ctx, 'trick'); return; }
   s.squashV += 4;
   ev.emit({ type: 'latch', clean, rail: r.rail.id });
+  if (transfer) {
+    const worth = repeatWorth(s, 'railTransfer', SCORE.railTransfer);
+    lineAction(s, 'railTransfer', SCORE.railTransfer, ev, false);
+    addFlow(s, FLOW.gain.railTransfer, ev);
+    ev.emit({ type: 'callout', text: 'RAIL TRANSFER', value: worth });
+  }
   if (clean) { lineAction(s, 'cleanLatch', SCORE.cleanLatch, ev); ev.emit({ type: 'callout', text: 'CLEAN LATCH' }); }
   ev.emit({ type: 'callout', text: r.rail.name.toUpperCase() });
   checkGap(s, ctx);
@@ -960,14 +976,16 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
   const fall = run > 1 && run < 1e4 ? (ctx.course.wallBase(s.takeoffZ) - ctx.course.wallBase(s.z)) / run : 0;
   const owed = (PHYS.gravRush - 1) * G * Math.max(0, fall / Math.sqrt(1 + fall * fall)) * s.airT;
   const payback = downslope && !slammed ? Math.min(LANDING.cleanConvert * Math.max(0, vn), owed) : 0;
+  if (s.scrubOwed && !silent) payScrub(s, ev);
+  s.scrubOwed = false;
   if (silent) {
     s.speed = vt;
     s.landGrade = '';
   } else {
     // the bike's yaw off its travel as the tyres touch (the spin's residual and the whip), read
     // before the tricks are banked
-    const body = bodyYaw(s), whipPart = whipYaw(s), spinDir = Math.sign(s.trick.yawV), spinRest = wrapAngle(s.trick.yaw);
-    const trick = landTricks(s, ev);
+    const body = bodyYaw(s), whipPart = whipYaw(s), spinDir = s.trick.lastSpinDir || Math.sign(s.trick.yawV), spinRest = wrapAngle(s.trick.yaw);
+    const trick = landTricks(s, ev, true);
     if (trick === 'crash' && s.immune <= 0) {
       // came down sideways or on its back
       s.speed = vt * (1 - LANDING.slamLoss);
@@ -1037,6 +1055,7 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
   s.softLand = false;
   s.scrubbed = false;
   s.lipWindUp = 0;
+  s.transferRail = null; s.transferT = 0;
 }
 
 /**
@@ -1437,22 +1456,26 @@ function railTransfer(s: RiderState, ctx: SimContext, r: Rail, dir: number, stee
     if (!best || Math.abs(lat) < Math.abs(bestLat)) { best = o; bestLat = lat; }
   }
   if (!best) return false;
-  // the hop, flown on the sim's gravity until it is back down to the target's coping (both rails
-  // falling together along the hill), from the rider's straight line on
+  // the hop, flown on the sim's gravity until it falls back onto the target's coping, from the
+  // rider's straight line on. Down a hill the whole hop is falling in world terms: it is the drop
+  // through the target's own height (both rails falling together) that is the touchdown.
   const vAlong = v + GRIND.transferCarry, hv = vAlong * hl, vy0 = vAlong * ty + GRIND.transferUp;
-  let y = s.y, vy = vy0, t = 0, T = 0;
+  let y = s.y, vy = vy0, t = 0, T = 0, above = -Infinity;
   const step = 0.01;
   while (t < 1.4) {
     vy -= (vy > 0 ? PHYS.gravRise : PHYS.gravFall) * step;
     y += vy * step; t += step;
-    if (vy >= 0) continue;
     course.nearestOnRail(best, s.x + ux * hv * t, y, s.z + uz * hv * t, 60, tq);
-    if (y <= tq.py + 0.03) { T = t; break; }
+    const rel = y - tq.py - 0.03;
+    if (rel <= 0 && above > 0 && t >= GRIND.transferMinT) { T = t; break; }
+    above = rel;
   }
   if (T <= 0) return false;
   const qx = s.x + ux * hv * T, qz = s.z + uz * hv * T;
   course.nearestOnRail(best, qx, y, qz, 60, tq);
-  s.vx = ux * hv + (tq.px - qx) / T; s.vz = uz * hv + (tq.pz - qz) / T; s.vy = vy0;
+  const latX = (tq.px - qx) / T, latZ = (tq.pz - qz) / T;
+  if (Math.hypot(latX, latZ) > GRIND.transferLatMax) return false;
+  s.vx = ux * hv + latX; s.vz = uz * hv + latZ; s.vy = vy0;
   s.mode = 'air';
   s.airT = 0; s.popped = true; s.coyote = 0;
   s.speed = s.entrySpeed = Math.hypot(s.vx, s.vz);
@@ -1465,13 +1488,10 @@ function railTransfer(s: RiderState, ctx: SimContext, r: Rail, dir: number, stee
   s.grindSwitchCd = GRIND.switchCooldown;
   s.squashV -= PHYS.suspPop * 0.5;
   s.lean = Math.sign(bestLat) * 0.15;
-  const worth = repeatWorth(s, 'railTransfer', SCORE.railTransfer);
-  lineAction(s, 'railTransfer', SCORE.railTransfer, ev, false);
-  addFlow(s, FLOW.gain.railTransfer, ev);
+  // (it scores on the latch: a hop that never makes the other rail is not a transfer)
   ev.emit({ type: 'unlatch', endPop: false });
   ev.emit({ type: 'railTransfer', dir: Math.sign(bestLat) });
   ev.emit({ type: 'pop', crest: 'none', speed: s.speed });
-  ev.emit({ type: 'callout', text: 'RAIL TRANSFER', value: worth });
   return true;
 }
 
@@ -1537,7 +1557,9 @@ function tryWall(s: RiderState, ctx: SimContext): boolean {
   if (!seek && ang < WALL.angleMin * (ctx.pure ? 1 : 0.5)) return false;
   s.wallSeek = 0;
   s.softLand = false;
-  if (landTricks(s, ctx.ev) === 'crash' && s.immune <= 0) { doBail(s, ctx, 'trick'); return true; }
+  s.transferRail = null; s.transferT = 0;
+  s.scrubbed = false; s.scrubT = 0; s.scrubOwed = false; s.lipWindUp = 0;
+  if (landTricks(s, ctx.ev, false) === 'crash' && s.immune <= 0) { doBail(s, ctx, 'trick'); return true; }
   s.mode = 'wall';
   s.wallT = 0;
   // a low entry is lifted into the rideable band, above the rubble plinth
@@ -1730,6 +1752,8 @@ export function doBail(s: RiderState, ctx: SimContext, reason = 'crash') {
   s.rail = null;
   resetTricks(s.trick);
   s.revertYaw = 0;
+  s.transferRail = null; s.transferT = 0;
+  s.scrubbed = false; s.scrubT = 0; s.scrubOwed = false; s.lipWindUp = 0;
   addFlow(s, -BAIL.flowLoss, ev);
   loseLine(s, ev);
   ev.emit({ type: 'bail' });
@@ -1785,8 +1809,11 @@ function respawn(s: RiderState, ctx: SimContext) {
   s.lean = 0;
   s.landedT = 0;
   s.squash = 0; s.squashV = 0; s.whip = 0; s.whipV = 0; s.drifting = false; s.driftAngle = 0;
-  s.revertT = 0; s.revertYaw = 0; s.scrubbed = false; s.scrubT = 0; s.lipWindUp = 0;
+  s.revertT = 0; s.revertYaw = 0; s.scrubbed = false; s.scrubT = 0; s.scrubOwed = false; s.lipWindUp = 0;
   s.grindKick = 0; s.softLand = false;
+  s.transferRail = null; s.transferT = 0;
+  // (the rings already flown stay flown: riding back through them is not a chain)
+  s.ringChain = 0; s.ringLastChain = -1;
   s.safe.length = Math.max(0, s.safe.indexOf(spot));
   ctx.ev.emit({ type: 'respawn' });
 }
@@ -1825,7 +1852,8 @@ function features(s: RiderState, ctx: SimContext, px: number, py: number, pz: nu
   for (const r of course.rings) {
     if (!(pz > r.z && s.z <= r.z)) continue;
     const d = Math.hypot(s.x - r.x, s.y + 0.9 - r.y);
-    if (d > r.r + GATES.ringRadius * 0.4) continue;
+    if (d > r.r + GATES.ringRadius * 0.4 || s.collectedRings.has(r)) continue;
+    s.collectedRings.add(r);
     s.ringChain = r.chain === s.ringLastChain ? s.ringChain + 1 : 1;
     s.ringLastChain = r.chain;
     s.ringsPassed++;

@@ -127,6 +127,8 @@ export function updateTrick(s: RiderState, inp: InputFrame, dt: number, ev: Even
     [k.pitch, k.pitchV] = drive(k.pitch, k.pitchV, pitchU, k.pitchDrive, TRICK.flipAccel, TRICK.flipMax, TRICK.flipKick,
       TRICK.flipCoast, TAU, TRICK.settle, dt);
     k.yawDrive = yawU; k.pitchDrive = pitchU;
+    // (the way it was driven: a coast eased back onto the square it just passed is not a turn the other way)
+    if (yawU) k.lastSpinDir = yawU;
   } else {
     k.yawDrive = 0; k.pitchDrive = 0;
   }
@@ -187,7 +189,7 @@ function finish(s: RiderState) {
 export function resetTricks(k: TrickState) {
   k.name = null;
   k.pending.length = 0;
-  k.yaw = k.yawV = k.yawDrive = 0;
+  k.yaw = k.yawV = k.yawDrive = k.lastSpinDir = 0;
   k.pitch = k.pitchV = k.pitchDrive = 0;
   k.fork = k.frame = k.roll = k.arms = 0;
   k.hands = k.feet = k.curl = 0;
@@ -208,16 +210,17 @@ export type Touchdown = 'ok' | 'crooked' | 'revert' | 'sketchy' | 'crash';
  * it lands into a slide or a revert (the caller seeds it); to TRICK.sketchyYaw Sketchy and
  * everything in the air is lost; past that it comes down sideways. A flip within TRICK.snapAngle of
  * square lands, past TRICK.crashAngle it is a bail. A timed trick still turning, or a tabletop still
- * laid flat past TRICK.tableSketchy, is Sketchy.
+ * laid flat past TRICK.tableSketchy, is Sketchy. Only the ground takes a fakie (`allowFakie`): backwards
+ * onto a rail or the wall there is nothing to revert on, and it is read as any other yaw that far off.
  */
-export function landTricks(s: RiderState, ev: EventBus): Touchdown {
+export function landTricks(s: RiderState, ev: EventBus, allowFakie: boolean): Touchdown {
   const k = s.trick;
   const body = bodyYaw(s);
   const yawOff = Math.abs(wrapAngle(body));
   let result: Touchdown;
   if (yawOff <= TRICK.square) result = 'ok';
   else if (yawOff <= TRICK.crooked) result = 'crooked';
-  else if (Math.PI - yawOff <= TRICK.halfWindow) result = 'revert';
+  else if (allowFakie && Math.PI - yawOff <= TRICK.halfWindow) result = 'revert';
   else if (yawOff <= TRICK.sketchyYaw) result = 'sketchy';
   else result = 'crash';
   const flipOff = Math.abs(k.pitch - Math.round(k.pitch / TAU) * TAU);
@@ -258,7 +261,7 @@ export function landTricks(s: RiderState, ev: EventBus): Touchdown {
     }
   }
   k.pending.length = 0;
-  k.yaw = k.yawV = k.yawDrive = 0;
+  k.yaw = k.yawV = k.yawDrive = k.lastSpinDir = 0;
   k.pitch = k.pitchV = k.pitchDrive = 0;
   // (a tabletop or X-up still out comes back square on the ground at its own rate)
   k.frame = 0;
