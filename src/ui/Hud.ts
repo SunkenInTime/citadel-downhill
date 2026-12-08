@@ -17,33 +17,34 @@ const fmt = (t: number) => {
 
 // ------------------------------------------------------------------ controls (config/controls.ts)
 
-/** A key or pad glyph: `k` keyboard cap, `p` pad face button (round), `t` pad trigger / shoulder / stick. */
+/** A key or pad glyph: `k` keyboard cap (LMB / RMB are the mouse buttons), `p` pad face button (round), `t` pad trigger / shoulder / stick, `+` and `/` joiners. */
 type Cap = string;
 const cap = (c: Cap) => {
   const [kind, label] = [c[0], c.slice(2)];
   if (kind === '+') return '<i class="kc-plus">+</i>';
+  if (kind === '/') return '<i class="kc-plus kc-or">/</i>';
   return `<kbd class="kc kc-${kind}">${label}</kbd>`;
 };
 const caps = (list: Cap[]) => list.map(cap).join('');
 
 /** Title card rows: keyboard caps, pad caps, what it does, and the small print. */
+// Two hands: the left rides (W A S D, Shift, Space), the right throws the tricks (the mouse
+// buttons, no pointer lock, or J / K). E / F still work, unlisted.
 const CONTROLS: { k: Cap[]; p: Cap[]; what: string; sub?: string }[] = [
-  { k: ['k:W'], p: ['t:RT'], what: 'pedal', sub: 'air · nose down' },
-  { k: ['k:S'], p: ['t:LT'], what: 'brake', sub: 'air · nose up' },
-  { k: ['k:A', 'k:D'], p: ['t:LS'], what: 'steer & carve', sub: 'on a rail · balance' },
-  { k: ['k:A', 'k:D'], p: ['t:RS'], what: 'air whip', sub: 'in the air · hold it deeper · land it crooked to slide' },
-  { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], what: 'power-slide', sub: 'let go of S to boost' },
-  { k: ['k:Space'], p: ['p:A'], what: 'hop', sub: 'tap pops · hold preloads · rail’s end: end pop' },
-  { k: ['k:Shift'], p: ['t:LB'], what: 'crouch & pump', sub: 'air · dive · rail · tuck for speed' },
-  { k: ['k:E'], p: ['p:X'], what: 'bike trick', sub: '+ ←→ barspin · W tailwhip · S tabletop<br>alone x-up · on the ground: manual · on a rail: smith' },
-  { k: ['k:F'], p: ['p:Y'], what: 'spin & flip', sub: '+ ←→ spin, hold for more · S backflip · W frontflip<br>land a 180 to revert · alone: banner · on a rail: switch' },
+  { k: ['k:W', '/', 'k:S'], p: ['t:RT', '/', 't:LT'], what: 'pedal / brake', sub: 'air · tilt nose down / up' },
+  { k: ['k:A', 'k:D'], p: ['t:LS', 't:RS'], what: 'steer, carve & whip', sub: 'rail · balance · air · hold to whip, land crooked to slide' },
+  { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], what: 'power-slide', sub: 'let go of S for a boost' },
+  { k: ['k:Space'], p: ['p:A'], what: 'hop & tyre tap', sub: 'tap pops · hold charges · tap over a stone mid-air to bounce' },
+  { k: ['k:Shift'], p: ['t:LB'], what: 'crouch, pump & scrub', sub: 'pump: hold going down bumps, let go going up<br>hold + A/D over a lip to scrub low · dive in air · tuck on rails' },
+  { k: ['k:LMB', '/', 'k:J'], p: ['p:X'], what: 'bike trick & smith', sub: 'air + A/D barspin · W tailwhip · S tabletop · alone x-up<br>rail: smith / feeble · ground: manual' },
+  { k: ['k:RMB', '/', 'k:K'], p: ['p:Y'], what: 'spin, flip & transfer', sub: 'air + A/D tap 180 revert, hold 360+ · S backflip · W frontflip<br>twin rails: hop across · solo rail: switch' },
 ];
 const UTILITY: [Cap, string][] = [['k:C', 'camera'], ['k:R', 'restart'], ['k:H', 'hide hud'], ['k:Tab', 'controls']];
 
 /** The run-start strip: the eight things a new rider needs, one line. */
 const STRIP_KEYS: [Cap[], string][] = [
   [['k:W'], 'pedal'], [['k:S'], 'brake'], [['k:A', 'k:D'], 'steer'], [['k:S', '+', 'k:A/D'], 'slide'],
-  [['k:Space'], 'hop'], [['k:Shift'], 'pump'], [['k:E'], 'trick'], [['k:F'], 'spin / flip'], [['k:Tab'], 'controls'],
+  [['k:Space'], 'hop'], [['k:Shift'], 'pump'], [['k:LMB'], 'trick'], [['k:RMB'], 'spin / flip'], [['k:Tab'], 'controls'],
 ];
 const STRIP_PAD: [Cap[], string][] = [
   [['t:RT'], 'pedal'], [['t:LT'], 'brake'], [['t:LS'], 'steer'], [['t:LT', '+', 't:LS'], 'slide'],
@@ -58,9 +59,11 @@ const KEYS_MIN = 7;
 
 /** What a rail is for: shown under the balance line on the first few grinds. */
 const RAIL_HINT: Record<'k' | 'p', [Cap[], string][]> = {
-  k: [[['k:A', 'k:D'], 'balance'], [['k:E'], 'smith'], [['k:Shift'], 'tuck'], [['k:F'], 'switch'], [['k:Space'], 'pop']],
-  p: [[['t:LS'], 'balance'], [['p:X'], 'smith'], [['t:LB'], 'tuck'], [['p:Y'], 'switch'], [['p:A'], 'pop']],
+  k: [[['k:A', 'k:D'], 'balance'], [['k:LMB'], 'smith'], [['k:Shift'], 'tuck'], [['k:RMB'], 'transfer'], [['k:Space'], 'pop']],
+  p: [[['t:LS'], 'balance'], [['p:X'], 'smith'], [['t:LB'], 'tuck'], [['p:Y'], 'transfer'], [['p:A'], 'pop']],
 };
+/** The first jumps' air hint: the two trick buttons, and that a direction picks the trick. */
+const AIR_HINT: Record<'k' | 'p', [Cap, Cap]> = { k: ['k:LMB', 'k:RMB'], p: ['p:X', 'p:Y'] };
 /** Grinds the hint is shown for. */
 const RAIL_HINT_GRINDS = 3;
 /** The stance on the rail, by RideFrame.grindMove. */
@@ -192,7 +195,7 @@ export class Hud {
         <div class="hud-flow"><i></i><b style="left:30px"></b><b style="left:60px"></b><b style="left:90px"></b></div>
         <div class="hud-line"><span class="v">0</span><small class="m">×1</small></div>
         <div class="hud-callouts"></div>
-        <div class="hud-trick"><div class="tk-pill"></div><div class="tk-hint">${cap('k:E')}<span>trick</span><i class="tk-dot"></i>${cap('k:F')}<span>spin / flip</span><i class="tk-dot"></i><span class="tk-dir">+ a direction</span></div><div class="tk-hint tk-rail"></div></div>
+        <div class="hud-trick"><div class="tk-pill"></div><div class="tk-hint tk-air"></div><div class="tk-hint tk-rail"></div></div>
         <div class="hud-prompt"></div>
         <div class="hud-keys"></div>
         <div class="hud-inputviz"></div>
@@ -225,7 +228,7 @@ export class Hud {
     this.keys = q('.hud-keys');
     this.trick = q('.hud-trick');
     this.pill = q('.tk-pill');
-    this.airHint = q('.tk-hint');
+    this.airHint = q('.tk-air');
     this.railHint = q('.tk-rail');
     this.wipe = q('.hud-wipe');
     this.inputViz = new InputViz(q('.hud-inputviz'));
@@ -292,6 +295,8 @@ export class Hud {
 
   private renderStrip(pad: boolean) {
     this.keysPad = pad;
+    const [trick, style] = AIR_HINT[pad ? 'p' : 'k'];
+    this.airHint.innerHTML = `${cap(trick)}<span>trick</span><i class="tk-dot"></i>${cap(style)}<span>spin / flip</span><i class="tk-dot"></i><span class="tk-dir">+ a direction</span>`;
     const list = pad ? STRIP_PAD : STRIP_KEYS;
     this.keys.innerHTML = list.map(([k, w]) => `<span class="ks" data-w="${w}">${caps(k)}<span>${w}</span></span>`).join('');
     this.cueEl = null;

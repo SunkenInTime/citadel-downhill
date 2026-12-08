@@ -51,6 +51,8 @@ export interface TrickState {
   pitchDrive: number;
   /** The way the yaw was last driven (-1, 0, +1, as `yawV`): a spin come to rest on a half-turn still knows which way it was going. */
   lastSpinDir: number;
+  /** A tapped spin's half-turn (+-PI, rad) it coasts onto and stops at (TRICK.revertTap), 0 when it coasts free. */
+  yawGoal: number;
   /** Body english for the rig, 0..1: hands off the bars, feet off the pedals, curled in. */
   hands: number;
   feet: number;
@@ -154,6 +156,8 @@ export interface RiderState {
   scrubT: number;
   /** The scrub's score is still to come: paid once the flight is more than a skim, dropped if it touches down silently. */
   scrubOwed: boolean;
+  /** Sim time (s) the last scrub was thrown: a skim back onto the same ramp's deck carries it on, it is not a second one. */
+  scrubAt: number;
   /** Seconds a crooked or fakie landing's slide holds without the brake (the revert's grace). */
   revertT: number;
   /** Render: body yaw (rad, + nose left) a landing left beyond the slip angle (a half-turn landed fakie), unwinding to 0. */
@@ -274,7 +278,7 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     steerCmd: 0, curv: 0, preloadArmed: false, preload: 0, squash: 0, squashV: 0, braking: false, brakeLever: 0, pedaling: false, pedalPhase: 0, wheelSpin: 0, steerAngle: 0,
     drifting: false, driftDir: 0, driftAngle: 0, driftT: 0, driftCharge: 0, driftBoostT: 0,
     glideCharge: 1.6, gliding: false, entrySpeed: 0, diving: false, trimPitch: 0, pitchLatch: 0, whip: 0, whipV: 0,
-    lipWindUp: 0, scrubbed: false, scrubT: 0, scrubOwed: false, revertT: 0, revertYaw: 0,
+    lipWindUp: 0, scrubbed: false, scrubT: 0, scrubOwed: false, scrubAt: -1e9, revertT: 0, revertYaw: 0,
     predLand: { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, valid: false },
     rail: null, railS: 0, railDir: 1, railT: 0, merlonAcc: 0, magnet: 0, magnetRail: null, magnetS: 0, railLock: 0,
     grindBalance: 0, grindBalanceV: 0, grindSweetT: 0, grindTier: 0, grindEdgeT: 0, grindSmith: false, grindSide: 1, grindKick: 0,
@@ -287,7 +291,7 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     score: 0, gateChain: 0, gateLastChain: -1, ringChain: 0, ringLastChain: -1, collectedRings: new Set(), boostT: 0, capBoostT: 0, railBoostT: 0,
     trick: {
       name: null, t: 0, dur: 0, dir: 1, yaw: 0, pitch: 0, roll: 0, fork: 0, frame: 0, arms: 0,
-      yawV: 0, yawDrive: 0, lastSpinDir: 0, pitchV: 0, pitchDrive: 0, hands: 0, feet: 0, curl: 0, queued: 0, queuedT: 0, done: [], pending: [],
+      yawV: 0, yawDrive: 0, lastSpinDir: 0, yawGoal: 0, pitchV: 0, pitchDrive: 0, hands: 0, feet: 0, curl: 0, queued: 0, queuedT: 0, done: [], pending: [],
     },
     manual: false, draft: false, shadowed: false, takeoffZ: 0, takeoffX: 0, takeoffMode: 'ground', stillness: 0,
     distance: 0, bellT: 9, shake: 0, landedT: 9, landGrade: '', finished: false, started: false, runTime: 0,

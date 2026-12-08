@@ -2,9 +2,10 @@
 //
 // Keyboard: W pedals (nothing pedals for you), S brakes and, with A / D, kicks the rear out into a
 // slide. Shift is the attack stance: crouch to pump a back-side, stand tall into the next face.
-// Space is the hop (hold to preload, let go to pop) and, held in the air, the cape. E + a direction
-// is the trick in hand, F + a direction flies a spin or a flip. In the air W / S lean the bike
-// nose down / nose up to meet the landing.
+// Space is the hop (hold to preload, let go to pop). The right hand has the two trick buttons:
+// the left mouse button (or J) + a direction is the trick in hand, the right mouse button (or K) +
+// a direction flies a spin or a flip. E / F still work for anyone who learned them. In the air
+// W / S lean the bike nose down / nose up to meet the landing.
 export const KEYS = {
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
@@ -12,8 +13,8 @@ export const KEYS = {
   down: ['KeyS', 'ArrowDown'],
   heavy: ['ShiftLeft', 'ShiftRight'],
   light: ['Space'],
-  trick: ['KeyE'],
-  style: ['KeyF'],
+  trick: ['KeyJ', 'KeyE'],
+  style: ['KeyK', 'KeyF'],
   restart: ['KeyR'],
   backToGate: ['Backspace'],
   camera: ['KeyC'],
@@ -23,6 +24,9 @@ export const KEYS = {
 } as const;
 
 export type Action = keyof typeof KEYS;
+
+/** Mouse buttons (MouseEvent.button) that drive an action during a run: left the trick, right the spin / flip. */
+export const MOUSE: Partial<Record<number, Action>> = { 0: 'trick', 2: 'style' };
 
 /**
  * Gamepad, standard mapping. Triggers are the bike: RT pedals and LT brakes (and slides), both

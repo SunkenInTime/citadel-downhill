@@ -182,7 +182,7 @@ export const PHYS = {
    */
   whipYaw: 0.85,
   whipRoll: 0.45,
-  whipBuild: 0.42,
+  whipBuild: 0.36,
   whipReturn: 0.3,
   /** Right stick X (gamepad): the whip's own axis, past this it owns the whip and the left stick only steers. */
   whipStick: 0.12,
@@ -497,9 +497,9 @@ export const GRIND = {
  * per stone per flight.
  */
 export const TAP = {
-  reach: 0.75,
+  reach: 0.85,
   below: 0.25,
-  margin: 0.45,
+  margin: 0.6,
   keepUp: 0.25,
   popUp: 6.2,
   popMin: 5.5,
@@ -648,6 +648,14 @@ export const TRICK = {
   settle: 1.5,
   halfSettle: 4,
   rotEase: 9,
+  /**
+   * Tap = 180: a spin let go with less than `revertTap` rad turned (a tap, ~0.2 s of drive) coasts
+   * onto the half-turn and stops there, never under `revertRate` rad/s on the way, so it lands fakie
+   * into a revert on any jump with the air for it instead of drifting on past it into Sketchy.
+   * Driven further it coasts free (360, 540, 720 by how long it was held).
+   */
+  revertTap: 80 * D,
+  revertRate: 4.5,
   /** Carve wind-up: a spin started the way the take-off carve was turning spins up this much faster (at a full carve). */
   windUp: 0.32,
   /** The take-off's carve that counts as full: turn rate (rad/s) and lean (rad). */
@@ -666,9 +674,12 @@ export const TRICK = {
   sketchyYaw: 100 * D,
   snapAngle: 50 * D,
   crashAngle: 105 * D,
-  /** WHIP SLIDE: a crooked landing the whip did at least `whipSlideShare` of, whipped at least `whipSlideMin` deep. */
+  /**
+   * WHIP SLIDE: a crooked landing the whip did at least `whipSlideShare` of, whipped at least
+   * `whipSlideMin` deep (a nudge under TRICK.square lands square and never reads as one).
+   */
   whipSlideShare: 0.5,
-  whipSlideMin: 30 * D,
+  whipSlideMin: 22 * D,
   /** X-up: how far the bars cross (rad). */
   xup: 1.4,
   /** Tabletop roll (rad) held, and the seconds a full tabletop or X-up takes to come back square. */
@@ -679,13 +690,21 @@ export const TRICK = {
   tableSketchy: 0.95,
   xupHeavy: 0.8,
   /**
-   * Lip scrub: cresting a lip unpopped, crouched (`tuck`) and leaning (`lean`) with `vy` m/s of
-   * throw, the bike is laid flat over it: `shave` of the throw is kept down, and `fwd` of the shaved
-   * vertical speed comes back along the line (clamped to `fwdMin..fwdMax` m/s).
+   * Lip scrub: cresting a lip unpopped, crouched (`tuck`) and carving (leaning past `lean` rad or
+   * steering past `steer`) with `vy` m/s of throw, the bike is laid flat over it: `shave` of the
+   * throw is kept down, and `fwd` of the shaved vertical speed comes back along the line (clamped to
+   * `fwdMin..fwdMax` m/s). Shift + A / D can be held the whole way up: on a ramp's deck, or
+   * carving (steer past `setupSteer`, or the lean) within `setupApex` s of any other lip, the crouch
+   * costs the climb nothing extra (no PHYS.pumpUpPenalty).
    */
-  scrubTuck: 0.5,
-  scrubLean: 0.25,
-  scrubVy: 2.2,
+  scrubTuck: 0.4,
+  scrubLean: 0.18,
+  scrubSteer: 0.35,
+  scrubVy: 1.8,
+  scrubSetupSteer: 0.25,
+  scrubSetupApex: 0.35,
+  /** A scrub thrown again within this many seconds (a skim back onto the deck) is the same one: no second speed. */
+  scrubCarry: 0.3,
   scrubShave: 0.38,
   scrubFwd: 0.5,
   scrubFwdMin: 0.8,

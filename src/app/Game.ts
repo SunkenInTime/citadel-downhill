@@ -382,6 +382,13 @@ export class Game {
         v.particles.spray('dust', e.x, e.y + 0.02, e.z, 8, s.vx * 0.2, 1.1, s.vz * 0.2, 1.2, 0.25);
         v.particles.spray('spark', e.x, e.y + 0.03, e.z, 6, s.vx * 0.3, 1.6, s.vz * 0.3, 2, 0.15);
         break;
+      case 'pump': {
+        // a pumped roller whispers at once (the rhythm's payout comes every third): the Shift timing is seen, not guessed
+        if (!e.good) break;
+        const p = new Vector3(s.x, s.y + 1.2, s.z).project(v.director.cam);
+        this.hud.callout(e.streak > 1 ? `pump ×${e.streak}` : 'pump', Math.min(0.85, Math.max(0.15, p.x * 0.5 + 0.5 + 0.08)), 0.5 - p.y * 0.5, undefined, true);
+        break;
+      }
       case 'bell': v.birds.bell(); break;
       case 'ring': {
         const r = this.course.rings.find((q) => q.index === e.index && q.chain === e.chain);
@@ -496,6 +503,8 @@ export class Game {
     if (this.frozen) dt = 0;
     this.time += dt;
     this.input.pollPad();
+    // the mouse buttons are trick buttons only during a run: on the title and results cards a click is a click
+    this.input.gameplayMouse = this.state === 'run';
 
     if (this.state === 'run' && !this.frozen) {
       const tStart = performance.now();

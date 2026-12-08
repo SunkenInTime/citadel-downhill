@@ -275,11 +275,13 @@ function whipBike(s: RiderState, inp: InputFrame, dt: number) {
   let target = 0, build = 1 / PHYS.whipBuild;
   if (s.scrubT > 0) {
     s.scrubT = Math.max(0, s.scrubT - dt);
-    target = Math.sign(s.lean) || 1;
+    target = Math.abs(s.lean) > 0.05 ? Math.sign(s.lean) : Math.sign(s.steerCmd) || 1;
     build = 1 / TRICK.scrubSnap;
   } else if (s.mode === 'air' && s.airT > 0.08 && (s.popped || s.airT > PHYS.skimTime) && !s.transferRail) {
     // (a rail transfer's hop is a step across, the bike kept square to land on the coping)
-    const spin = inp.style && Math.abs(inp.steer) > 0.4;
+    // (a spin's direction key is the spin, and stays so while it coasts: A / D still held after a
+    // tapped 180 is let go must not whip the bike on past the half-turn into Sketchy)
+    const spin = (inp.style && Math.abs(inp.steer) > 0.4) || s.trick.yaw !== 0 || s.trick.yawV !== 0;
     target = Math.abs(inp.bikeX) > PHYS.whipStick ? inp.bikeX : spin ? 0 : inp.steer;
     target = clamp(target, -1, 1);
   }
@@ -368,8 +370,14 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   if (aHill > 0) aHill *= PHYS.gravRush * (s.drifting ? DRIFT.gravAssist : 1);
   const aRaw = -G * (sinT - sinM); // + on a back-side, - on an up-face
   let aFace = aRaw;
+  // Carving crouched up a ramp's deck or into a lip is the scrub's set-up, not a pump done wrong:
+  // the climb costs what it costs standing (no crouch penalty), so Shift + A / D can be held all the
+  // way up and the lip scrubs instead of the face eating the speed.
+  // (a kicker's deck is never a roller to pump: crouched up it is the attack stance, carving or not)
+  const carving = Math.abs(s.steerCmd) > TRICK.scrubSetupSteer || Math.abs(s.lean) > TRICK.scrubLean;
+  const scrubSetup = s.lastRamp === 0 || (carving && s.apexIn < TRICK.scrubSetupApex);
   if (aFace > 0) aFace *= 1 + PHYS.pumpDown * s.tuck;
-  else aFace *= s.heavyReleaseT < PHYS.pumpReleaseTime ? PHYS.pumpReleaseBonus : 1 + PHYS.pumpUpPenalty * s.tuck;
+  else aFace *= s.heavyReleaseT < PHYS.pumpReleaseTime ? PHYS.pumpReleaseBonus : scrubSetup ? 1 : 1 + PHYS.pumpUpPenalty * s.tuck;
   const aSlope = aHill + aFace;
   const face = PHYS.pumpFace * G; // a face worth pumping, as an acceleration
 
@@ -730,14 +738,18 @@ function takeOff(s: RiderState, ctx: SimContext, popped: boolean) {
   s.scrubbed = false;
   s.scrubT = 0;
   s.scrubOwed = false;
-  // Lip scrub: crouched and leaning over a lip without popping it, the rider lays the bike flat and
-  // keeps it low. Part of the throw is held down and turned along the line instead.
-  if (!popped && s.tuck > TRICK.scrubTuck && Math.abs(s.lean) > TRICK.scrubLean && s.vy > TRICK.scrubVy) {
+  // Lip scrub: crouched and carving over a lip without popping it, the rider lays the bike flat and
+  // keeps it low. Part of the throw is held down and turned along the line instead. Held low, the
+  // tyres can skim straight back onto a kicker's still-rising deck and leave it again a tick later:
+  // that is the same scrub carried on to the lip (kept low again, its speed not paid twice).
+  if (!popped && s.tuck > TRICK.scrubTuck && (Math.abs(s.lean) > TRICK.scrubLean || Math.abs(s.steerCmd) > TRICK.scrubSteer) && s.vy > TRICK.scrubVy) {
+    const carried = s.t - s.scrubAt < TRICK.scrubCarry;
+    s.scrubAt = s.t;
     const shaved = s.vy * TRICK.scrubShave;
     s.vy -= shaved;
     const hs = Math.hypot(s.vx, s.vz);
-    const add = clamp(shaved * TRICK.scrubFwd, TRICK.scrubFwdMin, TRICK.scrubFwdMax);
-    if (hs > 1) { const k = (hs + add) / hs; s.vx *= k; s.vz *= k; s.speed = hs + add; }
+    const add = carried ? 0 : clamp(shaved * TRICK.scrubFwd, TRICK.scrubFwdMin, TRICK.scrubFwdMax);
+    if (hs > 1 && add > 0) { const k = (hs + add) / hs; s.vx *= k; s.vz *= k; s.speed = hs + add; }
     s.scrubbed = true;
     s.scrubT = TRICK.scrubHold;
     // (paid once the flight is more than a skim: one that touches straight back down is the same lip)

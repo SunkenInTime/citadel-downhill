@@ -167,6 +167,8 @@ html, body {
 }
 .kc-t { color: var(--hud-lilac); border-bottom-color: rgba(205, 198, 250, 0.6); }
 .kc-plus { font-style: normal; font-size: 11px; opacity: 0.6; margin: 0 6px 0 1px; }
+/* "or": LMB / J, W / S, RT / LT */
+.kc-or { margin: 0 5px 0 0; }
 
 /* ---------------------------------------------------------------- title: controls, frameless */
 
