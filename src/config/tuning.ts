@@ -174,10 +174,18 @@ export const PHYS = {
   airPitchRate: 8,
   /** Hands off, the bike's nose follows this fraction of the flight path's angle. */
   airFollow: 0.65,
-  /** Air body-english: steer whips the bike sideways (yaw) and lays it over (roll), radians. */
-  whipYaw: 0.5,
-  whipRoll: 0.38,
-  whipRate: 9,
+  /**
+   * Air whip: the bike thrown out sideways under the rider (yaw) and laid over (roll), radians at a
+   * full whip (`s.whip` = +-1). It is a real angle: it builds over `whipBuild` s of a held throw (the
+   * longer, the deeper) and comes back square at a finite rate, `whipReturn` s from full, so a whip
+   * held late lands crooked. The landing reads it (TRICK.square / crooked / sketchy).
+   */
+  whipYaw: 0.85,
+  whipRoll: 0.45,
+  whipBuild: 0.42,
+  whipReturn: 0.3,
+  /** Right stick X (gamepad): the whip's own axis, past this it owns the whip and the left stick only steers. */
+  whipStick: 0.12,
   /**
    * Suspension, as one spring (compression 0 = sagged, 1 = bottomed, below 0 = topped out):
    * natural frequency (rad/s), damping ratio, how far the crouch compresses it, the compression
@@ -257,6 +265,20 @@ export const DRIFT = {
   /** Drift-hop: lateral whip (m/s) toward the inside of the turn, plus extra pop. */
   hopLateral: 2.4,
   hopUp: 0.8,
+  /**
+   * Crooked landings (TRICK.crooked, a 180 / 540 landed fakie): the bike comes down straight into a
+   * slide. Starter charge per radian of the landing's slip angle; for `revertT` s the slide holds
+   * without the brake, then (still no brake) the rear swings back into grip at `revertRate` (1/s)
+   * with no boost: the revert. The brake held through it is a full slide from there. While the
+   * grace runs without the brake, the slide's arc turns at `revertTurn` of its usual rate.
+   */
+  landCharge: 0.5,
+  revertT: 0.3,
+  revertRate: 9,
+  revertTurn: 0.4,
+  /** Render: a landed half-turn (or the slip beyond angleMax) unwinds at this rate (1/s), never slower than `unwindMin` rad/s. */
+  unwindRate: 10,
+  unwindMin: 3,
   /** Render: the body yaws about this point (m ahead of the bike origin) so the rear swings out. */
   pivotFwd: 0.38,
   /** Render: fraction of the slip angle the fork counter-steers back toward the travel direction. */
@@ -560,25 +582,76 @@ export const TRICK = {
   barspin: 0.32,
   tailwhip: 0.46,
   /**
-   * Rotations (F + a direction) are flown, not played back: the bike spins up to `spinRate` /
-   * `flipRate` (rad/s) at `rotAccel` (rad/s^2), each press commits one full turn, and holding on
-   * through `rotChain` rad from its end rolls straight into the next. `spin` / `backflip` /
-   * `frontflip` are the resulting seconds per turn.
+   * Rotations (F + a direction) are driven, not committed: holding F with A / D accelerates the
+   * spin at `spinAccel` (rad/s^2) up to `spinMax` (rad/s), F with S / W the flip at `flipAccel` up to
+   * `flipMax`; the first touch of a direction kicks in `spinKick` / `flipKick` (rad/s) at once, so
+   * a tap turns a 180 or a slow 360 (and, on a jump with the air for it, a backflip). Let go and the
+   * bike coasts, losing `coastDamp` (a spin) or `flipCoast` (a flip: the whole body is in it) of its
+   * rate per second; driving against the turn brakes it. Coasting within `squareWindow` rad of square (or of
+   * a half-turn, for a spin inside `halfLead` s of touchdown) the in-air correction eases it in at
+   * `rotEase` (1/s).
    */
-  spin: 0.72,
-  backflip: 0.8,
-  frontflip: 0.86,
-  rotAccel: 48,
-  rotChain: 0.9,
-  /** In-air correction: the last `rotSettle` rad of a turn ease in at this rate (1/s). */
-  rotSettle: 0.7,
+  spinAccel: 24,
+  spinMax: 14,
+  spinKick: 2.6,
+  flipAccel: 19,
+  flipMax: 10,
+  flipKick: 4.8,
+  coastDamp: 0.9,
+  flipCoast: 0.3,
+  squareWindow: 40 * D,
+  halfLead: 0.35,
+  /** A coasting turn slower than this (rad/s) settles back onto the square it just passed; inside `halfLead` of touchdown, slower than `halfSettle` (the rider checks a spin that went a little past fakie). */
+  settle: 1.5,
+  halfSettle: 4,
   rotEase: 9,
+  /** Carve wind-up: a spin started the way the take-off carve was turning spins up this much faster (at a full carve). */
+  windUp: 0.32,
+  /** The take-off's carve that counts as full: turn rate (rad/s) and lean (rad). */
+  windUpOmega: 0.6,
+  windUpLean: 0.55,
   completeWindow: 0.2,
-  /** Touchdown: a rotation within `snapAngle` of square lands; past `crashAngle` it is a bail; between, Sketchy. */
+  /**
+   * Touchdown, by the bike's yaw off its travel (spin residual and whip together): within `square`
+   * it lands as flown; to `crooked` (or within `halfWindow` of a half-turn: landed fakie) it lands
+   * straight into a slide (DRIFT.landCharge); to `sketchyYaw` Sketchy; past it a bail. A flip
+   * within `snapAngle` of square lands; past `crashAngle` it is a bail; between, Sketchy.
+   */
+  square: 15 * D,
+  crooked: 58 * D,
+  halfWindow: 40 * D,
+  sketchyYaw: 100 * D,
   snapAngle: 50 * D,
   crashAngle: 105 * D,
+  /** WHIP SLIDE: a crooked landing the whip did at least `whipSlideShare` of, whipped at least `whipSlideMin` deep. */
+  whipSlideShare: 0.5,
+  whipSlideMin: 30 * D,
   /** X-up: how far the bars cross (rad). */
   xup: 1.4,
+  /** Tabletop roll (rad) held, and the seconds a full tabletop or X-up takes to come back square. */
+  table: 1.3,
+  holdReturn: 0.28,
+  /** Touchdown with the bike still laid over (tabletop roll, rad): past `tableHeavy` a grade worse, past `tableSketchy` Sketchy. Bars still crossed past `xupHeavy`: a grade worse. */
+  tableHeavy: 0.45,
+  tableSketchy: 0.95,
+  xupHeavy: 0.8,
+  /**
+   * Lip scrub: cresting a lip unpopped, crouched (`tuck`) and leaning (`lean`) with `vy` m/s of
+   * throw, the bike is laid flat over it: `shave` of the throw is kept down, and `fwd` of the shaved
+   * vertical speed comes back along the line (clamped to `fwdMin..fwdMax` m/s).
+   */
+  scrubTuck: 0.5,
+  scrubLean: 0.25,
+  scrubVy: 2.2,
+  scrubShave: 0.38,
+  scrubFwd: 0.5,
+  scrubFwdMin: 0.8,
+  scrubFwdMax: 1.8,
+  /** Seconds the scrub's whip is thrown for (to full in `scrubSnap` s). */
+  scrubHold: 0.16,
+  scrubSnap: 0.08,
+  /** A scrub lays the bike over rather than turning it: only this share of its whip counts as yaw at touchdown. */
+  scrubYaw: 0.35,
   /** A trick button pressed while another trick is spinning (or just before take-off) waits this long (s). */
   buffer: 0.28,
   sketchyLoss: 0.25,
@@ -607,6 +680,8 @@ export const FLOW = {
     driftPerS: 2.5, driftBoost: 4, superWhip: 7, speedPerS: 0.9, railSwitch: 2, lockedIn: 3,
     /** A popped air landed Clean, and each pumped roller (the rhythm pays again every third). */
     clean: 2, pump: 1,
+    /** A lip scrub, a half-turn landed into a revert, a whip landed crooked into a slide. */
+    scrub: 3, revert: 4, whipSlide: 4,
   },
   /**
    * Riding at this speed or faster (m/s) feeds Flow (`gain.speedPerS`, full 8 m/s above), but only
@@ -640,7 +715,9 @@ export const SCORE = {
   gateBase: 100, ringBase: 75,
   thread: 100, threadDist: 1.2, threadSpeed: 18,
   barspin: 150, tailwhip: 250, tabletop: 100, tabletopPerS: 80, xup: 80,
-  spin360: 300, spin720: 800, spin1080: 1500, backflip: 400, frontflip: 500, doubleFlip: 1200, banner: 100, bannerPerS: 100,
+  spin180: 120, spin360: 300, spin540: 550, spin720: 800, spin900: 1100, spin1080: 1500,
+  backflip: 400, frontflip: 500, doubleFlip: 1200, banner: 100, bannerPerS: 100,
+  scrub: 60, revert: 90, whipSlide: 90,
   manualPerS: 20, draftPerS: 15, carveSnap: 25,
   driftPerS: 40, driftBoost: 120, superWhip: 250, driftHop: 60,
 };

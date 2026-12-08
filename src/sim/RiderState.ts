@@ -16,18 +16,20 @@ export interface InputFrame {
   trickPressed: boolean;
   style: boolean;
   stylePressed: boolean;
+  /** The bike under the rider, -1 left .. +1 right (gamepad right stick X): the air whip on its own axis. 0 hands it to the steer. */
+  bikeX: number;
 }
 
 export const emptyInput = (): InputFrame => ({
   steer: 0, up: 0, down: 0, pitch: 0, heavy: 0, light: false, lightPressed: false, lightReleased: false,
-  trick: false, trickPressed: false, style: false, stylePressed: false,
+  trick: false, trickPressed: false, style: false, stylePressed: false, bikeX: 0,
 });
 
 export type Mode = 'ground' | 'air' | 'grind' | 'wall' | 'bail';
 
 export type TrickName =
-  | 'Barspin' | 'Tailwhip' | 'Tabletop' | 'X-up' | '360' | '720' | '1080' | 'Backflip' | 'Frontflip'
-  | 'Double Backflip' | 'Double Frontflip' | 'Banner' | 'Manual';
+  | 'Barspin' | 'Tailwhip' | 'Tabletop' | 'X-up' | '180' | '360' | '540' | '720' | '900' | '1080'
+  | 'Backflip' | 'Frontflip' | 'Double Backflip' | 'Double Frontflip' | 'Banner' | 'Manual';
 
 export interface TrickState {
   /** The bar / frame / hold trick in hand (E), or the Banner. Rotations run beside it. */
@@ -42,11 +44,11 @@ export interface TrickState {
   fork: number;
   frame: number;
   arms: number;
-  /** Flown rotations (F + direction): rate (rad/s) and the whole turn each is committed to (rad). */
+  /** Driven rotations (F + direction): rate (rad/s, + yaw turns left, + pitch is a backflip) and the direction driving each last tick (-1, 0, +1). */
   yawV: number;
-  yawGoal: number;
+  yawDrive: number;
   pitchV: number;
-  pitchGoal: number;
+  pitchDrive: number;
   /** Body english for the rig, 0..1: hands off the bars, feet off the pedals, curled in. */
   hands: number;
   feet: number;
@@ -136,8 +138,22 @@ export interface RiderState {
   trimPitch: number;
   /** Lean input held through the take-off (the pedal or brake key): ignored in the air until let go. -1, 0, +1. */
   pitchLatch: number;
-  /** Air body-english: -1 whipped left .. +1 right, following the steer. */
+  /**
+   * Air whip: the bike thrown out under the rider, -1 left .. +1 right (x PHYS.whipYaw / whipRoll
+   * radians), and its rate (1/s). Built by a held throw, returned at a finite rate: a real angle the
+   * landing reads.
+   */
   whip: number;
+  whipV: number;
+  /** Signed carve (+ turning right) the bike left the ground with, -1..1: a spin the same way spins up faster. */
+  lipWindUp: number;
+  /** This take-off was a lip scrub (once per take-off), and the seconds its whip is still being thrown. */
+  scrubbed: boolean;
+  scrubT: number;
+  /** Seconds a crooked or fakie landing's slide holds without the brake (the revert's grace). */
+  revertT: number;
+  /** Render: body yaw (rad, + nose left) a landing left beyond the slip angle (a half-turn landed fakie), unwinding to 0. */
+  revertYaw: number;
   predLand: { t: number; x: number; y: number; z: number; nx: number; ny: number; nz: number; valid: boolean };
   // grind
   rail: Rail | null;
@@ -241,7 +257,8 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     carveCharge: 0, carveSign: 0, sinceLeanFlip: 9, pumpStreak: 0, pumpPhase: 0, pumpGood: 0, rollerHigh: 0, slide: 0,
     steerCmd: 0, curv: 0, preloadArmed: false, preload: 0, squash: 0, squashV: 0, braking: false, brakeLever: 0, pedaling: false, pedalPhase: 0, wheelSpin: 0, steerAngle: 0,
     drifting: false, driftDir: 0, driftAngle: 0, driftT: 0, driftCharge: 0, driftBoostT: 0,
-    glideCharge: 1.6, gliding: false, entrySpeed: 0, diving: false, trimPitch: 0, pitchLatch: 0, whip: 0,
+    glideCharge: 1.6, gliding: false, entrySpeed: 0, diving: false, trimPitch: 0, pitchLatch: 0, whip: 0, whipV: 0,
+    lipWindUp: 0, scrubbed: false, scrubT: 0, revertT: 0, revertYaw: 0,
     predLand: { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, valid: false },
     rail: null, railS: 0, railDir: 1, railT: 0, merlonAcc: 0, magnet: 0, magnetRail: null, magnetS: 0, railLock: 0,
     grindBalance: 0, grindBalanceV: 0, grindSweetT: 0, grindTier: 0, grindEdgeT: 0, grindSmith: false, grindSide: 1, grindKick: 0,
@@ -253,7 +270,7 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     score: 0, gateChain: 0, gateLastChain: -1, ringChain: 0, ringLastChain: -1, boostT: 0, capBoostT: 0, railBoostT: 0,
     trick: {
       name: null, t: 0, dur: 0, dir: 1, yaw: 0, pitch: 0, roll: 0, fork: 0, frame: 0, arms: 0,
-      yawV: 0, yawGoal: 0, pitchV: 0, pitchGoal: 0, hands: 0, feet: 0, curl: 0, queued: 0, queuedT: 0, done: [], pending: [],
+      yawV: 0, yawDrive: 0, pitchV: 0, pitchDrive: 0, hands: 0, feet: 0, curl: 0, queued: 0, queuedT: 0, done: [], pending: [],
     },
     manual: false, draft: false, shadowed: false, takeoffZ: 0, takeoffX: 0, takeoffMode: 'ground', stillness: 0,
     distance: 0, bellT: 9, shake: 0, landedT: 9, landGrade: '', finished: false, started: false, runTime: 0,
@@ -277,6 +294,8 @@ export interface RiderSnapshot {
   driftAngle: number; drift: number; driftCharge: number; driftBoost: number;
   /** Suspension compression, air whip (-1..1), 0/1 airborne, 0/1 pedalling, 0/1 manual, 0..1 slide. */
   squash: number; whip: number; air: number; pedal: number; manual: number; slide: number;
+  /** 0/1 this air is a lip scrub (its whip lays the bike over more than it turns it); a landing's yaw still unwinding (rad, + nose left). */
+  scrub: number; revertYaw: number;
   /** Trick body english, 0..1: hands off, feet off, curled. */
   trickHands: number; trickFeet: number; trickCurl: number;
   /** The rider's own inputs, for the body: handlebar command (-1 left .. +1 right) and the brake lever (0..1, straight braking only). */
@@ -294,7 +313,7 @@ export const emptySnapshot = (): RiderSnapshot => ({
   wheelSpin: 0, steerAngle: 0, nx: 0, ny: 1, nz: 0, trickYaw: 0, trickPitch: 0, trickRoll: 0, trickFork: 0, trickFrame: 0, arms: 0,
   wallRoll: 0, wallOn: 0, wallFace: 0, wallYaw: 0, wallKick: 0, wallGrip: 0,
   driftAngle: 0, drift: 0, driftCharge: 0, driftBoost: 0,
-  squash: 0, whip: 0, air: 0, pedal: 0, manual: 0, slide: 0, trickHands: 0, trickFeet: 0, trickCurl: 0,
+  squash: 0, whip: 0, air: 0, pedal: 0, manual: 0, slide: 0, scrub: 0, revertYaw: 0, trickHands: 0, trickFeet: 0, trickCurl: 0,
   steer: 0, brake: 0, grind: 0, grindBal: 0, grindKick: 0, grindHop: 0, grindWhip: 0, grindLock: 0,
 });
 
@@ -311,6 +330,7 @@ export function snapshot(s: RiderState, o: RiderSnapshot) {
   o.driftBoost = s.driftBoostT > 0 ? s.driftBoostT / DRIFT.boostShow : 0;
   o.squash = s.squash; o.whip = s.whip; o.air = s.mode === 'air' ? 1 : 0; o.pedal = s.pedaling ? 1 : 0;
   o.manual = s.manual ? 1 : 0; o.slide = s.slide;
+  o.scrub = s.scrubbed && s.mode === 'air' ? 1 : 0; o.revertYaw = s.revertYaw;
   o.trickHands = s.trick.hands; o.trickFeet = s.trick.feet; o.trickCurl = s.trick.curl;
   o.steer = s.mode === 'ground' ? s.steerCmd : 0;
   o.brake = s.mode === 'ground' && s.braking ? s.brakeLever : 0;

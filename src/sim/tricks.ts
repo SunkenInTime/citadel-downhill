@@ -1,11 +1,14 @@
 // Tricks and the manual (GAME_DESIGN §2.3 "Tricks", "Manual").
 // Two channels run side by side in the air, so moves combine instead of queueing:
-//  - rotations (F + a direction): spins and flips that are flown, with a spin-up, a rate and an
-//    in-air correction that squares the last of the turn up; each press commits one whole turn and
-//    holding on rolls into the next (360 -> 720 -> 1080, backflip -> double);
+//  - rotations (F + a direction): spins and flips that are driven, not played back. Held, the
+//    direction keeps accelerating the turn; let go and the bike coasts, and the in-air correction
+//    only squares up the last of it. How far it goes is how long and how early it was driven;
 //  - the trick in hand (E + a direction: barspin, tailwhip, tabletop, X-up) or the Banner (F alone).
+// The bike's yaw at touchdown (the spin's residual plus the whip, see `bodyYaw`) decides how it
+// lands: square, crooked into a slide, fakie into a revert, Sketchy, or down.
 // Nothing is banked until the wheels are down.
-import { TRICK, SCORE, FLOW } from '../config/tuning';
+import { TRICK, SCORE, FLOW, PHYS } from '../config/tuning';
+import { wrapAngle } from '../core/math';
 import type { EventBus } from '../core/events';
 import type { InputFrame, RiderState, TrickName, TrickState } from './RiderState';
 import { addFlow, lineAction, lineTick } from './flow';
@@ -14,29 +17,27 @@ const TAU = Math.PI * 2;
 
 const BASE: Record<TrickName, number> = {
   Barspin: SCORE.barspin, Tailwhip: SCORE.tailwhip, Tabletop: SCORE.tabletop, 'X-up': SCORE.xup,
-  '360': SCORE.spin360, '720': SCORE.spin720, '1080': SCORE.spin1080,
+  '180': SCORE.spin180, '360': SCORE.spin360, '540': SCORE.spin540, '720': SCORE.spin720, '900': SCORE.spin900, '1080': SCORE.spin1080,
   Backflip: SCORE.backflip, Frontflip: SCORE.frontflip,
   'Double Backflip': SCORE.doubleFlip, 'Double Frontflip': SCORE.doubleFlip * 1.15,
   Banner: SCORE.banner, Manual: 0,
 };
 
-/** Fraction of a turn's nominal seconds spent at full rate (the rest is spin-up and squaring up). */
-const CRUISE = 0.74;
-const SPIN_RATE = TAU / (TRICK.spin * CRUISE);
-const BACK_RATE = TAU / (TRICK.backflip * CRUISE);
-const FRONT_RATE = TAU / (TRICK.frontflip * CRUISE);
+/** A spin by its half-turns (1 = 180). */
+const SPINS: TrickName[] = ['180', '360', '540', '720', '900', '1080'];
+export const spinName = (half: number): TrickName => SPINS[Math.min(SPINS.length, Math.max(1, half)) - 1];
 
 const lrOf = (inp: InputFrame) => (Math.abs(inp.steer) > 0.4 ? Math.sign(inp.steer) : 0);
 /** +1 leaning back (nose up), -1 forward. */
 const udOf = (inp: InputFrame) => (Math.abs(inp.pitch) > 0.4 ? Math.sign(inp.pitch) : 0);
 
+/** A rotation is turning, or has come to rest off square. */
+export const rotating = (k: TrickState) => k.yawV !== 0 || k.pitchV !== 0 || k.yaw !== 0 || k.pitch !== 0;
+
 function start(s: RiderState, name: TrickName, dur: number, dir: number) {
   const k = s.trick;
   k.name = name; k.t = 0; k.dur = dur; k.dir = dir;
 }
-
-/** A rotation axis can take another turn: at rest, or close enough to the end of the one in hand. */
-const free = (angle: number, goal: number) => Math.abs(goal - angle) < TRICK.rotChain;
 
 /** Air and rail: read the buttons. Presses are buffered so one that lands mid-trick is not lost. */
 export function trickInput(s: RiderState, inp: InputFrame) {
@@ -46,19 +47,11 @@ export function trickInput(s: RiderState, inp: InputFrame) {
   if (!k.queued) return;
   const lr = lrOf(inp), ud = udOf(inp);
   if (k.queued === 2) {
-    // F + a direction flies a rotation (air only); F alone unfurls the Banner. The press stays live
-    // for its buffer, so F then a direction a moment later is still the rotation.
-    let rotated = false;
-    if (s.mode === 'air' && !s.gliding) {
-      if (lr && free(k.yaw, k.yawGoal)) { k.yawGoal -= lr * TAU; rotated = true; } // + yaw turns left
-      if (ud && free(k.pitch, k.pitchGoal)) { k.pitchGoal += ud * TAU; rotated = true; }
-    }
-    if (rotated) {
-      k.queued = 0;
-      if (k.name === 'Banner') { k.name = null; k.arms = 0; }
-    } else if (!lr && !ud && !k.name && k.yaw === k.yawGoal && k.pitch === k.pitchGoal) {
-      start(s, 'Banner', 0, 1);
-    }
+    // F + a direction drives a rotation (updateTrick reads it every tick); F alone unfurls the
+    // Banner. The press stays live for its buffer, so F then a direction a moment later is still
+    // the rotation (the drive folds the Banner away).
+    if (s.mode === 'air' && !s.gliding && (lr || ud)) { k.queued = 0; return; }
+    if (!lr && !ud && !k.name && !rotating(k)) start(s, 'Banner', 0, 1);
     return;
   }
   // E: the trick in hand
@@ -75,22 +68,40 @@ function award(s: RiderState, name: TrickName, value: number) {
   s.trick.pending.push({ name, score: value });
 }
 
+const approach = (v: number, target: number, step: number) =>
+  v < target ? Math.min(target, v + step) : Math.max(target, v - step);
+
 /**
- * Fly one rotation axis toward the turn it is committed to: spin up at TRICK.rotAccel, hold `rate`,
- * and ease the last of it in (the in-air correction). `held` (-1, 0, +1 in the axis's own sense)
- * is the direction still asked for: held through the end of a turn it commits the next.
+ * One rotation axis for a tick. Driven (`u` = -1 / +1 in the axis's own sense) it accelerates
+ * toward `u * max` (against the turn that is a brake), and the first tick of a drive kicks `kick`
+ * in at once. Coasting it loses `coast` of its rate per second, and once within
+ * TRICK.squareWindow of a square (a multiple of `step`) ahead of it, the in-air correction eases it
+ * in; one turning slower than `settle` (rad/s) settles back onto the square it just passed.
  */
-function rotate(angle: number, vel: number, goal: number, rate: number, held: number, dt: number): [number, number, number] {
-  let rem = goal - angle;
-  if (rem === 0 && vel === 0) return [angle, vel, goal];
-  const dir = Math.sign(rem) || Math.sign(vel);
-  if (held === dir && Math.abs(rem) < TRICK.rotChain) { goal += dir * TAU; rem = goal - angle; }
-  const want = dir * Math.min(rate, Math.max(1.5, Math.abs(rem) * TRICK.rotEase));
-  const dv = want - vel, lim = TRICK.rotAccel * dt;
-  vel += dv > lim ? lim : dv < -lim ? -lim : dv;
-  angle += vel * dt;
-  if ((goal - angle) * dir <= 0.002) return [goal, 0, goal];
-  return [angle, vel, goal];
+function drive(angle: number, vel: number, u: number, prev: number, accel: number, max: number, kick: number, coast: number, step: number, settle: number, dt: number): [number, number] {
+  if (u !== 0) {
+    if (u !== prev) vel += u * kick;
+    vel = approach(vel, u * max, accel * dt);
+    return [angle + vel * dt, vel];
+  }
+  if (vel === 0 && angle === 0) return [0, 0];
+  vel *= Math.exp(-coast * dt);
+  const dir = Math.sign(vel) || 1;
+  const ahead = (dir > 0 ? Math.ceil(angle / step - 1e-9) : Math.floor(angle / step + 1e-9)) * step;
+  const behind = ahead - dir * step;
+  let target = NaN;
+  if (Math.abs(ahead - angle) <= TRICK.squareWindow) target = ahead;
+  else if (Math.abs(angle - behind) <= TRICK.squareWindow && Math.abs(vel) < settle) target = behind;
+  if (Number.isNaN(target)) {
+    if (Math.abs(vel) < 0.05) vel = 0;
+    return [angle + vel * dt, vel];
+  }
+  const rem = target - angle;
+  const want = Math.sign(rem) * Math.min(Math.max(Math.abs(vel), 2.5), Math.max(1.5, Math.abs(rem) * TRICK.rotEase));
+  vel = approach(vel, want, 40 * dt);
+  const next = angle + vel * dt;
+  if (Math.abs(target - next) < 0.002 || Math.sign(target - next) !== Math.sign(rem)) return [target, 0];
+  return [next, vel];
 }
 
 /** Advance the rotations, the trick in hand and the rig's body english. */
@@ -100,28 +111,48 @@ export function updateTrick(s: RiderState, inp: InputFrame, dt: number, ev: Even
   if (k.queuedT > 0) { k.queuedT -= dt; if (k.queuedT <= 0) { k.queuedT = 0; k.queued = 0; } }
   const ease = (x: number) => x * x * (3 - 2 * x);
 
-  // rotations
+  // rotations: + yaw turns left, so D (steer +1) drives the yaw negative
   const air = s.mode === 'air';
-  const style = air && inp.style;
-  const spinning = k.yaw !== k.yawGoal, flipping = k.pitch !== k.pitchGoal;
-  if (spinning || k.yawV !== 0) [k.yaw, k.yawV, k.yawGoal] = rotate(k.yaw, k.yawV, k.yawGoal, SPIN_RATE, style ? -lrOf(inp) : 0, dt);
-  if (flipping || k.pitchV !== 0) {
-    const rate = k.pitchGoal >= k.pitch ? BACK_RATE : FRONT_RATE;
-    [k.pitch, k.pitchV, k.pitchGoal] = rotate(k.pitch, k.pitchV, k.pitchGoal, rate, style ? udOf(inp) : 0, dt);
+  if (air) {
+    const style = inp.style && !s.gliding;
+    const yawU = style ? -lrOf(inp) : 0, pitchU = style ? udOf(inp) : 0;
+    if ((yawU || pitchU) && k.name === 'Banner') { k.name = null; k.arms = 0; }
+    // a spin thrown the way the take-off was carving is already wound up
+    const wound = yawU !== 0 && -yawU === Math.sign(s.lipWindUp) ? 1 + TRICK.windUp * Math.min(1, Math.abs(s.lipWindUp)) : 1;
+    // close to touchdown a spin may square up onto a half-turn too: landed fakie, it reverts
+    const half = s.predLand.valid && s.predLand.t < TRICK.halfLead;
+    [k.yaw, k.yawV] = drive(k.yaw, k.yawV, yawU, k.yawDrive, TRICK.spinAccel * wound, TRICK.spinMax, TRICK.spinKick * wound,
+      TRICK.coastDamp, half ? Math.PI : TAU, half ? TRICK.halfSettle : TRICK.settle, dt);
+    [k.pitch, k.pitchV] = drive(k.pitch, k.pitchV, pitchU, k.pitchDrive, TRICK.flipAccel, TRICK.flipMax, TRICK.flipKick,
+      TRICK.flipCoast, TAU, TRICK.settle, dt);
+    k.yawDrive = yawU; k.pitchDrive = pitchU;
+  } else {
+    k.yawDrive = 0; k.pitchDrive = 0;
   }
+  const spinning = k.yawV !== 0, flipping = k.pitchV !== 0;
 
-  // the trick in hand
+  // the trick in hand. Held tricks build fast and come back square at a finite rate (holdReturn
+  // from full): a tabletop let go late is still laid over when the wheels touch.
+  const tableBack = (TRICK.table / TRICK.holdReturn) * dt, barsBack = (TRICK.xup / TRICK.holdReturn) * dt;
   let hands = 0, feet = 0;
   if (!k.name) {
-    k.roll *= Math.exp(-dt * 10); k.fork *= Math.exp(-dt * 14); k.frame *= Math.exp(-dt * 18); k.arms *= Math.exp(-dt * 8);
+    k.roll = approach(k.roll, 0, tableBack);
+    k.fork = approach(k.fork, 0, barsBack);
+    k.frame *= Math.exp(-dt * 18); k.arms *= Math.exp(-dt * 8);
   } else {
     k.t += dt;
     const p = k.dur > 0 ? Math.min(1, k.t / k.dur) : 1;
     switch (k.name) {
       case 'Barspin': k.fork = ease(p) * TAU * k.dir; hands = p > 0.05 && p < 0.86 ? 1 : 0; break;
       case 'Tailwhip': k.frame = ease(p) * TAU; feet = p > 0.03 && p < 0.88 ? 1 : 0; break;
-      case 'Tabletop': k.roll += ((inp.trick ? 1.3 : 0) - k.roll) * Math.min(1, dt * 11); break;
-      case 'X-up': k.fork += ((inp.trick ? TRICK.xup : 0) - k.fork) * Math.min(1, dt * 13); break;
+      case 'Tabletop':
+        if (inp.trick) k.roll += (TRICK.table - k.roll) * Math.min(1, dt * 11);
+        else k.roll = approach(k.roll, 0, tableBack);
+        break;
+      case 'X-up':
+        if (inp.trick) k.fork += (TRICK.xup - k.fork) * Math.min(1, dt * 13);
+        else k.fork = approach(k.fork, 0, barsBack);
+        break;
       case 'Banner': k.arms += ((inp.style ? 1 : 0) - k.arms) * Math.min(1, dt * 8); break;
     }
     const hold = k.dur === 0;
@@ -155,43 +186,67 @@ function finish(s: RiderState) {
 export function resetTricks(k: TrickState) {
   k.name = null;
   k.pending.length = 0;
-  k.yaw = k.yawV = k.yawGoal = 0;
-  k.pitch = k.pitchV = k.pitchGoal = 0;
+  k.yaw = k.yawV = k.yawDrive = 0;
+  k.pitch = k.pitchV = k.pitchDrive = 0;
   k.fork = k.frame = k.roll = k.arms = 0;
   k.hands = k.feet = k.curl = 0;
   k.queued = 0; k.queuedT = 0;
 }
 
+/** The whip's yaw (rad, + nose left) as the landing reads it: a scrub lays the bike over more than it turns it. */
+export const whipYaw = (s: RiderState) => -s.whip * PHYS.whipYaw * (s.scrubbed ? TRICK.scrubYaw : 1);
+
+/** The bike's whole yaw off its travel (rad, + nose left, unwrapped): the spin flown so far and the whip. */
+export const bodyYaw = (s: RiderState) => s.trick.yaw + whipYaw(s);
+
+export type Touchdown = 'ok' | 'crooked' | 'revert' | 'sketchy' | 'crash';
+
 /**
- * Touchdown (or a latch onto a rail or the wall). A rotation within TRICK.snapAngle of square is
- * landed and its whole turns banked; past TRICK.crashAngle the bike comes down sideways or on its
- * back; between the two it is Sketchy and everything in the air is lost. A timed trick still
- * turning counts the same way.
+ * Touchdown (or a latch onto a rail or the wall). The bike's yaw off its travel (`bodyYaw`, wrapped):
+ * within TRICK.square it lands as flown; to TRICK.crooked, or within TRICK.halfWindow of a half-turn,
+ * it lands into a slide or a revert (the caller seeds it); to TRICK.sketchyYaw Sketchy and
+ * everything in the air is lost; past that it comes down sideways. A flip within TRICK.snapAngle of
+ * square lands, past TRICK.crashAngle it is a bail. A timed trick still turning, or a tabletop still
+ * laid flat past TRICK.tableSketchy, is Sketchy.
  */
-export function landTricks(s: RiderState, ev: EventBus): 'ok' | 'sketchy' | 'crash' {
+export function landTricks(s: RiderState, ev: EventBus): Touchdown {
   const k = s.trick;
-  let result: 'ok' | 'sketchy' | 'crash' = 'ok';
-  const off = (a: number) => Math.abs(a - Math.round(a / TAU) * TAU);
-  const worst = Math.max(off(k.yaw), off(k.pitch));
-  if (worst > TRICK.crashAngle) result = 'crash';
-  else if (worst > TRICK.snapAngle) result = 'sketchy';
+  const body = bodyYaw(s);
+  const yawOff = Math.abs(wrapAngle(body));
+  let result: Touchdown;
+  if (yawOff <= TRICK.square) result = 'ok';
+  else if (yawOff <= TRICK.crooked) result = 'crooked';
+  else if (Math.PI - yawOff <= TRICK.halfWindow) result = 'revert';
+  else if (yawOff <= TRICK.sketchyYaw) result = 'sketchy';
+  else result = 'crash';
+  const flipOff = Math.abs(k.pitch - Math.round(k.pitch / TAU) * TAU);
+  if (flipOff > TRICK.crashAngle) result = 'crash';
+  else if (flipOff > TRICK.snapAngle && result !== 'crash') result = 'sketchy';
+  const clean = () => result === 'ok' || result === 'crooked' || result === 'revert';
+  if (Math.abs(k.roll) > TRICK.tableSketchy && clean()) result = 'sketchy';
   if (k.name) {
     const hold = k.dur === 0;
     const remaining = hold ? 0 : k.dur - k.t;
     const rotLeft = remaining > 0 ? (remaining / k.dur) * TAU : 0;
     if (hold || remaining <= TRICK.completeWindow || rotLeft <= TRICK.snapAngle) finish(s);
-    else { k.name = null; if (result === 'ok') result = 'sketchy'; }
+    else {
+      if (k.name === 'Barspin') k.fork = 0;
+      k.name = null;
+      if (clean()) result = 'sketchy';
+    }
   }
-  if (result === 'ok') {
-    const spins = Math.abs(Math.round(k.yaw / TAU)), flips = Math.round(k.pitch / TAU);
+  if (clean()) {
+    const flips = Math.round(k.pitch / TAU);
     if (flips) {
       const two = Math.abs(flips) >= 2;
       const name: TrickName = flips > 0 ? (two ? 'Double Backflip' : 'Backflip') : two ? 'Double Frontflip' : 'Frontflip';
       award(s, name, BASE[name] * (two ? Math.abs(flips) - 1 : 1));
     }
-    if (spins) {
-      const name: TrickName = spins >= 3 ? '1080' : spins === 2 ? '720' : '360';
-      award(s, name, BASE[name] * (spins > 3 ? spins / 3 : 1));
+    // a whip is not a spin: only the turn flown with F counts, to the nearest half-turn the whole bike landed on
+    const half = k.yaw === 0 ? 0 : Math.round(Math.abs(body) / Math.PI);
+    if (half) {
+      const name = spinName(half);
+      award(s, name, BASE[name] * (half > 6 ? half / 6 : 1));
     }
     for (const p of k.pending) {
       lineAction(s, 'trick:' + p.name, p.score, ev, false);
@@ -202,9 +257,10 @@ export function landTricks(s: RiderState, ev: EventBus): 'ok' | 'sketchy' | 'cra
     }
   }
   k.pending.length = 0;
-  k.yaw = k.yawV = k.yawGoal = 0;
-  k.pitch = k.pitchV = k.pitchGoal = 0;
-  k.frame = 0; k.fork = 0; k.roll = 0;
+  k.yaw = k.yawV = k.yawDrive = 0;
+  k.pitch = k.pitchV = k.pitchDrive = 0;
+  // (a tabletop or X-up still out comes back square on the ground at its own rate)
+  k.frame = 0;
   return result;
 }
 

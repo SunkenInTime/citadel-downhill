@@ -28,7 +28,8 @@ export type Action = keyof typeof KEYS;
  * Gamepad, standard mapping. Triggers are the bike: RT pedals and LT brakes (and slides), both
  * analog. The left stick steers and, in the air, leans. LB or B crouches (pump / attack stance),
  * A hops and glides, X is the trick button and Y the style button (spins, flips, the bell).
- * The right stick is the rider's weight: pull it down to crouch and preload, flick it up to hop.
+ * The right stick is the rider's weight: pull it down to crouch and preload, flick it up to hop,
+ * and throw it sideways in the air to whip the bike under you (the left stick still steers the arc).
  */
 export const PAD = {
   light: [0],
@@ -58,4 +59,6 @@ export const PAD = {
   weightDown: 0.5,
   weightUp: 0.35,
   flickWindow: 220,
+  /** Right stick X is the whip only while it beats this share of the stick's Y (a pull or a flick is not a whip). */
+  whipDominance: 0.8,
 } as const;

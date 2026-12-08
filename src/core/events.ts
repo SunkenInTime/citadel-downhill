@@ -19,7 +19,7 @@ export type GameEvent =
   | { type: 'carveSnap'; gain: number }
   | { type: 'driftStart'; dir: number }
   /** A drift ended without a boost: released too early, stalled, left the ground, or hopped out early. */
-  | { type: 'driftEnd'; reason: 'short' | 'slow' | 'air' | 'hop' }
+  | { type: 'driftEnd'; reason: 'short' | 'slow' | 'air' | 'hop' | 'revert' }
   | { type: 'driftBoost'; gain: number; charge: number; tier: 'boost' | 'super'; stone: boolean }
   | { type: 'driftHop'; dir: number }
   | { type: 'glideStart' }

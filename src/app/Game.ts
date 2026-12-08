@@ -12,6 +12,7 @@ import {
 } from '../sim/RiderState';
 import { step, createSimContext, type SimContext, type GameMode } from '../sim/step';
 import { GhostTrack } from '../sim/ghost';
+import { spinName } from '../sim/tricks';
 import { Input } from '../input/Input';
 import { GameView } from '../render/Renderer';
 import { loadModels, type Models } from '../render/assets';
@@ -619,14 +620,15 @@ export class Game {
       for (const p of k.pending) chain.push(p.name.toUpperCase());
       if (k.name) { r.live = chain.length; chain.push(k.name.toUpperCase()); }
       const TAU = Math.PI * 2;
-      const spins = Math.round(Math.abs(k.yawGoal) / TAU);
-      if (spins) {
-        if (k.yaw !== k.yawGoal) r.live = chain.length;
-        chain.push(spins >= 3 ? '1080' : spins === 2 ? '720' : '360');
+      // (driven: named by the half-turns turned so far, live while it is still coming round)
+      const half = Math.round(Math.abs(k.yaw) / Math.PI);
+      if (half) {
+        if (k.yawV !== 0) r.live = chain.length;
+        chain.push(spinName(half));
       }
-      const flips = Math.round(k.pitchGoal / TAU);
+      const flips = Math.round(k.pitch / TAU);
       if (flips) {
-        if (k.pitch !== k.pitchGoal) r.live = chain.length;
+        if (k.pitchV !== 0) r.live = chain.length;
         chain.push((Math.abs(flips) >= 2 ? 'DOUBLE ' : '') + (flips > 0 ? 'BACKFLIP' : 'FRONTFLIP'));
       }
     }

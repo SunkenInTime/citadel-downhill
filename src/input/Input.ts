@@ -165,6 +165,7 @@ export class Input {
     let heavy = this.held('heavy') ? 1 : 0;
     // in the air the same two keys lean the bike: W nose down, S nose up
     let pitch = down - up;
+    let bikeX = 0;
     if (p) {
       const sx = axis(p.axes[PAD.steerAxes[0]] ?? 0), sy = axis(p.axes[PAD.steerAxes[1]] ?? 0);
       if (sx !== 0) steer = Math.sign(sx) * Math.pow(Math.abs(sx), PAD.steerCurve);
@@ -174,11 +175,16 @@ export class Input {
       // weight stick pulled down, or still on its way up into a flick: the crouch
       const wy = p.axes[PAD.weightAxes[1]] ?? 0;
       if (wy > PAD.weightDown || this.flickHeld || performance.now() - this.weightDownAt < PAD.flickWindow * 0.6) heavy = 1;
+      // and thrown sideways it is the bike under the rider (the air whip). A pull or a flick is
+      // never a whip: X only counts while it is the stick's main direction.
+      const wx = axis(p.axes[PAD.weightAxes[0]] ?? 0);
+      bikeX = Math.abs(wx) > Math.abs(axis(wy)) * PAD.whipDominance ? Math.sign(wx) * Math.pow(Math.abs(wx), PAD.steerCurve) : 0;
     }
     if (this.scripted) steer += this.scriptedSteer;
     out.steer = Math.max(-1, Math.min(1, steer));
     out.up = up; out.down = down; out.heavy = heavy;
     out.pitch = Math.max(-1, Math.min(1, pitch));
+    out.bikeX = Math.max(-1, Math.min(1, bikeX));
     out.light = this.held('light');
     out.trick = this.held('trick');
     out.style = this.held('style');

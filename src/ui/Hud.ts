@@ -31,11 +31,12 @@ const CONTROLS: { k: Cap[]; p: Cap[]; what: string; sub?: string }[] = [
   { k: ['k:W'], p: ['t:RT'], what: 'pedal', sub: 'air · nose down' },
   { k: ['k:S'], p: ['t:LT'], what: 'brake', sub: 'air · nose up' },
   { k: ['k:A', 'k:D'], p: ['t:LS'], what: 'steer & carve', sub: 'on a rail · balance' },
+  { k: ['k:A', 'k:D'], p: ['t:RS'], what: 'air whip', sub: 'in the air · hold it deeper · land it crooked to slide' },
   { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], what: 'power-slide', sub: 'let go of S to boost' },
   { k: ['k:Space'], p: ['p:A'], what: 'hop', sub: 'tap pops · hold preloads · rail’s end: end pop' },
   { k: ['k:Shift'], p: ['t:LB'], what: 'crouch & pump', sub: 'air · dive · rail · tuck for speed' },
   { k: ['k:E'], p: ['p:X'], what: 'bike trick', sub: '+ ←→ barspin · W tailwhip · S tabletop<br>alone x-up · on the ground: manual · on a rail: smith' },
-  { k: ['k:F'], p: ['p:Y'], what: 'spin & flip', sub: '+ ←→ 360 · S backflip · W frontflip<br>alone: banner · on a rail: switch' },
+  { k: ['k:F'], p: ['p:Y'], what: 'spin & flip', sub: '+ ←→ spin, hold for more · S backflip · W frontflip<br>land a 180 to revert · alone: banner · on a rail: switch' },
 ];
 const UTILITY: [Cap, string][] = [['k:C', 'camera'], ['k:R', 'restart'], ['k:H', 'hide hud'], ['k:Tab', 'controls']];
 

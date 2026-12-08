@@ -10,7 +10,7 @@ import { WATCH_OUT } from '../world/placement';
 import { grindLock, type InputFrame, type RiderState } from './RiderState';
 import { addFlow, bankLine, lineAction, lineTick, loseLine, updateLine } from './flow';
 import { predictArc, newPrediction, type Prediction } from './trajectory';
-import { trickInput, updateTrick, landTricks, updateManual, resetTricks } from './tricks';
+import { trickInput, updateTrick, landTricks, updateManual, resetTricks, rotating, bodyYaw, whipYaw } from './tricks';
 
 export type GameMode = 'timeAttack' | 'flowScore' | 'endless';
 
@@ -99,9 +99,6 @@ function wallStoneX(course: Course, z: number, h: number) {
   }
   return course.wallX(z) + off;
 }
-
-/** The player is flying a rotation (spin or flip) that has not come round yet. */
-const rotating = (s: RiderState) => s.trick.yaw !== s.trick.yawGoal || s.trick.pitch !== s.trick.pitchGoal;
 
 /** The soft cap: by Flow tier, raised for a while by a gate and by a rail (on it and just after). */
 function speedCap(s: RiderState) {
@@ -195,9 +192,12 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
     if (Math.abs(s.wallFace) < 1e-4) s.wallFace = 0;
   }
 
-  // air body-english: steer whips the bike under the rider (cosmetic; the arc itself is the air steer)
-  const whipT = s.mode === 'air' && s.airT > 0.08 && (s.popped || s.airT > PHYS.skimTime) ? clamp(inp.steer, -1, 1) : 0;
-  s.whip = dampRate(s.whip, whipT, whipT !== 0 ? PHYS.whipRate : PHYS.whipRate * 1.5, dt);
+  whipBike(s, inp, dt);
+  // a landing's yaw left over past the slip angle (a half-turn landed fakie) unwinds on the ground
+  if (s.revertYaw !== 0) {
+    const r = Math.abs(s.revertYaw), d = Math.max(DRIFT.unwindMin, r * DRIFT.unwindRate) * dt;
+    s.revertYaw = r <= d ? 0 : s.revertYaw - Math.sign(s.revertYaw) * d;
+  }
 
   // speed rumble through the bars and the frame (the attack stance steadies it)
   if (s.mode === 'ground' && s.speed > PHYS.rumbleFrom) {
@@ -256,6 +256,31 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
   }
 }
 
+/**
+ * The air whip: the bike thrown out sideways under the rider. The right stick (pad) owns it when
+ * it is thrown; otherwise the steer does, unless F has it driving a spin. It builds toward the
+ * throw over PHYS.whipBuild s (held longer, it goes deeper) and comes back square at a finite
+ * rate, PHYS.whipReturn s from full, on the ground too: a whip held late lands crooked. A lip
+ * scrub throws it to the lean's side at once.
+ */
+function whipBike(s: RiderState, inp: InputFrame, dt: number) {
+  let target = 0, build = 1 / PHYS.whipBuild;
+  if (s.scrubT > 0) {
+    s.scrubT = Math.max(0, s.scrubT - dt);
+    target = Math.sign(s.lean) || 1;
+    build = 1 / TRICK.scrubSnap;
+  } else if (s.mode === 'air' && s.airT > 0.08 && (s.popped || s.airT > PHYS.skimTime)) {
+    const spin = inp.style && Math.abs(inp.steer) > 0.4;
+    target = Math.abs(inp.bikeX) > PHYS.whipStick ? inp.bikeX : spin ? 0 : inp.steer;
+    target = clamp(target, -1, 1);
+  }
+  const out = target !== 0 && (s.whip === 0 || Math.sign(target) === Math.sign(s.whip)) && Math.abs(target) > Math.abs(s.whip);
+  const prev = s.whip;
+  const d = (out ? build : 1 / PHYS.whipReturn) * dt;
+  s.whip = s.whip < target ? Math.min(target, s.whip + d) : Math.max(target, s.whip - d);
+  s.whipV = (s.whip - prev) / dt;
+}
+
 // ---------------------------------------------------------------- ground
 function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, heavyReleased: boolean, chargeHeld: number) {
   const ev = ctx.ev;
@@ -276,7 +301,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   const steerRate = lerp(PHYS.steerRateLow, PHYS.steerRateHigh, invLerp(PHYS.steerRateLowSpeed, PHYS.steerRateHighSpeed, v));
   s.steerCmd = dampRate(s.steerCmd, steer, steerRate, dt);
   // power-slide: brake + steer at speed whips the rear out; releasing the brake snaps it back for a boost
-  v = driftControl(s, inp, ctx, v, leanMax);
+  v = driftControl(s, inp, ctx, v, leanMax, dt);
 
   let omega: number;
   if (s.drifting) {
@@ -585,7 +610,7 @@ function hop(s: RiderState, ctx: SimContext, kind: 'light' | 'release', charge: 
  * Exit: releasing the brake snaps the rear back into grip, with a whip boost once the slide was
  * committed; stalling below DRIFT.exitSpeed just ends it. Returns the speed after any release boost.
  */
-function driftControl(s: RiderState, inp: InputFrame, ctx: SimContext, v: number, leanMax: number): number {
+function driftControl(s: RiderState, inp: InputFrame, ctx: SimContext, v: number, leanMax: number, dt: number): number {
   const ev = ctx.ev;
   const steer = clamp(inp.steer, -1, 1);
   if (!s.drifting) {
@@ -604,6 +629,14 @@ function driftControl(s: RiderState, inp: InputFrame, ctx: SimContext, v: number
   // the soft course bounds: never slide out of the world
   const offCourse = s.x < ctx.course.boundsX[0] + 25 && s.driftDir < 0;
   if (v < DRIFT.exitSpeed) { endDrift(s, ev, 'slow'); return v; }
+  // landed crooked or fakie: the slide holds for its grace without the brake. Caught with the brake
+  // it is a full slide from here; still let go when the grace runs out, the rear swings back in.
+  if (s.revertT > 0 && !offCourse) {
+    if (inp.down >= DRIFT.brakeIn) { s.revertT = 0; return v; }
+    s.revertT = Math.max(0, s.revertT - dt);
+    if (s.revertT === 0) endDrift(s, ev, 'revert');
+    return v;
+  }
   if (inp.down < DRIFT.brakeOut || offCourse) return v + releaseDrift(s, ev, 'short');
   return v;
 }
@@ -615,11 +648,13 @@ function driftControl(s: RiderState, inp: InputFrame, ctx: SimContext, v: number
 function driftTurn(s: RiderState, inp: InputFrame, v: number, leanMax: number, dt: number): number {
   const into = clamp(inp.steer, -1, 1) * s.driftDir; // +1 into the slide, -1 full counter-steer
   const mag = into >= 0 ? lerp(DRIFT.angleBase, DRIFT.angleMax, into) : lerp(DRIFT.angleBase, DRIFT.angleMin, -into);
-  s.driftAngle = dampRate(s.driftAngle, s.driftDir * mag, DRIFT.angleRate, dt);
+  // (a landed slide in its grace, brake not held: the rear is already swinging back into line)
+  const grace = s.revertT > 0;
+  s.driftAngle = grace ? dampRate(s.driftAngle, 0, DRIFT.revertRate, dt) : dampRate(s.driftAngle, s.driftDir * mag, DRIFT.angleRate, dt);
   const depth = invLerp(DRIFT.angleMin, DRIFT.angleMax, Math.abs(s.driftAngle));
   s.lean = dampRate(s.lean, s.driftDir * leanMax * lerp(DRIFT.leanWide, DRIFT.leanTight, depth), PHYS.leanRate, dt);
   s.slide = Math.max(s.slide, 0.3 + 0.7 * depth);
-  const rate = Math.min(lerp(DRIFT.turnWide, DRIFT.turnTight, depth), DRIFT.latMax / Math.max(v, 4));
+  const rate = Math.min(lerp(DRIFT.turnWide, DRIFT.turnTight, depth), DRIFT.latMax / Math.max(v, 4)) * (grace ? DRIFT.revertTurn : 1);
   return s.driftDir * rate;
 }
 
@@ -634,6 +669,7 @@ function releaseDrift(s: RiderState, ev: EventBus, fallback: 'short' | 'hop'): n
   const tier = s.driftT >= DRIFT.superT ? 'super' : 'boost';
   const gain = lerp(DRIFT.boostMin, DRIFT.boostMax, Math.min(1, charge / DRIFT.boostFullCharge));
   s.drifting = false;
+  s.revertT = 0;
   s.driftCharge = 0;
   s.carveCharge = 0;
   s.driftBoostT = DRIFT.boostShow;
@@ -644,9 +680,10 @@ function releaseDrift(s: RiderState, ev: EventBus, fallback: 'short' | 'hop'): n
 }
 
 /** End a slide without a payout. */
-function endDrift(s: RiderState, ev: EventBus, reason: 'short' | 'slow' | 'air' | 'hop') {
+function endDrift(s: RiderState, ev: EventBus, reason: 'short' | 'slow' | 'air' | 'hop' | 'revert') {
   if (!s.drifting) return;
   s.drifting = false;
+  s.revertT = 0;
   s.driftCharge = 0;
   s.carveCharge = 0;
   ev.emit({ type: 'driftEnd', reason });
@@ -679,6 +716,24 @@ function driftHop(s: RiderState, ctx: SimContext, charge: number) {
 function takeOff(s: RiderState, ctx: SimContext, popped: boolean) {
   // rolled off a kicker's lip unpopped: the ramp still springs the bike up a little
   if (!popped && s.lastRamp < 0.15) s.vy += PHYS.lipLift;
+  // the carve the bike leaves the ground in winds up a spin thrown the same way (+ = turning right)
+  s.lipWindUp = clamp(0.5 * (s.speed * s.curv) / TRICK.windUpOmega + 0.5 * s.lean / TRICK.windUpLean, -1, 1);
+  s.scrubbed = false;
+  s.scrubT = 0;
+  // Lip scrub: crouched and leaning over a lip without popping it, the rider lays the bike flat and
+  // keeps it low. Part of the throw is held down and turned along the line instead.
+  if (!popped && s.tuck > TRICK.scrubTuck && Math.abs(s.lean) > TRICK.scrubLean && s.vy > TRICK.scrubVy) {
+    const shaved = s.vy * TRICK.scrubShave;
+    s.vy -= shaved;
+    const hs = Math.hypot(s.vx, s.vz);
+    const add = clamp(shaved * TRICK.scrubFwd, TRICK.scrubFwdMin, TRICK.scrubFwdMax);
+    if (hs > 1) { const k = (hs + add) / hs; s.vx *= k; s.vz *= k; s.speed = hs + add; }
+    s.scrubbed = true;
+    s.scrubT = TRICK.scrubHold;
+    addFlow(s, FLOW.gain.scrub, ctx.ev);
+    lineAction(s, 'scrub', SCORE.scrub, ctx.ev);
+    ctx.ev.emit({ type: 'callout', text: 'SCRUB' });
+  }
   s.mode = 'air';
   s.airT = 0;
   s.popped = popped;
@@ -721,7 +776,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   // carries on; a spin's direction key is the spin, not the line
   if (hs > 0.5) {
     const rx = -s.vz / hs, rz = s.vx / hs; // right vector of travel... (rotate fwd by -90 deg)
-    const a = (skim ? PHYS.skimSteer : PHYS.airSteer) * (inp.style && rotating(s) ? 0 : inp.steer);
+    const a = (skim ? PHYS.skimSteer : PHYS.airSteer) * (inp.style && (rotating(s.trick) || Math.abs(inp.steer) > 0.4) ? 0 : inp.steer);
     s.vx += rx * a * dt; s.vz += rz * a * dt;
   }
   if (s.airT > 0.15) lineTick(s, 'air', SCORE.airPerS, dt);
@@ -751,7 +806,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   if (s.pitchLatch !== 0) {
     if (Math.abs(leanIn) > 0.3 && Math.sign(leanIn) === s.pitchLatch) leanIn = 0; else s.pitchLatch = 0;
   }
-  if (inp.style || s.trick.pitch !== s.trick.pitchGoal) leanIn = 0; // F + W / S is the flip
+  if (inp.style || s.trick.pitchV !== 0) leanIn = 0; // F + W / S is the flip
   s.trimPitch = dampRate(s.trimPitch, leanIn * PHYS.airTrim, PHYS.airTrimRate, dt);
   let targetPitch = Math.atan2(s.vy, Math.max(hs, 1)) * PHYS.airFollow + s.trimPitch;
   if (p.valid && p.t < LANDING.assistLead) {
@@ -875,7 +930,7 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
   s.landedT = 0;
   s.squashV += Math.max(0, impact) * PHYS.suspLand;
   // a skim over a meadow ripple is not a landing: no grade, no thump
-  const idle = !s.trick.name && !rotating(s) && s.trick.pending.length === 0;
+  const idle = !s.trick.name && !rotating(s.trick) && s.trick.pending.length === 0;
   const silent = !s.popped && idle && (s.airT < PHYS.groundStickMinAir || (s.airT < PHYS.skimLandAir && vn < PHYS.skimLandImpact));
   let speed = vt;
   // The hill's payback: the air had plain gravity where the ground has the rush. Onto a down-slope
@@ -891,6 +946,9 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
     s.speed = vt;
     s.landGrade = '';
   } else {
+    // the bike's yaw off its travel as the tyres touch (the spin's residual and the whip), read
+    // before the tricks are banked
+    const body = bodyYaw(s), whipPart = whipYaw(s), spinDir = Math.sign(s.trick.yawV), spinRest = wrapAngle(s.trick.yaw);
     const trick = landTricks(s, ev);
     if (trick === 'crash' && s.immune <= 0) {
       // came down sideways or on its back
@@ -905,6 +963,8 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
     else if (alpha <= LANDING.cleanAlpha || impact < (matched ? LANDING.matchSoak : 5.5)) grade = 'clean'; // small hops never punish
     else if (alpha <= LANDING.heavyAlpha) grade = matched ? 'clean' : 'heavy';
     else grade = matched && impact <= LANDING.bailNormal ? 'heavy' : 'slam';
+    // touching down still laid over (a tabletop) or with the bars crossed (an X-up): a grade worse
+    if (Math.abs(s.trick.roll) > TRICK.tableHeavy || Math.abs(s.trick.fork) > TRICK.xupHeavy) grade = grade === 'butter' ? 'clean' : grade === 'clean' ? 'heavy' : grade;
     if (grade === 'butter') {
       // the drop is turned into speed and the suspension rebounds into the next pedal stroke
       // (a real landing's worth: a skim off a ripple earns next to nothing)
@@ -935,6 +995,9 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
       addFlow(s, FLOW.sketchy, ev);
       if (misalign > LANDING.bailMisalign * 1.6 && s.immune <= 0) { s.speed = speed; doBail(s, ctx, 'sketchy'); return; }
     }
+    if (trick === 'crooked' || trick === 'revert') landSlide(s, ev, body, whipPart, spinDir, trick === 'revert');
+    // (square or Sketchy, the last of the spin's turn comes round on the tyres instead of popping)
+    else s.revertYaw = spinRest;
     s.landGrade = grade;
     s.shake = grade === 'butter' ? 0 : Math.min(1, impact / 14) * (grade === 'clean' ? 0.4 : 0.8);
     ev.emit({ type: 'land', grade, impact, stomp });
@@ -954,6 +1017,44 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
   s.pitch = surfPitch;
   s.diving = false;
   s.softLand = false;
+  s.scrubbed = false;
+  s.lipWindUp = 0;
+}
+
+/**
+ * Touchdown crooked (TRICK.crooked) or fakie (a half-turn): the tyres bite with the bike turned off
+ * its travel, so it lands straight into a slide, the slip seeded from the landing's own yaw and a
+ * starter charge with it. For DRIFT.revertT s it holds without the brake; caught with the brake it
+ * is a full slide (and its boost), let go it swings back into line: the revert. A half-turn keeps
+ * coming round the way it was spinning; whatever is past the slip angle unwinds on the tyres.
+ */
+function landSlide(s: RiderState, ev: EventBus, body: number, whipPart: number, spinDir: number, revert: boolean) {
+  let o = wrapAngle(body); // + nose left of travel
+  let dir: number; // the slide's side: + the nose points right of travel (DRIFT: body = heading - driftAngle)
+  if (revert) {
+    dir = spinDir || -Math.sign(o) || 1;
+    if (Math.sign(o) === dir) o -= dir * Math.PI * 2;
+  } else dir = -Math.sign(o) || 1;
+  const slip = clamp(Math.abs(o), DRIFT.angleMin, DRIFT.angleMax);
+  s.drifting = true;
+  s.driftDir = dir;
+  s.driftAngle = dir * slip;
+  s.revertYaw = o + s.driftAngle;
+  s.driftT = 0;
+  s.driftCharge = Math.min(DRIFT.chargeCap, DRIFT.landCharge * slip);
+  s.carveCharge = 0;
+  s.revertT = DRIFT.revertT;
+  s.whip = 0; s.whipV = 0;
+  ev.emit({ type: 'driftStart', dir });
+  if (revert) {
+    addFlow(s, FLOW.gain.revert, ev);
+    lineAction(s, 'revert', SCORE.revert, ev);
+    ev.emit({ type: 'callout', text: 'REVERT' });
+  } else if (whipPart * o > 0 && Math.abs(whipPart) >= Math.max(TRICK.whipSlideMin, TRICK.whipSlideShare * Math.abs(o)) && s.airT > 0.3) {
+    addFlow(s, FLOW.gain.whipSlide, ev);
+    lineAction(s, 'whipSlide', SCORE.whipSlide, ev);
+    ev.emit({ type: 'callout', text: 'WHIP SLIDE' });
+  }
 }
 
 function checkGap(s: RiderState, ctx: SimContext) {
@@ -1505,6 +1606,7 @@ export function doBail(s: RiderState, ctx: SimContext, reason = 'crash') {
   s.shake = 0.8;
   s.rail = null;
   resetTricks(s.trick);
+  s.revertYaw = 0;
   addFlow(s, -BAIL.flowLoss, ev);
   loseLine(s, ev);
   ev.emit({ type: 'bail' });
@@ -1559,7 +1661,8 @@ function respawn(s: RiderState, ctx: SimContext) {
   resetTricks(s.trick);
   s.lean = 0;
   s.landedT = 0;
-  s.squash = 0; s.squashV = 0; s.whip = 0; s.drifting = false; s.driftAngle = 0;
+  s.squash = 0; s.squashV = 0; s.whip = 0; s.whipV = 0; s.drifting = false; s.driftAngle = 0;
+  s.revertT = 0; s.revertYaw = 0; s.scrubbed = false; s.scrubT = 0; s.lipWindUp = 0;
   s.grindKick = 0; s.softLand = false;
   s.safe.length = Math.max(0, s.safe.indexOf(spot));
   ctx.ev.emit({ type: 'respawn' });

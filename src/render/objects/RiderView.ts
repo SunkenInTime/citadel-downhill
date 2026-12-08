@@ -29,7 +29,7 @@ import { col } from '../tsl/palette';
 import { riderMaterialFor, riderUniforms } from '../materials/RiderMaterial';
 import { type SunMap, LAYER_CASTER } from '../tsl/sunVisibility';
 import type { BackField, CapeDrive } from '../../sim/cape/ClothSim';
-import { CAPE_SIM, DRIFT, GRIND, PHYS, WALL } from '../../config/tuning';
+import { CAPE_SIM, DRIFT, GRIND, PHYS, TRICK, WALL } from '../../config/tuning';
 import { Particles } from './Particles';
 
 const NODE_NAMES = [
@@ -104,8 +104,6 @@ const MOTION = {
   hip: [17, 23] as const,
   hipZeta: 0.92,
   hipAir: 1.6,
-  /** Air whip. */
-  whip: [20, 0.85] as const,
   /** Roll rate (rad/s) at which the rider is half-way light, how far the hips rise going light (m) and sink settling in, and the chest's dip with it (rad). */
   lightRate: 2.8,
   light: 0.03,
@@ -229,7 +227,6 @@ export class RiderView {
   private barS = spring();
   private rollS = spring();
   private hipS = spring();
-  private whipS = spring();
   private lastPos = new Vector3();
   private posed = false;
   /** Paused live frames (dt 0) keep the springs and every smoothed value where they are, instead of snapping them to their targets as a posed still does. Verification captures set this. */
@@ -614,11 +611,17 @@ export class RiderView {
       yaw,
       -carve + bank * WALL.bank * (1 - 0.14 * float),
     );
-    const whip = springTo(this.whipS, s.whip, MOTION.whip[0], MOTION.whip[1], dt, hold);
+    // The air whip is the sim's own angle (built and returned at finite rates, and read by the
+    // landing), drawn as it is: no spring of its own, so what lands crooked is what was seen. A lip
+    // scrub lays the bike over more than it turns it. A landing's leftover yaw (a half-turn landed
+    // fakie, a spin's last few degrees) unwinds on the tyres through `revertYaw`, on top of the
+    // slide's own slip angle above.
+    const whip = s.whip;
+    const scrubK = s.scrub * (1 - TRICK.scrubYaw);
     this.trickPivot.rotation.set(
       s.trickPitch + kick * 0.1,
-      s.trickYaw - whip * PHYS.whipYaw + kick * 0.55,
-      -s.trickRoll - whip * PHYS.whipRoll,
+      s.trickYaw - whip * PHYS.whipYaw * (1 - scrubK) + s.revertYaw + kick * 0.55,
+      -s.trickRoll - whip * PHYS.whipRoll * (1 + scrubK),
       'YXZ',
     );
     if (x.bail > 0) this.trickPivot.rotation.set(x.bail * 7, x.bail * 2, x.bail * 5);
@@ -755,7 +758,7 @@ export class RiderView {
     // the hop of a rail switch: the bike comes up under the rider, who stretches out of it on the way down
     py -= 0.05 * hop * grind; torsoPitch += 0.07 * flick * grind;
     // air whip: the bike is thrown out sideways, the shoulders stay with the line
-    torsoYaw += whip * PHYS.whipYaw * 0.55;
+    torsoYaw += whip * PHYS.whipYaw * (1 - scrubK) * 0.55;
     hipRoll += whip * PHYS.whipRoll * 0.5;
     // wall ride: standing off the saddle on level pedals, hips shifted up the wall (+x is the sky
     // there), chest low over the bars, elbows out
