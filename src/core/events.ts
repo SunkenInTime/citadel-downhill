@@ -5,6 +5,10 @@ export type GameEvent =
   | { type: 'latch'; clean: boolean; rail: number }
   | { type: 'unlatch'; endPop: boolean }
   | { type: 'merlon' }
+  /** The tyres tapped a stone in the air (a cairn, a parapet's coping) and bounced off it. */
+  | { type: 'bonk'; x: number; y: number; z: number; parapet: boolean }
+  /** F hopped the bike across to a parallel rail. */
+  | { type: 'railTransfer'; dir: number }
   | { type: 'wallStart' }
   | { type: 'wallEnd'; crown: boolean }
   | { type: 'gate'; index: number; chain: number }

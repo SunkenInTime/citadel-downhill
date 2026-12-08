@@ -448,6 +448,23 @@ export const GRIND = {
   switchCooldown: 0.75,
   switchCenter: 0.2,
   switchCalm: 0.45,
+  /**
+   * Rail transfer (F beside a parallel rail): the search looks `transferLook` s ahead for another
+   * rail `transferLat` m to the side being steered (either side with the stick inside
+   * `transferSteer`), within `transferDy` m of height and `transferAngle` of the line. The hop pops
+   * `transferUp` m/s, carries `transferCarry` m/s more along, and is aimed at the target: while it
+   * flies the magnet sees only that rail, `transferMagnet` times wider, and the rail left behind
+   * stays invisible to it for `transferIgnore` s after the hop would have landed.
+   */
+  transferLook: 0.28,
+  transferLat: [1.4, 4.8] as const,
+  transferSteer: 0.25,
+  transferDy: 1.8,
+  transferAngle: 40 * D,
+  transferUp: 3.4,
+  transferCarry: 1.0,
+  transferMagnet: 1.4,
+  transferIgnore: 0.25,
   /** The bike is seen to tip this far (rad) at full balance. */
   leanShow: 17 * D,
   /** Stone joints the tyres knock over (m apart): merlons, and the coping stones of a parapet. */
@@ -464,6 +481,28 @@ export const GRIND = {
   walkOut: 5.5,
   walkUp: 2.2,
   walkLock: 0.7,
+};
+
+/**
+ * Tyre tap (a stone bonk): Space in the air with the tyres just over a cairn's top or a parapet's
+ * coping (within `reach` m above it, `below` under it, inside its footprint grown by `margin`)
+ * knocks the bike back up off the stone. Up here Space does nothing else. The bounce is absolute,
+ * never stacked: vy = clamp(max(vy, 0) x `keepUp` + `popUp`, `popMin`, `popMax`), so tap after tap
+ * never climbs. The tap kicks `kick` m/s along (never past the soft cap), compresses the fork
+ * (`squash`), and keeps the grind magnet off for `lock` s so a coping bonk bounces off it. One tap
+ * per stone per flight.
+ */
+export const TAP = {
+  reach: 0.75,
+  below: 0.25,
+  margin: 0.45,
+  keepUp: 0.25,
+  popUp: 6.2,
+  popMin: 5.5,
+  popMax: 7.2,
+  kick: 0.8,
+  squash: 5,
+  lock: 0.22,
 };
 
 export const WALL = {
@@ -682,6 +721,8 @@ export const FLOW = {
     clean: 2, pump: 1,
     /** A lip scrub, a half-turn landed into a revert, a whip landed crooked into a slide. */
     scrub: 3, revert: 4, whipSlide: 4,
+    /** F across to a parallel rail, and a tyre tap off a stone. */
+    railTransfer: 4, bonk: 4,
   },
   /**
    * Riding at this speed or faster (m/s) feeds Flow (`gain.speedPerS`, full 8 m/s above), but only
@@ -710,7 +751,7 @@ export const SCORE = {
   airPerS: 10,
   crestPop: 50, perfect: 100,
   butter: 150, clean: 50,
-  grindPerS: 30, cleanLatch: 50, endPop: 75, railSwitch: 150, lockedIn: 100, perfectGrind: 200,
+  grindPerS: 30, cleanLatch: 50, endPop: 75, railSwitch: 150, railTransfer: 200, lockedIn: 100, perfectGrind: 200, bonk: 120,
   wallPerS: 60, crown: 200,
   gateBase: 100, ringBase: 75,
   thread: 100, threadDist: 1.2, threadSpeed: 18,

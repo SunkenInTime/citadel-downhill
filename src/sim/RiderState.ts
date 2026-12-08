@@ -1,5 +1,5 @@
 // Deterministic rider state (pure data, no three imports).
-import type { Rail } from '../world/types';
+import type { Collider, Rail } from '../world/types';
 import { DRIFT, GRIND, WALL } from '../config/tuning';
 
 export interface InputFrame {
@@ -187,6 +187,16 @@ export interface RiderState {
   grindPhase: number;
   /** Slipped off a rail: the drop that follows is a hard landing at worst, never a bail. */
   softLand: boolean;
+  /** Rail transfer (F beside a parallel rail): the rail the hop is aimed at, and seconds the magnet keeps to it. */
+  transferRail: Rail | null;
+  transferT: number;
+  /** F held through a transfer's take-off: not a spin until it has been let go. */
+  styleLatch: boolean;
+  /** The rail a transfer left: invisible to the magnet for `skipRailT` s. */
+  skipRail: Rail | null;
+  skipRailT: number;
+  /** Stones (cairns, parapet copings) the tyres have tapped this flight: one tap each. Cleared on touching down. */
+  tapped: Set<Collider>;
   // wall
   wallT: number;
   wallH: number;
@@ -263,6 +273,7 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     rail: null, railS: 0, railDir: 1, railT: 0, merlonAcc: 0, magnet: 0, magnetRail: null, magnetS: 0, railLock: 0,
     grindBalance: 0, grindBalanceV: 0, grindSweetT: 0, grindTier: 0, grindEdgeT: 0, grindSmith: false, grindSide: 1, grindKick: 0,
     grindSwitchT: 0, grindSwitchCd: 0, grindCalm: 0, grindPhase: 0, softLand: false,
+    transferRail: null, transferT: 0, styleLatch: false, skipRail: null, skipRailT: 0, tapped: new Set(),
     wallT: 0, wallH: 0, wallFromRamp: 9, lastRamp: 9, wallBank: 0, wallBankV: 0, wallFace: 0, wallYaw: 0, wallKickT: 0, wallIn: 0, wallSeek: 0, crownT: 9, wallGrip: 0,
     bailT: 0, bailReason: '', immune: 0, safe: [],
     flow: 0, tier: 0,

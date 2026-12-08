@@ -375,6 +375,13 @@ export class Game {
         }
         break;
       case 'merlon': v.particles.emit('chip', s.x, s.y, s.z, 2, 0.1); break;
+      case 'bonk':
+        // the tyres knock the stone's top: grit and a few pale sparks off the coping, thrown on with the bike
+        v.director.fovKick = Math.max(v.director.fovKick, 1.2);
+        v.particles.emit('chip', e.x, e.y, e.z, 5, 0.25, s.vx * 0.15, 1.5, s.vz * 0.15);
+        v.particles.spray('dust', e.x, e.y + 0.02, e.z, 8, s.vx * 0.2, 1.1, s.vz * 0.2, 1.2, 0.25);
+        v.particles.spray('spark', e.x, e.y + 0.03, e.z, 6, s.vx * 0.3, 1.6, s.vz * 0.3, 2, 0.15);
+        break;
       case 'bell': v.birds.bell(); break;
       case 'ring': {
         const r = this.course.rings.find((q) => q.index === e.index && q.chain === e.chain);

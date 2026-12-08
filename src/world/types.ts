@@ -15,7 +15,8 @@ export type AssetId =
   | 'aqueduct'
   | 'gate'
   | 'ramp'
-  | 'parapet';
+  | 'parapet'
+  | 'cairn';
 
 /** What stands in for an upgrade variant whose GLB is not on disk (resolved at render time). */
 export const ASSET_FALLBACK: Partial<Record<AssetId, AssetId>> = {

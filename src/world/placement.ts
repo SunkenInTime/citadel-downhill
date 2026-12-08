@@ -370,20 +370,66 @@ export function buildAqueduct(c: Course, x: number, spans: [number, number][], d
 
 /** Low ruined parapet (procedural stone) that doubles as a rail. */
 export function buildParapet(c: Course, x: number, zTop: number, zBot: number, name: string) {
-  const pts: number[] = [];
-  const n = Math.ceil((zTop - zBot) / 3) + 1;
-  for (let k = 0; k < n; k++) {
-    const z = zTop + ((zBot - zTop) * k) / (n - 1);
-    pts.push(x, H(c, x, z) + 0.75, z);
+  // straight along -Z on its graded pad, laid in courses of at most 5 m (each stone about a metre),
+  // topped a hair under the rail so a grind latches clean and a rider who meets it side-on hops it
+  // or slides along it
+  const n = Math.max(1, Math.ceil((zTop - zBot) / 5));
+  const knots: [number, number, number][] = [];
+  for (let k = 0; k <= n; k++) {
+    const z = zTop + ((zBot - zTop) * k) / n;
+    knots.push([x, H(c, x, z), z]);
   }
+  buildStoneLine(c, knots, name);
+}
+
+/** A drystone wall's coping above the ground it is bedded on (m): the parapet's 0.75 m of stone. */
+export const DRYSTONE_H = 0.75;
+/** How far a drystone course is bedded below the graded ground (m), so no daylight shows under it. */
+const DRYSTONE_BED = 0.06;
+
+/**
+ * Drystone field wall along a polyline of knots [x, groundY, z] (uphill first): one straight
+ * parapet stone course per chord, turned and sheared to it, so the wall kinks with the contour, and
+ * one continuous rail along its coping. Each course has its own box collider (named 'parapet', so
+ * the tyres can tap its top) and is bedded a few centimetres into the graded ground.
+ */
+export function buildStoneLine(c: Course, knots: readonly (readonly [number, number, number])[], name: string) {
+  const pts: number[] = [];
+  for (const [x, y, z] of knots) pts.push(x, y + DRYSTONE_H, z);
   c.rails.push(makeRail(c.rails.length, name, pts));
-  const zc = (zTop + zBot) / 2;
-  const ya = H(c, x, zTop), yb = H(c, x, zBot);
-  const shear = (yb - ya) / (zTop - zBot);
-  place(c, 'parapet', x, (ya + yb) / 2, zc, { sz: zTop - zBot, shear });
-  // the stone itself (0.6 x 0.75 m): topped a hair under the rail, so a grind latches clean and a
-  // rider who meets it side-on hops it or slides along it
-  collider(c, { kind: 'box', x, z: zc, halfX: 0.3, halfZ: (zTop - zBot) / 2, y0: (ya + yb) / 2 - 0.6, y1: (ya + yb) / 2 + 0.71, shear, name: 'parapet' });
+  const sy = (DRYSTONE_H + DRYSTONE_BED) / 0.75;
+  for (let i = 0; i < knots.length - 1; i++) {
+    const [xa, ya, za] = knots[i], [xb, yb, zb] = knots[i + 1];
+    const dx = xb - xa, dz = zb - za, len = Math.hypot(dx, dz);
+    if (len < 0.2) continue;
+    const rotY = Math.atan2(-dx, -dz);
+    const shear = (yb - ya) / len; // dy per metre of local -Z
+    const xc = (xa + xb) / 2, zc = (za + zb) / 2, yc = (ya + yb) / 2;
+    // (courses butt end to end: overlapped, their coplanar copings would fight; a kink leaves a
+    // joint a few centimetres wide on its outside, like any other)
+    place(c, 'parapet', xc, yc - DRYSTONE_BED, zc, { rotY, sz: len, sy, shear });
+    collider(c, { kind: 'box', x: xc, z: zc, halfX: 0.3, halfZ: len / 2, y0: yc - 0.6, y1: yc + DRYSTONE_H - 0.04, shear, rot: rotY, name: 'parapet' });
+  }
+}
+
+/** A cairn's dressed stone: 1.4 m across, 0.85 m tall (render/objects/Fortress cairnPrims). */
+export const CAIRN = { halfW: 0.7, h: 0.85 };
+
+/**
+ * A low trail cairn / boundary stone on the meadow, turned to `rotY` and bedded `bury` into the
+ * ground. Its box collider (named 'cairn') is a stone to steer round, or to tap the tyres on.
+ */
+export function buildCairn(c: Course, x: number, z: number, rotY = 0, o: { y?: number; scale?: number; bury?: number } = {}) {
+  const s = o.scale ?? 1;
+  const bury = o.bury ?? 0.08;
+  // the lowest ground under its footprint, so no corner ever shows daylight
+  let y = o.y ?? Infinity;
+  if (o.y === undefined) for (const [qx, qz] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) y = Math.min(y, H(c, x + qx * CAIRN.halfW * s * 0.9, z + qz * CAIRN.halfW * s * 0.9));
+  place(c, 'cairn', x, y - bury, z, { rotY, sx: s, sy: s, sz: s });
+  const top = y - bury + CAIRN.h * s;
+  collider(c, { kind: 'box', x, z, halfX: CAIRN.halfW * s * 0.92, halfZ: CAIRN.halfW * s * 0.92, y0: y - 0.5, y1: top, rot: rotY, name: 'cairn' });
+  c.casters.push(cylCaster(x, z, CAIRN.halfW * s, y - bury, top, 8));
+  return top;
 }
 
 /** Wind rings along a ballistic arc from a lip. */

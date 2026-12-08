@@ -1,4 +1,4 @@
-// Instanced kit pieces (wall bays, turrets, cliff, aqueducts, gates, ramps, parapets).
+// Instanced kit pieces (wall bays, turrets, cliff, aqueducts, gates, ramps, parapets, cairns).
 // One InstancedMesh per (asset, material family, alabaster): Fortress_Stone and Fortress_TrimLight
 // of a piece are merged into one draw (told apart by a `kitMat` vertex flag), which pays for the
 // extra wall-bay, turret and cliff variants without growing the draw-call count.
@@ -191,14 +191,80 @@ function extractPrims(gltf: GLTF, fallbackMat: string, blocks = true): Prim[] {
   return out;
 }
 
+/** One dressed stone (a box), turned and set, its vertex colour carrying AO (x) and the block-face mask (y). */
+interface Stone { w: number; h: number; l: number; x: number; y: number; z: number; rot?: number; face?: number; ao?: number; id: number; jitter?: number }
+
+/**
+ * Stones merged into one kit geometry in the body-stone channel (kitMat 0), each with its own
+ * blockId, so Fortress_Stone's block identity (the stone-by-stone spread of tone) reads course by
+ * course as it does on the rampart. A `jitter` nudges each corner by a hash of where it stands
+ * (shared corners move together), so a stone set by hand is never a perfect box.
+ */
+function stonesGeometry(stones: Stone[]): BufferGeometry {
+  const geos: BufferGeometry[] = [];
+  const ids: number[] = [];
+  for (const s of stones) {
+    const g = new BoxGeometry(s.w, s.h, s.l);
+    if (s.jitter) {
+      const pos = g.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const k = (Math.round(x * 211 + s.id * 7919) * 73856093) ^ (Math.round(y * 211) * 19349663) ^ (Math.round(z * 211) * 83492791);
+        const hx = ((Math.imul(k, 2654435761) >>> 0) % 1000) / 1000 - 0.5, hz = ((Math.imul(k ^ 0x5bd1e995, 2246822519) >>> 0) % 1000) / 1000 - 0.5;
+        pos.setXYZ(i, x + hx * s.jitter, y + (y > 0 ? hz * s.jitter * 0.6 : 0), z + hz * s.jitter);
+      }
+      g.computeVertexNormals();
+    }
+    if (s.rot) g.rotateY(s.rot);
+    g.translate(s.x, s.y, s.z);
+    const n = g.getAttribute('position').count;
+    const c = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) { c[i * 4] = s.ao ?? 0.92; c[i * 4 + 1] = s.face ?? 1; c[i * 4 + 2] = 0; c[i * 4 + 3] = 1; }
+    g.setAttribute('color', new BufferAttribute(c, 4));
+    geos.push(g);
+    ids.push(n, s.face === 0 ? 0.5 : s.id);
+  }
+  const merged = normalise(mergeGeometries(geos, false)!, 0, false);
+  const bid = merged.getAttribute('blockId') as BufferAttribute;
+  for (let i = 0, v = 0; i < ids.length; i += 2) for (let k = 0; k < ids[i]; k++) bid.setX(v++, ids[i + 1]);
+  return merged;
+}
+
+/**
+ * A parapet / drystone course, one metre of it along local Z (placements stretch it to the course's
+ * own length, ~4-5 m, so a stone is about a metre long): a battered base course and a coping course
+ * laid to break joint, each stone its own block, a recessed mortar core showing in the joints. Its
+ * coping tops out at 0.75 m, where the rail runs.
+ */
 function parapetPrims(): Prim[] {
-  const g = new BoxGeometry(0.6, 0.75, 1, 1, 1, 8);
-  g.translate(0, 0.375, 0);
-  const n = g.getAttribute('position').count;
-  const c = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) { c[i * 4] = 0.9; c[i * 4 + 1] = 1; c[i * 4 + 2] = 0; c[i * 4 + 3] = 1; }
-  g.setAttribute('color', new BufferAttribute(c, 4));
-  return [{ geo: normalise(g, 1, false), mat: 'Fortress_Stone', tex: {}, casts: true }];
+  const stones: Stone[] = [{ w: 0.56, h: 0.72, l: 1, x: 0, y: 0.36, z: 0, face: 0, ao: 0.35, id: 0 }];
+  const lay = (lens: number[], y0: number, y1: number, w: number, seed: number, dip: number[]) => {
+    const gap = 0.006, sum = lens.reduce((a, b) => a + b, 0);
+    let z = -0.5;
+    lens.forEach((len, i) => {
+      const l = len / sum;
+      const top = y1 - (dip[i % dip.length] ?? 0);
+      stones.push({ w, h: top - y0, l: l - gap, x: 0, y: (y0 + top) / 2, z: z + l / 2, id: ((seed + i * 0.618) % 1) * 0.9 + 0.05 });
+      z += l;
+    });
+  };
+  lay([0.27, 0.22, 0.29, 0.22], 0, 0.4, 0.61, 0.13, [0]);
+  lay([0.18, 0.24, 0.2, 0.22, 0.16], 0.415, 0.75, 0.585, 0.47, [0, 0.012, 0.004, 0.016, 0.007]);
+  return [{ geo: stonesGeometry(stones), mat: 'Fortress_Stone', tex: {}, casts: true }];
+}
+
+/**
+ * The trail cairn (world/placement buildCairn): three rough-dressed stones stacked by hand, 1.4 m
+ * across at the foot and 0.85 m to the top of the cap, each turned off the one below, in the
+ * parapet's procedural Fortress_Stone.
+ */
+function cairnPrims(): Prim[] {
+  const geo = stonesGeometry([
+    { w: 1.36, h: 0.36, l: 1.28, x: 0, y: 0.18, z: 0, rot: 0.08, id: 0.21, jitter: 0.05 },
+    { w: 1.02, h: 0.3, l: 0.94, x: 0.03, y: 0.51, z: -0.02, rot: 0.46, id: 0.63, jitter: 0.045 },
+    { w: 0.7, h: 0.2, l: 0.64, x: -0.02, y: 0.755, z: 0.03, rot: -0.22, id: 0.87, jitter: 0.04 },
+  ]);
+  return [{ geo, mat: 'Fortress_Stone', tex: {}, casts: true }];
 }
 
 const m4 = new Matrix4(), sh = new Matrix4(), sc = new Matrix4(), q = new Quaternion(), e = new Euler(), t = new Vector3(), one = new Vector3(1, 1, 1);
@@ -275,6 +341,7 @@ export class Fortress {
       this.prims.set(id, prims);
     }
     this.prims.set('parapet', parapetPrims());
+    this.prims.set('cairn', cairnPrims());
     const masonry: Partial<Record<AssetId, BufferGeometry>> = {}, banks: Partial<Record<AssetId, BufferGeometry>> = {};
     for (const id of Object.keys(RAMPART) as AssetId[]) {
       const pr = this.prims.get(id)?.find((x) => x.mat === 'Fortress_Stone' && x.casts);

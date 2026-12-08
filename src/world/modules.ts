@@ -11,9 +11,9 @@
 //    a wall module, and a seat pad is the only thing that grades up to masonry;
 //  - it returns the stretch it used, so a composer can butt the next one against it.
 import type { Course } from './Course';
-import { L, S, sstep, sstep5 } from './stamps';
+import { L, S, sstep, sstep5, band, type Stamp } from './stamps';
 import { type TrackSpine, type TerrainComposer, type Weave, weaveAt } from './spline';
-import { buildGate, buildRamp, buildAqueduct, buildParapet, buildWall, buildCliff, arcRings, gatePillars } from './placement';
+import { buildGate, buildRamp, buildAqueduct, buildParapet, buildWall, buildCliff, arcRings, gatePillars, buildStoneLine, buildCairn } from './placement';
 import { bankStamps } from './wallBank';
 import { WALL_X, WALKWAY_H } from './types';
 import { hash2 } from '../core/rng';
@@ -594,6 +594,285 @@ export function parapetGrindLine(ctx: LevelCtx, z0: number, o: { len: number; of
   ctx.ground.add(L.profile(() => x, zTop + 9, 8.5, 1.6, 3, (d) => (d <= 7 ? 0.5 * sstep(0, 7, d) : 0.5 * (1 - (d - 7) / 1.5)), x, x, 'ollie'));
   buildParapet(ctx.c, x, zTop, zBot, o.name ?? 'Parapet');
   return span(ctx, o.name ?? 'Parapet', z0, lead + o.len + 10);
+}
+
+// ===================================================================================== verge
+// Things beside things: drystone field walls, twin walls to transfer between, cairns, side hits and
+// a hip, laid off the line in the meadow's own stone and turf, so a rider can leave the line for
+// them and come back without the line ever needing them.
+
+/**
+ * A frozen copy of the line `off` metres off the spine between zA and zB (zA > zB), sampled every
+ * 2 m: what is built on it keeps its place when a later module weaves the spine.
+ */
+function frozenLine(sp: TrackSpine, zA: number, zB: number, off: number): (z: number) => number {
+  const n = Math.max(2, Math.ceil((zA - zB) / 2) + 1);
+  const xs = new Float64Array(n);
+  for (let i = 0; i < n; i++) xs[i] = sp.x(zA - ((zA - zB) * i) / (n - 1)) + off;
+  return (z) => {
+    const k = clamp(((zA - z) / (zA - zB)) * (n - 1), 0, n - 1.0001), i = Math.floor(k);
+    return xs[i] + (xs[i + 1] - xs[i]) * (k - i);
+  };
+}
+
+/**
+ * Grade a bed along `cx` from zTop to zBot, `halfW` either side, level across: the meadow's own
+ * height there (read across the bed), smoothed along it over +-`smooth` m, so a wall laid on it
+ * follows the contour without picking up every roller. Returns the bed's height by z.
+ */
+function gradeBed(ctx: LevelCtx, cx: (z: number) => number, zTop: number, zBot: number, halfW: number, smooth = 8): (z: number) => number {
+  const h = ctx.ground.height;
+  const n = Math.max(2, Math.ceil(zTop - zBot) + 1);
+  const raw = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const z = zTop - i, x = cx(z);
+    raw[i] = (h(x - halfW, z) + h(x, z) + h(x + halfW, z)) / 3;
+  }
+  const ys = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0, w = 0;
+    for (let j = -smooth; j <= smooth; j++) {
+      const wt = smooth + 1 - Math.abs(j);
+      sum += raw[Math.min(n - 1, Math.max(0, i + j))] * wt;
+      w += wt;
+    }
+    ys[i] = sum / w;
+  }
+  const y = (z: number) => {
+    const k = clamp(zTop - z, 0, n - 1.0001), i = Math.floor(k);
+    return ys[i] + (ys[i + 1] - ys[i]) * (k - i);
+  };
+  const [a, b] = lineRange(cx, zTop, zBot);
+  ctx.ground.add(L.bed(cx, zTop, zBot, halfW, 3, y, a, b, 'drystone-bed'));
+  return y;
+}
+
+/**
+ * Knots no more than `step` m apart along a line and its bed, from zA down to zB (for
+ * buildStoneLine). Each course is a straight chord: where the bed sags between two knots the knots
+ * are let down by the sag, so no course ever bridges a hollow.
+ */
+function stoneKnots(cx: (z: number) => number, bed: (z: number) => number, zA: number, zB: number, step = 5) {
+  const n = Math.max(1, Math.ceil((zA - zB) / step));
+  const zs: number[] = [], ys: number[] = [];
+  for (let i = 0; i <= n; i++) { zs.push(zA + ((zB - zA) * i) / n); ys.push(bed(zs[i])); }
+  const sag = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    for (let q = 1; q < 8; q++) {
+      const t = q / 8, z = zs[i] + (zs[i + 1] - zs[i]) * t;
+      sag[i] = Math.max(sag[i], ys[i] + (ys[i + 1] - ys[i]) * t - bed(z));
+    }
+  }
+  return zs.map((z, i) => [cx(z), ys[i] - Math.max(i > 0 ? sag[i - 1] : 0, i < n ? sag[i] : 0), z] as [number, number, number]);
+}
+
+/** Earth ollie ramp onto a rail's uphill end at zTop: it rises over 7 m to 0.5 m, a metre short of the stone. */
+function ollieRamp(ctx: LevelCtx, cx: (z: number) => number, zTop: number, halfW = 1.6, soft = 3) {
+  const [a, b] = lineRange(cx, zTop + 9, zTop);
+  ctx.ground.add(L.profile(cx, zTop + 9, 8.5, halfW, soft, (d) => (d <= 7 ? 0.5 * sstep(0, 7, d) : 0.5 * (1 - (d - 7) / 1.5)), a, b, 'ollie'));
+}
+
+/**
+ * Earth run-out past a rail's downhill end at zBot: the wall dies into a low bank that falls away
+ * over 10 m, so a pop off the end comes down on a downslope, never on a step.
+ */
+function runOutRamp(ctx: LevelCtx, cx: (z: number) => number, zBot: number, halfW = 1.6, soft = 2.5) {
+  const [a, b] = lineRange(cx, zBot, zBot - 10.5);
+  ctx.ground.add(L.profile(cx, zBot - 0.3, 10.5, halfW, soft, (d) => 0.5 * (1 - sstep(0, 10.5, d)), a, b, 'runout'));
+}
+
+/** A cairn seated on a small level pad (the turf wraps its foot). Returns its top (world y). */
+export function cairnAt(ctx: LevelCtx, x: number, z: number, rotY = 0, scale = 1) {
+  const h = ctx.ground.height;
+  const y = (h(x, z) + h(x - 0.8, z) + h(x + 0.8, z) + h(x, z - 0.8) + h(x, z + 0.8)) / 5;
+  ctx.ground.add(L.pad(x, z, y, 1.0 * scale, 1.6, { tag: 'cairn' }));
+  return buildCairn(ctx.c, x, z, rotY, { scale });
+}
+
+/**
+ * Drystone field wall: a long low wall of the parapet's dressed stone laid `offset` m off the line
+ * (`len` 70-140 m), kinking with it, broken by `gaps` short hop gaps (3.5-5.5 m), so a grind pops
+ * the gap and latches again. Its courses sit on a graded bed; an earth ollie ramp runs onto its
+ * uphill end and its downhill end dies into a falling run-out. `cairns` stands a cairn on the far
+ * shoulder of each gap.
+ */
+export function drystoneWall(ctx: LevelCtx, z0: number, o: { len: number; offset: number; gaps?: number; gapLen?: number; name?: string; runOut?: boolean; cairns?: boolean }): ModuleSpan {
+  const lead = 12;
+  const zTop = z0 - lead, zBot = zTop - o.len;
+  const cx = frozenLine(ctx.spine, zTop + 14, zBot - 14, o.offset);
+  const bed = gradeBed(ctx, cx, zTop, zBot, 1.8);
+  ollieRamp(ctx, cx, zTop);
+  if (o.runOut !== false) runOutRamp(ctx, cx, zBot);
+  const nGap = clamp(Math.round(o.gaps ?? 1), 0, 2);
+  const gl = clamp(o.gapLen ?? 4.5, 3.5, 5.5);
+  // the gaps split the wall into even runs (a grind settles before each hop)
+  const runLen = (o.len - nGap * gl) / (nGap + 1);
+  const name = o.name ?? 'Drystone Wall';
+  for (let k = 0, z = zTop; k <= nGap; k++, z -= runLen + gl) buildStoneLine(ctx.c, stoneKnots(cx, bed, z, z - runLen), name);
+  if (o.cairns) {
+    // on the far shoulder of each gap, clear of the hop itself
+    const out = o.offset < 0 ? -1 : 1;
+    for (let k = 1; k <= nGap; k++) {
+      const zg = zTop - k * runLen - (k - 0.5) * gl;
+      cairnAt(ctx, cx(zg) + out * 3.4, zg - 1.5, 0.4 * k);
+    }
+  }
+  return span(ctx, name, z0, lead + o.len + 10);
+}
+
+/**
+ * Twin walls: two drystone walls `gap` m apart (2.6-3.2, centre to centre) side by side for `len`
+ * m (60-110), on one shared bed, the second staggered `stagger` m down-course (negative: the left
+ * one is). Ride one, F across to the other (sim/step railTransfer), and back.
+ */
+export function parallelRails(ctx: LevelCtx, z0: number, o: { len: number; offset: number; gap?: number; stagger?: number; name?: string }): ModuleSpan {
+  const lead = 12;
+  const gap = clamp(o.gap ?? 2.9, 2.6, 3.2), st = o.stagger ?? 0;
+  const zTop = z0 - lead, zBot = zTop - o.len - Math.abs(st);
+  const mid = frozenLine(ctx.spine, zTop + 14, zBot - 14, o.offset);
+  const bed = gradeBed(ctx, mid, zTop, zBot, gap / 2 + 1.4);
+  const name = o.name ?? 'Twin Walls';
+  for (const side of [-1, 1]) {
+    const cx = (z: number) => mid(z) + (side * gap) / 2;
+    const a = zTop - ((side > 0) === (st > 0) ? Math.abs(st) : 0), b = a - o.len;
+    // (narrow ramps: each stays off its twin's stones, 2.9 m across)
+    ollieRamp(ctx, cx, a, 1.1, 0.9);
+    runOutRamp(ctx, cx, b, 1.1, 0.9);
+    buildStoneLine(ctx.c, stoneKnots(cx, bed, a, b), name);
+  }
+  return span(ctx, name, z0, lead + o.len + Math.abs(st) + 10);
+}
+
+/**
+ * Side hit: a small sculpted turf kicker (lip 1.2-1.8 m, `halfW` 3.5-4.5) on a flank of the line,
+ * toe at (x, z), facing `rotY` (sim heading; default the line's), with a long soft back that falls
+ * away to the meadow. Carve wide onto it for a quick pop without leaving the corridor.
+ */
+export function sideHit(ctx: LevelCtx, x: number, z: number, o: { lip?: number; halfW?: number; len?: number; rotY?: number } = {}) {
+  const lip = clamp(o.lip ?? 1.5, 1.2, 1.8), hw = clamp(o.halfW ?? 4, 3.5, 4.5), len = o.len ?? 7, back = 14;
+  const k = -Math.tan(o.rotY ?? ctx.spine.heading(z)); // x per metre down-course
+  const cx = (zz: number) => x + k * (z - zz);
+  const [a, b] = lineRange(cx, z, z - len - back);
+  ctx.ground.add(L.profile(cx, z, len + back, hw, 2.5, (d) => (d <= len ? lip * Math.pow(d / len, 1.7) : lip * (1 - sstep(0, back, d - len))), a, b, 'side-hit'));
+  return { lipX: cx(z - len), lipZ: z - len };
+}
+
+/** Tight linked turns: berms 45-55 m a turn, 11-14 m of weave, banked 22-25 deg. Carve hard, snap, or slide them. */
+export function tightBerms(ctx: LevelCtx, z0: number, o: { turns: number; turnLen?: number; amp?: number; bank?: number; halfW?: number; name?: string }): ModuleSpan {
+  const amp = o.amp ?? 12;
+  return bermChain(ctx, z0, {
+    turns: o.turns, turnLen: clamp(o.turnLen ?? 50, 45, 55), amp: (Math.sign(amp) || 1) * clamp(Math.abs(amp), 11, 14),
+    height: 6, halfW: o.halfW ?? 15, bank: clamp(o.bank ?? 24, 22, 25), name: o.name ?? 'Tight Berms',
+  });
+}
+
+/** Natural ground from (ox, oz) along the unit direction (gx, gz), sampled every metre (and a little behind). */
+function groundAlongDir(ctx: LevelCtx, ox: number, oz: number, gx: number, gz: number, len = 300) {
+  const n = Math.ceil(len) + 13, hs = new Float64Array(n);
+  for (let i = 0; i < n; i++) hs[i] = ctx.ground.height(ox + gx * (i - 12), oz + gz * (i - 12));
+  const at = (d: number) => {
+    const k = clamp(d + 12, 0, n - 1.001), i = Math.floor(k);
+    return hs[i] + (hs[i + 1] - hs[i]) * (k - i);
+  };
+  return { at, fall: (d: number) => (at(d - 6) - at(d + 6)) / 12 };
+}
+
+/** Yaw of a hip's landing lanes off the take-off heading (deg). */
+export const HIP_ANGLE = 24;
+
+/**
+ * Hip jump: one concave take-off lip square to the line, fanning out into two landing lanes turned
+ * `hip` deg (22-26) left and right of it, each a straight LAND_ANGLE face sized for the `band` like
+ * a tabletop's. Carve a little left or right up the kicker and the flight meets that lane's face;
+ * straight on, the ridge between the lanes still falls away under the wheels (a shallower landing).
+ */
+export function hipJump(ctx: LevelCtx, z0: number, o: {
+  lip: number; ramp: number; band: [number, number]; halfW?: number; hip?: number; offset?: number; name?: string; landAngle?: number; maxDrop?: number;
+}): ModuleSpan & { lanes: (JumpPlan & { gx: number; gz: number })[] } {
+  const sp = ctx.spine;
+  const lip = o.lip * (1 + 0.12 * ctx.difficulty);
+  const ramp = o.ramp, halfW = o.halfW ?? 7;
+  const th = (clamp(o.hip ?? HIP_ANGLE, 22, 26) * Math.PI) / 180;
+  const name = o.name ?? 'Hip';
+  // the kicker: straight along the line's heading at the lip
+  const k0 = sp.slope(z0 - ramp), nf = Math.hypot(1, k0);
+  const fx = k0 / nf, fz = -1 / nf, rx = -fz, rz = fx;
+  const Lz = z0 - ramp / nf, Lx = sp.x(Lz) + (o.offset ?? 0);
+  const toeX = Lx - fx * ramp, toeZ = Lz - fz * ramp;
+  const h = ctx.ground.height;
+  const lipSlope = (1.8 * lip) / ramp;
+  const theta = o.landAngle ?? LAND_ANGLE, tanT = Math.tan((theta * Math.PI) / 180);
+  const maxDrop = o.maxDrop ?? 7, K = 4;
+  const gIn = gradeAt(sp, Lz + RUN_IN, 40);
+  const vLo = lipSpeed(o.band[0], lip, gIn), vHi = lipSpeed(o.band[1], lip, gIn);
+  const lipAbs = h(Lx, Lz) + lip;
+  type Lane = { gx: number; gz: number; P: number; hill: LandingHill; plan: JumpPlan };
+  const lanes: Lane[] = [];
+  for (const side of [-1, 1]) {
+    const gx = fx * Math.cos(th) + rx * Math.sin(th) * side, gz = fz * Math.cos(th) + rz * Math.sin(th) * side;
+    const nat = groundAlongDir(ctx, Lx, Lz, gx, gz);
+    // carving across the kicker at the lane's yaw, the rider meets a lip that much shallower
+    const angle = Math.atan(lipSlope * Math.cos(th) - nat.fall(0));
+    const sF = Math.max(0.15, tanT - (nat.at(10) - nat.at(50)) / 40);
+    const faceMax = (lip + maxDrop) / sF;
+    let P = 4, face = Math.min(faceMax, lip / sF);
+    const hillAt = (p: number, fc: number) => landingHill(lip, tanT, (f) => nat.fall(p + f), K, fc);
+    let hill = hillAt(P, face);
+    const ground = (d: number) => nat.at(d) + (d <= P ? lip : hill.at(d - P)) - lipAbs;
+    let lo = fly(vLo, angle, ground), hi = fly(vHi, angle, ground);
+    for (let pass = 0; pass < 4; pass++) {
+      P = Math.max(3, lo.d - K - 3);
+      face = clamp(hi.d + 9 - P - K, lip / sF, Math.max(faceMax, lip / sF));
+      hill = hillAt(P, face);
+      lo = fly(vLo, angle, ground);
+      hi = fly(vHi, angle, ground);
+    }
+    const plan: JumpPlan = {
+      lipZ: Lz, lipY: lipAbs, lipX: Lx, angle, deck: P, land: hill.len, len: ramp + P + hill.len, band: o.band, landAngle: theta,
+      hang: [lo.t, hi.t], reach: [lo.d, hi.d], face: [P + K, P + hill.faceEnd], trans: P + hill.transEnd, dig: -hill.bottom,
+    };
+    lanes.push({ gx, gz, P, hill, plan });
+    ctx.c.jumps.push({ name: `${name} ${side < 0 ? 'left' : 'right'}`, dirX: gx / -gz, ...plan });
+  }
+  const soft = clamp(Math.max(...lanes.map((l) => -l.hill.bottom)) * 2.2, 9, 26);
+  // bounds: the kicker and both lanes out to their run-outs, with the banks
+  let x0 = Math.min(toeX, Lx), x1 = Math.max(toeX, Lx), zEnd = Lz, zLay = Lz;
+  for (const l of lanes) {
+    const e = l.P + l.hill.len;
+    x0 = Math.min(x0, Lx + l.gx * e); x1 = Math.max(x1, Lx + l.gx * e);
+    zEnd = Math.min(zEnd, Lz + l.gz * e);
+    zLay = Math.min(zLay, Lz + l.gz * (l.P + l.hill.transEnd + 12));
+  }
+  const pad = halfW + soft + 1;
+  const stamp: Stamp = {
+    x0: x0 - pad, x1: x1 + pad, z0: toeZ + 1, z1: zEnd - pad, tag: 'hip',
+    fn: (x, z, hh) => {
+      const px = x - toeX, pz = z - toeZ;
+      const a = px * fx + pz * fz;
+      if (a < 0) return hh;
+      const u = px * rx + pz * rz;
+      const kick = (a <= ramp ? lip * Math.pow(a / ramp, 1.8) : lip) * band(u, halfW, soft);
+      if (a <= ramp) return hh + kick;
+      // past the lip: the lanes, each weighed by how far inside it the point lies; between them the
+      // ridge takes their mean (a little higher than either: it is nearer the lip along each lane)
+      const qx = x - Lx, qz = z - Lz;
+      let ws = 0, vs = 0, wm = 0;
+      for (const l of lanes) {
+        const fa = qx * l.gx + qz * l.gz, fu = -qx * l.gz + qz * l.gx;
+        const w = band(fu, halfW, soft);
+        if (w <= 0) continue;
+        const v = fa <= l.P ? lip : l.hill.at(fa - l.P);
+        ws += w; vs += w * v; wm = Math.max(wm, w);
+      }
+      const lane = ws > 1e-6 ? (wm * vs) / ws : 0;
+      const t = sstep(ramp, ramp + 3, a);
+      return hh + kick * (1 - t) + lane * t;
+    },
+  };
+  ctx.ground.add(stamp);
+  const s = span(ctx, name, z0, z0 - zLay);
+  // (left lane first; each with its flight direction, a unit vector in plan)
+  return { ...s, lanes: lanes.map((l) => ({ ...l.plan, gx: l.gx, gz: l.gz })) };
 }
 
 /** How far the ground is cut below an aqueduct deck just past its abutments (m). */

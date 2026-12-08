@@ -1,7 +1,8 @@
 // step(state, input, world, dt): the deterministic 120 Hz riding simulation (GAME_DESIGN §2.3–2.5).
 import {
-  PHYS, LANDING, GRIND, WALL, BAIL, FLOW, SCORE, GATES, TRICK, DRIFT,
+  PHYS, LANDING, GRIND, WALL, BAIL, FLOW, SCORE, GATES, TRICK, DRIFT, TAP,
 } from '../config/tuning';
+import type { Rail } from '../world/types';
 import type { EventBus } from '../core/events';
 import { clamp, dampRate, invLerp, lerp, smoothstep, wrapAngle } from '../core/math';
 import { type Course, type GroundHit, type RailHit, type CollideHit, type BayHit, drumRadius } from '../world/Course';
@@ -135,6 +136,13 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
   s.railBoostT = Math.max(0, s.railBoostT - dt);
   s.immune = Math.max(0, s.immune - dt);
   s.railLock = Math.max(0, s.railLock - dt);
+  s.transferT = Math.max(0, s.transferT - dt);
+  if (s.transferT <= 0) s.transferRail = null;
+  s.skipRailT = Math.max(0, s.skipRailT - dt);
+  if (s.skipRailT <= 0) s.skipRail = null;
+  // a stone tapped is spent for the flight, and the flight ends wherever the tyres come down
+  if (s.mode !== 'air' && s.tapped.size) s.tapped.clear();
+  if (!inp.style) s.styleLatch = false;
   s.landedT += dt;
   s.crownT += dt;
   s.bellT += dt;
@@ -269,7 +277,8 @@ function whipBike(s: RiderState, inp: InputFrame, dt: number) {
     s.scrubT = Math.max(0, s.scrubT - dt);
     target = Math.sign(s.lean) || 1;
     build = 1 / TRICK.scrubSnap;
-  } else if (s.mode === 'air' && s.airT > 0.08 && (s.popped || s.airT > PHYS.skimTime)) {
+  } else if (s.mode === 'air' && s.airT > 0.08 && (s.popped || s.airT > PHYS.skimTime) && !s.transferRail) {
+    // (a rail transfer's hop is a step across, the bike kept square to land on the coping)
     const spin = inp.style && Math.abs(inp.steer) > 0.4;
     target = Math.abs(inp.bikeX) > PHYS.whipStick ? inp.bikeX : spin ? 0 : inp.steer;
     target = clamp(target, -1, 1);
@@ -763,6 +772,10 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   }
   s.coyote = Math.max(0, s.coyote - dt);
   if (s.airT >= PHYS.coyote) s.preloadArmed = false;
+  // Tyre tap: Space with the tyres just over a stone's top knocks the bike back up off it. Over open
+  // meadow it does nothing here (the buffer waits for the landing's hop, as ever).
+  if (s.lightBuffer > 0 && s.airT > 0.02) tyreTap(s, ctx);
+  const spin = inp.style && !s.styleLatch;
 
   // Flight is ballistic. Space does nothing up here: there is no glide, no float and no updraft
   // lift, so the arc is the same whether it is held or not. Gravity is only ever traded upward, by
@@ -776,7 +789,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   // carries on; a spin's direction key is the spin, not the line
   if (hs > 0.5) {
     const rx = -s.vz / hs, rz = s.vx / hs; // right vector of travel... (rotate fwd by -90 deg)
-    const a = (skim ? PHYS.skimSteer : PHYS.airSteer) * (inp.style && (rotating(s.trick) || Math.abs(inp.steer) > 0.4) ? 0 : inp.steer);
+    const a = (skim ? PHYS.skimSteer : PHYS.airSteer) * (spin && (rotating(s.trick) || Math.abs(inp.steer) > 0.4) ? 0 : inp.steer);
     s.vx += rx * a * dt; s.vz += rz * a * dt;
   }
   if (s.airT > 0.15) lineTick(s, 'air', SCORE.airPerS, dt);
@@ -806,7 +819,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   if (s.pitchLatch !== 0) {
     if (Math.abs(leanIn) > 0.3 && Math.sign(leanIn) === s.pitchLatch) leanIn = 0; else s.pitchLatch = 0;
   }
-  if (inp.style || s.trick.pitchV !== 0) leanIn = 0; // F + W / S is the flip
+  if (spin || s.trick.pitchV !== 0) leanIn = 0; // F + W / S is the flip
   s.trimPitch = dampRate(s.trimPitch, leanIn * PHYS.airTrim, PHYS.airTrimRate, dt);
   let targetPitch = Math.atan2(s.vy, Math.max(hs, 1)) * PHYS.airFollow + s.trimPitch;
   if (p.valid && p.t < LANDING.assistLead) {
@@ -839,9 +852,11 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
 function magnet(s: RiderState, ctx: SimContext, dt: number) {
   const course = ctx.course;
   const p = ctx.pred;
-  const radius = Math.min(GRIND.radiusMax, GRIND.radiusBase + GRIND.radiusPerSpeed * s.speed) * (ctx.pure ? 0.5 : 1);
+  // a transfer's hop sees only the rail it is aimed at (a little wider); the rail it left, nothing
+  const only = s.transferRail, skip = s.skipRail, wide = only ? GRIND.transferMagnet : 1;
+  const radius = Math.min(GRIND.radiusMax, GRIND.radiusBase + GRIND.radiusPerSpeed * s.speed) * (ctx.pure ? 0.5 : 1) * wide;
   // contact first
-  if (course.nearestRail(s.x, s.y, s.z, 0.55, rh) && s.y >= rh.py - 0.35 && s.vy <= 2.5) {
+  if (course.nearestRail(s.x, s.y, s.z, 0.55 * wide, rh, skip, only) && s.y >= rh.py - 0.35 && s.vy <= 2.5) {
     const hs = Math.hypot(s.vx, s.vz) || 1;
     const ang = Math.acos(clamp(Math.abs((s.vx * rh.tx + s.vz * rh.tz) / hs), 0, 1));
     if (ang < GRIND.maxAngle) { latch(s, ctx, rh, ang); return; }
@@ -850,7 +865,7 @@ function magnet(s: RiderState, ctx: SimContext, dt: number) {
     const t = p.path[i * 4 + 3];
     if (t > GRIND.lookAhead) break;
     const x = p.path[i * 4], y = p.path[i * 4 + 1], z = p.path[i * 4 + 2];
-    if (!course.nearestRail(x, y, z, radius, rh)) continue;
+    if (!course.nearestRail(x, y, z, radius, rh, skip, only)) continue;
     const hs = Math.hypot(s.vx, s.vz) || 1;
     const ang = Math.acos(clamp(Math.abs((s.vx * rh.tx + s.vz * rh.tz) / hs), 0, 1));
     if (ang > GRIND.maxAngle) continue;
@@ -889,6 +904,9 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number) {
   const tdx = r.tx * s.railDir, tdz = r.tz * s.railDir;
   const vLat = s.vx * -tdz + s.vz * tdx; // + = arriving from the left, moving right
   s.grindBalance = clamp(vLat / GRIND.latchTiltSpeed, -1, 1) * GRIND.latchTilt * (clean ? GRIND.latchClean : 1);
+  // a transfer's hop is aimed: it comes down across the coping as a clean latch does
+  if (s.transferRail === r.rail) s.grindBalance = clamp(vLat / GRIND.latchTiltSpeed, -1, 1) * GRIND.latchTilt * GRIND.latchClean;
+  s.transferRail = null; s.transferT = 0;
   s.grindBalanceV = 0;
   s.grindSweetT = clean ? GRIND.lockTime * GRIND.latchCleanLock : 0;
   s.grindTier = 0; s.grindEdgeT = 0; s.grindSmith = false;
@@ -1165,9 +1183,11 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   // or the side it was on last.
   if (inp.trick && !s.grindSmith && Math.abs(steer) > 0.4) s.grindSide = Math.sign(steer);
   s.grindSmith = inp.trick;
-  // F: rail switch. A hop straight back onto the rail, the frame crossed to the other side, the
-  // balance gathered back toward centre and calm for a moment.
+  // F beside a parallel rail: a rail transfer, a hop across onto it. Otherwise a rail switch: a hop
+  // straight back onto this rail, the frame crossed to the other side, the balance gathered back
+  // toward centre and calm for a moment.
   if (inp.stylePressed && s.grindSwitchCd <= 0 && s.railT > 0.1) {
+    if (railTransfer(s, ctx, r, dir, steer)) return;
     s.grindSwitchT = GRIND.switchTime;
     s.grindSwitchCd = GRIND.switchCooldown;
     s.grindCalm = GRIND.switchCalm;
@@ -1383,6 +1403,109 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   s.pitch = Math.atan2(s.vy, Math.hypot(s.vx, s.vz));
   // the bike is seen to tip with the balance
   s.lean = s.grindBalance * GRIND.leanShow;
+}
+
+const tq: RailHit = { rail: null!, seg: 0, s: 0, dist: 0, px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 };
+
+/**
+ * F beside a parallel rail: a rail transfer. Looks GRIND.transferLook s down the rail for another
+ * one off to the side being steered (either side, the stick near centre) and, if there is one,
+ * hops across onto it: up off the coping, carrying a little more speed along, the sideways throw
+ * aimed at where the target will be when the hop comes down on it. The magnet then sees only that
+ * rail until it latches. `rh` holds this rail at the rider. Returns false if there is none.
+ */
+function railTransfer(s: RiderState, ctx: SimContext, r: Rail, dir: number, steer: number): boolean {
+  const course = ctx.course, ev = ctx.ev;
+  const tx = rh.tx * dir, ty = rh.ty * dir, tz = rh.tz * dir;
+  const hl = Math.hypot(tx, tz) || 1, ux = tx / hl, uz = tz / hl;
+  const v = s.speed, look = v * hl * GRIND.transferLook;
+  const px = s.x + ux * look, pz = s.z + uz * look, py = s.y + (ty / hl) * look;
+  const [latMin, latMax] = GRIND.transferLat;
+  const cosMax = Math.cos(GRIND.transferAngle);
+  let best: Rail | null = null, bestLat = 0;
+  for (const o of course.railsNear(pz)) {
+    if (o === r || !course.nearestOnRail(o, px, py, pz, latMax + GRIND.transferDy, tq)) continue;
+    const dx = tq.px - px, dz = tq.pz - pz;
+    // right of travel is (-uz, ux)
+    const lat = -dx * uz + dz * ux, al = dx * ux + dz * uz;
+    if (Math.abs(al) > 1.5 || Math.abs(lat) < latMin || Math.abs(lat) > latMax || Math.abs(tq.py - py) > GRIND.transferDy) continue;
+    const th = Math.hypot(tq.tx, tq.tz) || 1, along = (tq.tx * ux + tq.tz * uz) / th;
+    if (Math.abs(along) < cosMax) continue;
+    if (Math.abs(steer) >= GRIND.transferSteer && Math.sign(steer) !== Math.sign(lat)) continue;
+    // and it runs on far enough ahead to come down on
+    if ((along > 0 ? o.length - tq.s : tq.s) < v * 0.6 + 2) continue;
+    if (!best || Math.abs(lat) < Math.abs(bestLat)) { best = o; bestLat = lat; }
+  }
+  if (!best) return false;
+  // the hop, flown on the sim's gravity until it is back down to the target's coping (both rails
+  // falling together along the hill), from the rider's straight line on
+  const vAlong = v + GRIND.transferCarry, hv = vAlong * hl, vy0 = vAlong * ty + GRIND.transferUp;
+  let y = s.y, vy = vy0, t = 0, T = 0;
+  const step = 0.01;
+  while (t < 1.4) {
+    vy -= (vy > 0 ? PHYS.gravRise : PHYS.gravFall) * step;
+    y += vy * step; t += step;
+    if (vy >= 0) continue;
+    course.nearestOnRail(best, s.x + ux * hv * t, y, s.z + uz * hv * t, 60, tq);
+    if (y <= tq.py + 0.03) { T = t; break; }
+  }
+  if (T <= 0) return false;
+  const qx = s.x + ux * hv * T, qz = s.z + uz * hv * T;
+  course.nearestOnRail(best, qx, y, qz, 60, tq);
+  s.vx = ux * hv + (tq.px - qx) / T; s.vz = uz * hv + (tq.pz - qz) / T; s.vy = vy0;
+  s.mode = 'air';
+  s.airT = 0; s.popped = true; s.coyote = 0;
+  s.speed = s.entrySpeed = Math.hypot(s.vx, s.vz);
+  s.takeoffX = s.x; s.takeoffZ = s.z; s.takeoffMode = 'grind';
+  s.rail = null;
+  s.railLock = 0;
+  s.transferRail = best; s.transferT = T + 0.25;
+  s.skipRail = r; s.skipRailT = T + GRIND.transferIgnore;
+  s.styleLatch = true;
+  s.grindSwitchCd = GRIND.switchCooldown;
+  s.squashV -= PHYS.suspPop * 0.5;
+  s.lean = Math.sign(bestLat) * 0.15;
+  const worth = repeatWorth(s, 'railTransfer', SCORE.railTransfer);
+  lineAction(s, 'railTransfer', SCORE.railTransfer, ev, false);
+  addFlow(s, FLOW.gain.railTransfer, ev);
+  ev.emit({ type: 'unlatch', endPop: false });
+  ev.emit({ type: 'railTransfer', dir: Math.sign(bestLat) });
+  ev.emit({ type: 'pop', crest: 'none', speed: s.speed });
+  ev.emit({ type: 'callout', text: 'RAIL TRANSFER', value: worth });
+  return true;
+}
+
+const tap = { c: null as Collider | null, top: 0 };
+
+/**
+ * Tyre tap: Space in the air with the tyres just over a stone's top (a cairn, a parapet's coping)
+ * knocks the bike back up off it. The bounce is absolute (TAP: never stacked), the speed is kept
+ * with a small kick along, and each stone takes one tap a flight. A coping tapped is bounced off,
+ * not ground: the magnet keeps off it for a moment.
+ */
+function tyreTap(s: RiderState, ctx: SimContext) {
+  const ev = ctx.ev;
+  ctx.course.stoneTop(s.x, s.y, s.z, TAP.margin, TAP.below, TAP.reach, s.tapped, tap);
+  const c = tap.c;
+  if (!c) return;
+  s.tapped.add(c);
+  s.lightBuffer = 0;
+  s.preloadArmed = false;
+  if (s.y < tap.top + 0.02) s.y = tap.top + 0.02;
+  s.vy = clamp(Math.max(s.vy * TAP.keepUp, 0) + TAP.popUp, TAP.popMin, TAP.popMax);
+  const hs = Math.hypot(s.vx, s.vz);
+  if (hs > 0.5) {
+    const add = Math.max(0, Math.min(TAP.kick, speedCap(s) - hs)), k = (hs + add) / hs;
+    s.vx *= k; s.vz *= k; s.speed = hs + add;
+  }
+  s.squashV -= TAP.squash;
+  s.railLock = Math.max(s.railLock, TAP.lock);
+  s.popped = true; s.coyote = 0;
+  addFlow(s, FLOW.gain.bonk, ev);
+  const worth = repeatWorth(s, 'bonk', SCORE.bonk);
+  lineAction(s, 'bonk', SCORE.bonk, ev, false);
+  ev.emit({ type: 'bonk', x: s.x, y: tap.top, z: s.z, parapet: c.name === 'parapet' });
+  ev.emit({ type: 'callout', text: 'TYRE TAP', value: worth });
 }
 
 // ---------------------------------------------------------------- wall ride

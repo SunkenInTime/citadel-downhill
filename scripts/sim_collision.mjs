@@ -467,11 +467,14 @@ try {
       for (const c of par) {
         const dy = 0;
         const yMid = (c.y0 + c.y1) / 2 + 0.25 + dy; // the deck / ground a rider stands on
+        // (across the stone in its own frame: a drystone course follows a curving line, turned off -Z)
         for (const sg of [-1, 1]) {
-          const x = c.x + sg * (c.halfX + R - 0.05);
-          course.collide(x, c.y1 - 0.7, c.z, R, ch);
+          const at = (d) => [c.x + sg * d * c.cos, c.z - sg * d * c.sin];
+          const [xi, zi] = at(c.halfX + R - 0.05);
+          course.collide(xi, c.y1 - 0.7, zi, R, ch);
           if (ch.hit && ch.collider === c && Math.sign(ch.nx) === sg) solid++;
-          course.collide(c.x + sg * (c.halfX + R + 0.05), c.y1 - 0.7, c.z, R, ch);
+          const [xo, zo] = at(c.halfX + R + 0.05);
+          course.collide(xo, c.y1 - 0.7, zo, R, ch);
           if (!(ch.hit && ch.collider === c)) clear++;
         }
         course.collide(c.x, c.y1 + 0.02, c.z, R, ch);

@@ -115,7 +115,7 @@ interface TrickView {
 /** Callout texts the bottom indicator owns; Game keeps them out of the floating callouts. */
 export const PILL_CALLOUTS = new Set([
   'BUTTER', 'BUTTER STOMP', 'SKETCHY', 'MANUAL', 'WALL RIDE', 'RAMPART CROWN', 'BAIL',
-  'RAIL SWITCH', 'LOCKED IN', 'PERFECT', 'END POP', 'SLIPPED OFF',
+  'RAIL SWITCH', 'LOCKED IN', 'PERFECT', 'END POP', 'SLIPPED OFF', 'RAIL TRANSFER', 'TYRE TAP',
 ]);
 
 /** Seconds a landing / boost result holds before it fades. */
@@ -394,6 +394,9 @@ export class Hud {
         else if (e.text === 'RAIL SWITCH') this.switchScore = e.value ?? 0;
         else if (e.text === 'END POP') this.showResult({ chips: [], live: -1, badge: 'end pop', tone: 'boost', score: e.value ? `+${e.value}` : undefined });
         else if (e.text === 'SLIPPED OFF') this.showResult({ chips: [], live: -1, badge: 'slipped off', tone: 'heavy' });
+        else if (e.text === 'RAIL TRANSFER' || e.text === 'TYRE TAP') {
+          this.showResult({ chips: [], live: -1, badge: e.text.toLowerCase(), tone: 'boost', score: e.value ? `+${e.value}` : undefined });
+        }
         break;
       case 'latch': {
         this.grinds++;

@@ -14,6 +14,7 @@ import {
 import {
   type LevelCtx, rollerRhythm, pumpTrack, bermChain, carveLine, tabletopJump, stepDownJump, citadelKicker, gateSlalom, parapetGrindLine,
   adaptiveViaduct, rampartLeap, ridgeCorridor, fortressWall, escarpment, seatGate,
+  drystoneWall, parallelRails, hipJump, sideHit, cairnAt,
 } from '../modules';
 import { CITADEL, CITADEL_PLACEMENT } from '../../config/look';
 import { mulberry32, vnoise } from '../../core/rng';
@@ -170,16 +171,17 @@ export function buildDescent(): Course {
   const swellPump = pumpTrack(ctx, -520, { count: 3, wavelength: 22, amp: 0.5, halfW: 16, name: 'Swell Pump' });
   const swellTable = tabletopJump(ctx, swellPump.z1 - 2, { lip: 2.6, ramp: 13, speed: 22, band: [19, 24], halfW: 7, maxDrop: 6, name: 'Swell Table' });
   const rampartDoubles = rollerRhythm(ctx, swellTable.z1 - 4, { count: 4, wavelength: 22, amp: 1.5, halfW: 14, name: 'Rampart Doubles' });
-  // kit: the Bell Gates at the changes of direction, and a parapet grind off the line
+  // kit: the Bell Gates at the changes of direction (the parapet grind off the line is laid with the
+  // verge, below)
   gateSlalom(ctx, -228, { count: 3, spacing: 82, swing: 0, lead: 82, name: 'Bell Gate', chain: 0 });
-  parapetGrindLine(ctx, -480, { len: 34, offset: -18, name: 'First Swell' });
 
   // ---------------- Zone 2: The Rampart ----------------
   // The S swings right under the wall. The centre line runs a pump track in the wall's shadow,
   // clears the Rampart Double, then launches off the Rampart Drop: a dressed-stone kicker on the
   // second chute, two-plus seconds of air over the meadow onto a 27 deg landing cut into it, whose
   // run-out carries on down to the aqueduct. The carve line runs wide on the valley side.
-  carveLine(ctx, -842, { turns: 3, turnLen: 66, amp: 10, height: 4.5, halfW: 13, offset: -38, bank: 18, name: 'Rampart Carve' });
+  // (tight linked turns: 50 m a turn, 12 m of weave, banked 24 deg: carve hard, snap or slide them)
+  carveLine(ctx, -842, { turns: 4, turnLen: 50, amp: 12, height: 5, halfW: 13, offset: -38, bank: 24, name: 'Rampart Carve' });
   const rampartPump = pumpTrack(ctx, Math.min(-770, rampartDoubles.z1 - 4), { count: 6, wavelength: 22, amp: 0.45, halfW: 12, name: 'Rampart Pump Track' });
   const rampartDouble = tabletopJump(ctx, rampartPump.z1 - 6, { lip: 2.8, ramp: 14, speed: 29, band: [26, 31], halfW: 7, double: 1.8, maxDrop: 6, name: 'Rampart Double' });
   const rampartDrop = citadelKicker(ctx, Math.min(-1010, rampartDouble.z1 - 4), { band: [34, 39], runIn: 24, maxDrop: 9, name: 'Rampart Drop' });
@@ -214,6 +216,41 @@ export function buildDescent(): Course {
   // (the vista from -2460 to -2600 is left open: the establishing view and the title card)
   tabletopJump(ctx, -2620, { lip: 2.4, ramp: 13, speed: 24, band: [22, 27], halfW: 7, x: -16, maxDrop: 4, name: 'Citadel Table' });
   gateSlalom(ctx, -2078, { count: 2, spacing: 70, swing: 0, lead: 70, scale: 1.3, name: 'Reveal Slalom', chain: 2 });
+
+  // ---------------- the verge: things beside the line ----------------
+  // Laid after every zone has shaped its ground, off the line and clear of every gate's throat and
+  // pillars: drystone field walls with hop gaps, twin walls to transfer between, cairns to tap, side
+  // hits on the jumps' shoulders and the Rampart Hip. The line never needs any of it; each is a few
+  // metres of carve away from it and hands back into it.
+  // Zone 1: a field wall down the valley flank of the Swell Doubles, its run-out handing into the
+  // Bell Berms; the parapet grind just past the last Bell Gate, its run-in through the gate's throat
+  drystoneWall(ctx, -100, { len: 104, offset: -27, gaps: 2, gapLen: 4.5, cairns: true, name: 'Swell Wall' });
+  parapetGrindLine(ctx, -496, { len: 34, offset: -12, name: 'First Swell' });
+  {
+    // a side hit on the valley shoulder of the Swell Table's landing, a cairn beside its lip
+    const z = -630, h = spine.heading(z) + 0.14;
+    sideHit(ctx, spine.x(z) - 21, z, { lip: 1.5, halfW: 4, rotY: h });
+    cairnAt(ctx, spine.x(z - 6) - 27.5, z - 6, 0.3);
+  }
+  // Zone 2: twin walls on the valley side of the Rampart Pump Track, ending where the Rampart Carve's
+  // tight turns begin; a hip on the line between the Rampart Drop's run-out and the gorge, a side
+  // hit on its shoulder, and cairns out on both lanes' flanks
+  parallelRails(ctx, -754, { len: 68, offset: -25, gap: 2.9, stagger: 6, name: 'Rampart Twins' });
+  const hip = hipJump(ctx, -1196, { lip: 2.0, ramp: 12, band: [30, 36], halfW: 7, maxDrop: 7, name: 'Rampart Hip' });
+  sideHit(ctx, spine.x(-1184) - 22, -1184, { lip: 1.6, halfW: 4, rotY: spine.heading(-1184) + 0.12 });
+  for (const [i, lane] of hip.lanes.entries()) {
+    // out past each lane's landing face (left of the left lane, right of the right), on the bank
+    // its dig lies back into
+    const d = (lane.face![0] + lane.face![1]) / 2, k = i === 0 ? -1 : 1;
+    cairnAt(ctx, lane.lipX + lane.gx * d - k * lane.gz * 13, lane.lipZ + lane.gz * d + k * lane.gx * 13, 0.5 * i);
+  }
+  // Zone 3: a field wall on the wall side of the Gorge Doubles whose run-out hands onto a side hit
+  // over the Gorge Drop's shoulder
+  drystoneWall(ctx, -1794, { len: 80, offset: 30, gaps: 1, gapLen: 4, cairns: true, name: 'Gorge Wall' });
+  sideHit(ctx, spine.x(-1900) + 29, -1900, { lip: 1.4, halfW: 3.8, rotY: spine.heading(-1900) - 0.1 });
+  // Zone 4: a short field wall out of the Reveal Berms on the valley side, ending at the Reveal
+  // Table's shoulder (the vista beyond -2440 is left as it is)
+  drystoneWall(ctx, -2280, { len: 52, offset: -24, gaps: 1, gapLen: 4, cairns: true, name: 'Reveal Wall' });
 
   // ---------------- Zone 5: Causeway & Gatehouse ----------------
   ctx.alabaster = true;

@@ -114,7 +114,8 @@ export function updateTrick(s: RiderState, inp: InputFrame, dt: number, ev: Even
   // rotations: + yaw turns left, so D (steer +1) drives the yaw negative
   const air = s.mode === 'air';
   if (air) {
-    const style = inp.style && !s.gliding;
+    // (F held through a rail transfer's take-off is the transfer, not a spin, until let go)
+    const style = inp.style && !s.gliding && !s.styleLatch;
     const yawU = style ? -lrOf(inp) : 0, pitchU = style ? udOf(inp) : 0;
     if ((yawU || pitchU) && k.name === 'Banner') { k.name = null; k.arms = 0; }
     // a spin thrown the way the take-off was carving is already wound up

@@ -228,6 +228,13 @@ export class AudioEngine {
         if (now - this.lastMerlon > 0.08) { this.lastMerlon = now; this.shot('bike/landSoft', { gain: 0.18, rate: 1.5 + Math.random() * 0.2 }); }
         break;
       case 'wallStart': this.shot('bike/landSoft', { gain: 0.3, rate: 1.2 }); break;
+      case 'bonk':
+        // the tyres knock the stone: the hard landing's recorded thump, pitched up and short, with the
+        // hop's snap over it (real samples only)
+        this.hush = 0;
+        this.shot('bike/landHard', { gain: 0.42, rate: 1.38 + Math.random() * 0.08, maxDur: 0.35 });
+        this.shot('bike/hop', { gain: 0.3, rate: 1.16 + Math.random() * 0.06 });
+        break;
       case 'wallEnd': if (e.crown) this.gust = Math.max(this.gust, 0.5); break;
       case 'bell': this.shot('bike/bell', { gain: 0.5, rate: 0.98 + Math.random() * 0.04 }); break;
       case 'bail':

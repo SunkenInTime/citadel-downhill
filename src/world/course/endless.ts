@@ -11,7 +11,7 @@ import { ENDLESS } from '../../config/tuning';
 import { mulberry32 } from '../../core/rng';
 import { type TrackRecipe, TrackSpine, TerrainProfile, TerrainComposer } from '../spline';
 import { type LevelCtx, fortressWall, escarpment, ridgeCorridor } from '../modules';
-import { PHRASES, PhraseComposer } from './phrases';
+import { PHRASES, PhraseComposer, verge } from './phrases';
 import { CROSS, VALLEY_GRADE, DESCENT_RECIPE } from './descent';
 
 const GRADE = 0.092;
@@ -139,6 +139,8 @@ export class EndlessGenerator {
       this.ctx.difficulty = Math.min(2, this.phraseCount / 12);
       const name = this.composer.next();
       const len = PHRASES[name](this.ctx, this.zPlanned);
+      // a flow or air phrase often gets a drystone wall, a side hit or a cairn strip on one flank
+      verge(this.ctx, name, this.zPlanned, len);
       this.zPlanned -= len;
     }
     while (this.rimPlanned > this.zPlanned - 200) {
