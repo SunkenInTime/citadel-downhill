@@ -103,8 +103,10 @@ function wallStoneX(course: Course, z: number, h: number) {
 /** The player is flying a rotation (spin or flip) that has not come round yet. */
 const rotating = (s: RiderState) => s.trick.yaw !== s.trick.yawGoal || s.trick.pitch !== s.trick.pitchGoal;
 
+/** The soft cap: by Flow tier, raised for a while by a gate and by a rail (on it and just after). */
 function speedCap(s: RiderState) {
-  return Math.min(PHYS.softCapMax + (s.capBoostT > 0 ? GATES.capRaise : 0), PHYS.softCapBase + PHYS.softCapPerTier * s.tier + (s.capBoostT > 0 ? GATES.capRaise : 0));
+  const raise = (s.capBoostT > 0 ? GATES.capRaise : 0) + (s.railBoostT > 0 ? GRIND.capRaise : 0);
+  return Math.min(PHYS.softCapMax, PHYS.softCapBase + PHYS.softCapPerTier * s.tier) + raise;
 }
 
 // ---------------------------------------------------------------- entry point
@@ -133,6 +135,7 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
 
   s.boostT = Math.max(0, s.boostT - dt);
   s.capBoostT = Math.max(0, s.capBoostT - dt);
+  s.railBoostT = Math.max(0, s.railBoostT - dt);
   s.immune = Math.max(0, s.immune - dt);
   s.railLock = Math.max(0, s.railLock - dt);
   s.landedT += dt;
@@ -218,9 +221,13 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
   }
   s.steerAngle = dampRate(s.steerAngle, steerT, 16, dt);
 
-  // riding fast is Flow in itself
-  if (s.mode === 'ground' && s.speed > FLOW.fastSpeed && !s.braking) {
-    addFlow(s, FLOW.gain.speedPerS * invLerp(FLOW.fastSpeed, FLOW.fastSpeed + 8, s.speed) * dt, ev);
+  // riding fast keeps a little Flow alive, but plain rolling never climbs the tiers on its own
+  if (s.mode === 'ground' && s.speed > FLOW.fastSpeed && !s.braking && s.flow < FLOW.passiveCap) {
+    addFlow(s, Math.min(FLOW.passiveCap - s.flow, FLOW.gain.speedPerS * invLerp(FLOW.fastSpeed, FLOW.fastSpeed + 8, s.speed) * dt), ev);
+  }
+  // Flow is kept by riding: with no line open on the ground, what was earned above that ebbs away
+  if (s.mode === 'ground' && !s.line.open && s.flow > FLOW.passiveCap && ctx.mode !== 'endless') {
+    addFlow(s, -Math.min(s.flow - FLOW.passiveCap, FLOW.idleDecayPerS * dt), ev);
   }
 
   // flow drains
@@ -340,6 +347,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
       v += PHYS.pumpKick;
       s.squashV -= 3;
       ev.emit({ type: 'pump', good: true, streak: s.pumpStreak });
+      addFlow(s, FLOW.gain.pump, ev);
       if (s.pumpStreak % 3 === 0) {
         ev.emit({ type: 'rhythm' });
         addFlow(s, FLOW.gain.rhythm, ev);
@@ -809,9 +817,12 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number) {
   const ev = ctx.ev;
   const along = s.vx * r.tx + s.vy * r.ty + s.vz * r.tz;
   s.railDir = along >= 0 ? 1 : -1;
-  let v = Math.abs(along);
+  // The carve onto the rail is turned along it, not projected onto it (a 30 degree entry would
+  // throw away 13% of the speed): a clean latch keeps all of it and a little more, an angled one
+  // nearly all.
+  const hs = Math.hypot(s.vx, s.vz);
   const clean = r.dist < GRIND.cleanDist && ang < GRIND.cleanAngle;
-  if (clean) v *= 1 + GRIND.cleanBonus;
+  const v = clean ? Math.max(Math.abs(along), hs) * (1 + GRIND.cleanBonus) : Math.max(Math.abs(along), hs * GRIND.latchKeep);
   s.speed = Math.max(v, GRIND.dropSpeed + 1);
   s.mode = 'grind';
   s.rail = r.rail;
@@ -867,6 +878,15 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
   const idle = !s.trick.name && !rotating(s) && s.trick.pending.length === 0;
   const silent = !s.popped && idle && (s.airT < PHYS.groundStickMinAir || (s.airT < PHYS.skimLandAir && vn < PHYS.skimLandImpact));
   let speed = vt;
+  // The hill's payback: the air had plain gravity where the ground has the rush. Onto a down-slope
+  // a real impact is turned back into what the ground would have paid over the airtime: the rush
+  // on the hill's own grade between take-off and touchdown (the course's base elevation, not a
+  // ramp's face or a landing's dig).
+  const run = Math.hypot(s.x - s.takeoffX, s.z - s.takeoffZ);
+  // (a gap already awarded parks takeoffZ far away: no payback measured from there)
+  const fall = run > 1 && run < 1e4 ? (ctx.course.wallBase(s.takeoffZ) - ctx.course.wallBase(s.z)) / run : 0;
+  const owed = (PHYS.gravRush - 1) * G * Math.max(0, fall / Math.sqrt(1 + fall * fall)) * s.airT;
+  const payback = downslope && !slammed ? Math.min(LANDING.cleanConvert * Math.max(0, vn), owed) : 0;
   if (silent) {
     s.speed = vt;
     s.landGrade = '';
@@ -888,12 +908,13 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
     if (grade === 'butter') {
       // the drop is turned into speed and the suspension rebounds into the next pedal stroke
       // (a real landing's worth: a skim off a ripple earns next to nothing)
-      speed = vt + LANDING.butterConvert * vn + LANDING.butterBoost * invLerp(1.5, 6, vn);
+      speed = vt + payback + LANDING.butterConvert * vn + LANDING.butterBoost * invLerp(1.5, 6, vn);
       addFlow(s, FLOW.gain.butter, ev);
       lineAction(s, 'butter', SCORE.butter, ev);
     } else if (grade === 'clean') {
-      if (matched && !slammed) speed = vt + LANDING.matchConvert * vn;
+      speed = vt + Math.max(payback, matched && !slammed ? LANDING.matchConvert * vn : 0);
       if (s.airT > 0.3) lineAction(s, 'clean', SCORE.clean, ev);
+      if (s.airT > 0.3 && s.popped) addFlow(s, FLOW.gain.clean, ev);
     } else if (grade === 'heavy') {
       speed = vt * (1 - LANDING.heavyLoss * invLerp(LANDING.cleanAlpha, LANDING.heavyAlpha, alpha));
       addFlow(s, FLOW.heavyLanding, ev);
@@ -1101,11 +1122,14 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
     ev.emit({ type: 'callout', text: tier === 2 ? 'PERFECT' : 'LOCKED IN', value: worth });
   } else if (s.grindSweetT <= 0) s.grindTier = 0;
 
-  // ---- speed: the rail's own slope, the tuck driving down it, the lock's ramp; the soft cap as on the ground
+  // ---- speed: the rail's own slope (down it, the hill's rush as on the ground), the tuck driving
+  // down it, the lock's ramp; the soft cap as on the ground, raised while on the rail
+  s.railBoostT = GRIND.capCarry;
   const ty = rh.ty * dir;
-  const slopePull = -G * ty;
-  // (the tuck's drive and the lock's fade out over the last `GRIND.capFade` m/s below the soft cap:
-  // they take the bike up to it, only the rail's own slope takes it past)
+  let slopePull = -G * ty;
+  if (slopePull > 0) slopePull *= GRIND.gravRush;
+  // (the tuck's drive and the lock's fade out over the last `GRIND.capFade` m/s below the rail's
+  // raised cap: they take the bike up to it, only the rail's own slope takes it past)
   const cap = speedCap(s);
   const drive = (GRIND.tuckAccel * s.tuck + GRIND.lockAccel * lock + GRIND.perfectAccel * perfect) * (1 - invLerp(cap - GRIND.capFade, cap, s.speed));
   let a = slopePull * (1 + GRIND.crouchGain * s.tuck) - GRIND.friction + drive;
@@ -1133,16 +1157,17 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
     s.rail = null;
     ev.emit({ type: 'unlatch', endPop });
   };
-  const exitTo = (up: number, add: number) => {
+  const exitTo = (up: number, add: number, endPop = false) => {
     const tx = rh.tx * dir, tz = rh.tz * dir;
     const aim = steer * GRIND.exitAim;
     const c = Math.cos(-aim), sn = Math.sin(-aim);
     const ex = tx * c + tz * sn, ez = -tx * sn + tz * c;
     const v = s.speed + add;
-    leave(ex * v, rh.ty * dir * v + up, ez * v, up > 0, add > 0);
+    leave(ex * v, rh.ty * dir * v + up, ez * v, up > 0, endPop);
     s.coyote = PHYS.coyote;
   };
-  // Space: pop off the rail, A / D aiming the exit. In the last metres of the rail it is an End Pop.
+  // Space: pop off the rail, A / D aiming the exit, carrying a little speed out with it. In the
+  // last metres of the rail it is an End Pop: more speed, more height.
   if (s.lightBuffer > 0 && s.railT > 0.08) {
     s.lightBuffer = 0;
     const endPop = remaining < Math.max(GRIND.endPopDist, s.speed * GRIND.endPopTime);
@@ -1151,7 +1176,7 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
       ev.emit({ type: 'callout', text: 'END POP', value: SCORE.endPop });
       s.squashV -= PHYS.suspPop * 0.6;
     }
-    exitTo(GRIND.exitUp + (endPop ? GRIND.endPopUp : 0), endPop ? GRIND.endPopSpeed : 0);
+    exitTo(GRIND.exitUp + (endPop ? GRIND.endPopUp : 0), endPop ? GRIND.endPopSpeed : GRIND.popSpeed, endPop);
     ev.emit({ type: 'pop', crest: 'none', speed: s.speed });
     return;
   }
@@ -1575,7 +1600,8 @@ function features(s: RiderState, ctx: SimContext, px: number, py: number, pz: nu
     if (!(pz > r.z && s.z <= r.z)) continue;
     const d = Math.hypot(s.x - r.x, s.y + 0.9 - r.y);
     if (d > r.r + GATES.ringRadius * 0.4) continue;
-    s.ringChain = r.chain === s.gateLastChain ? s.ringChain + 1 : 1;
+    s.ringChain = r.chain === s.ringLastChain ? s.ringChain + 1 : 1;
+    s.ringLastChain = r.chain;
     s.ringsPassed++;
     const hs = Math.hypot(s.vx, s.vz) || 1;
     s.vx += (s.vx / hs) * GATES.ringBoost; s.vz += (s.vz / hs) * GATES.ringBoost;

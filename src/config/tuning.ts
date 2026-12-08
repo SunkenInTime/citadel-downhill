@@ -269,9 +269,18 @@ export const LANDING = {
   butterAlign: 9 * D,
   cleanAlpha: 22 * D,
   heavyAlpha: 46 * D,
+  /** A butter landing turns this much of the impact into speed, on top of the hill's payback (`cleanConvert`). */
   butterConvert: 0.5,
   /** A butter landing's flat kick (m/s): the suspension rebounds into the next pedal stroke. */
   butterBoost: 1.5,
+  /**
+   * The hill's payback. The air gets plain gravity, not the ground's `PHYS.gravRush`, so a jump down
+   * the hill would fall behind rolling it. A Clean (or Butter) landing onto a down-slope turns up to
+   * `cleanConvert` of its impact into speed, never more than the rush the ground would have paid over
+   * the airtime ((gravRush - 1) x G x the hill's base grade between take-off and touchdown): popping
+   * a crest or hitting a jump cleanly costs nothing, and a hop on the flat earns nothing.
+   */
+  cleanConvert: 0.5,
   heavyLoss: 0.3,
   slamLoss: 0.45,
   bailNormal: 19, // tuned up from 15 so an 8 m wall dismount is survivable
@@ -325,8 +334,16 @@ export const GRIND = {
   cleanDist: 0.3,
   cleanAngle: 15 * D,
   cleanBonus: 0.03,
+  /** An angled latch is turned onto the rail, not projected onto it: it keeps at least this share of the horizontal speed. */
+  latchKeep: 0.96,
   crouchGain: 0.4,
-  friction: 0.35,
+  /** Down a rail the hill's rush pulls as it does on the ground (PHYS.gravRush); a climbing rail is plain gravity. */
+  gravRush: PHYS.gravRush,
+  /** Rolling resistance on the rail (m/s^2): a flat rail is never a brake. */
+  friction: 0.1,
+  /** The soft cap is this much higher (m/s) on a rail and for `capCarry` s after leaving it. */
+  capRaise: 3,
+  capCarry: 2.5,
   dropSpeed: 5,
   exitUp: 5.5,
   exitAim: 25 * D,
@@ -339,6 +356,8 @@ export const GRIND = {
   endPopTime: 0.16,
   endPopSpeed: 3.5,
   endPopUp: 1.6,
+  /** A Space pop anywhere else along the rail still carries this much (m/s) along the exit. */
+  popSpeed: 1.2,
   chalkLen: 20,
   /**
    * Balance, in units of the balance itself per second (per second squared for accelerations).
@@ -400,8 +419,8 @@ export const GRIND = {
   /** Tuck (Shift): drives the bike down the rail (m/s^2), the balance a little livelier. */
   tuckAccel: 2.6,
   tuckLive: 1.12,
-  /** The tuck's drive and the lock's ramp fade out over this many m/s below the soft cap. */
-  capFade: 8,
+  /** The tuck's drive and the lock's ramp fade out over this many m/s below the rail's raised soft cap: over the raise itself, full drive up to the normal cap. */
+  capFade: 3,
   /** Rail switch (F): a `switchTime` s hop back onto the rail, at most every `switchCooldown` s; the balance keeps `switchCenter` of itself and stays calm for `switchCalm` s. */
   switchTime: 0.36,
   switchCooldown: 0.75,
@@ -584,11 +603,22 @@ export const FLOW = {
   tiers: [25, 50, 75] as const,
   gain: {
     butter: 6, crestPop: 4, perfect: 6, grindPerS: 5, wallPerS: 6,
-    gate: 8, ring: 5, trickMin: 3, trickMax: 10, carveSnap: 2, rhythm: 5,
+    gate: 4, ring: 2, trickMin: 3, trickMax: 10, carveSnap: 2, rhythm: 5,
     driftPerS: 2.5, driftBoost: 4, superWhip: 7, speedPerS: 0.9, railSwitch: 2, lockedIn: 3,
+    /** A popped air landed Clean, and each pumped roller (the rhythm pays again every third). */
+    clean: 2, pump: 1,
   },
-  /** Riding at this speed or faster (m/s) is Flow in itself (`gain.speedPerS`, full 8 m/s above). */
+  /**
+   * Riding at this speed or faster (m/s) feeds Flow (`gain.speedPerS`, full 8 m/s above), but only
+   * up to `passiveCap`: plain fast rolling keeps a little Flow alive, it never climbs the tiers.
+   */
   fastSpeed: 30,
+  passiveCap: 15,
+  /**
+   * Flow is earned and kept by riding: on the ground with no line open (nothing expressive for
+   * SCORE.lineGap s), Flow above `passiveCap` ebbs at this rate (per s). Endless has its own drain.
+   */
+  idleDecayPerS: 2.5,
   drainSlowPerS: 4,
   slowSpeed: 12,
   heavyLanding: -5,
