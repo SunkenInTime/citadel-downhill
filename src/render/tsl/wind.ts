@@ -579,4 +579,12 @@ export const farGold = (c: N, dist: N, sk: N): N => {
 /** Velvety forest-green-black cast shadow at height t: almost one value, root to tip. */
 export const fieldShadow = Fn(([t]: [N]) => mix(col(MEADOW.shadow[0]), col(MEADOW.shadow[1]), clamp(t, 0, 1)));
 
+/** Diffuse skylight in the wall's shadow. Keep the same stand height, wind
+ * grain and creases on both sides of the transition to painted terrain. */
+export const shadeCanopy = Fn(([tone, clump, sky, grain]: [N, N, N, N]) => {
+  const height = tone.x.mul(0.18).add(tone.y.mul(0.24)).add(clump.y.mul(0.45)).add(grain.mul(0.34));
+  const fold = domeLight(clump, float(0.85)).mul(clump.w.mul(0.46).add(0.74));
+  return fieldShadow(height).mul(fold).mul(sky.mul(0.53).add(0.47));
+});
+
 export { vec3, vec4, max, abs };

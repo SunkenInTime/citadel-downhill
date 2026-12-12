@@ -355,6 +355,21 @@ export const CITADEL_KIT = {
   goldGround: 0x54782a,
 };
 
+/** Rock shelves above the rampart. The nearest faces see cool valley light. */
+export const LEDGES = {
+  seam: 0x101c4b,
+  basalt: 0x273f7e,
+  plane: 0x536eb6,
+  turf: 0x2c744d,
+  grass: 0x90be53,
+  needles: 0x083038,
+  bough: 0x1a6747,
+  tips: 0x67a453,
+  haze: 0x839fef,
+  water: 0x60a1e7,
+  foam: 0xe9fcff,
+};
+
 /**
  * The escarpment (Cliff_Basalt). It stands in its own shadow, so its whole read is the sky: every
  * fracture plane takes one of three values from where it faces, as a painter blocks in rock.
@@ -367,45 +382,45 @@ export const CITADEL_KIT = {
  */
 export const CLIFF_LOOK = {
   /** The painter's key: up and out over the valley, and a little up-course (the sun's side). */
-  key: [-0.36, 0.78, 0.52] as const,
+  key: [-0.44, 0.77, 0.46] as const,
   /** Relief of the baked fracture normal. */
-  relief: 0.95,
+  relief: 0.72,
   /** Exposure thresholds: deep | mass below `deepAt`, mass | lit at `litAt`; `edge` is the half-width of each turn. */
-  deepAt: 0.5,
-  litAt: 0.76,
-  edge: 0.04,
+  deepAt: 0.42,
+  litAt: 0.71,
+  edge: 0.078,
   /** [turned furthest away, toward the threshold] for each value. */
-  deep: [0x060828, 0x0c1048] as const,
-  mass: [0x121868, 0x1b2694] as const,
-  lit: [0x2c40c2, 0x4f6cde] as const,
+  deep: [0x101940, 0x182958] as const,
+  mass: [0x263d83, 0x354f9b] as const,
+  lit: [0x5274c1, 0x94b5e5] as const,
   /** Convex bevels and fracture edges turned to the key. */
-  bevel: 0x7d98ee,
-  bevelMix: 0.6,
+  bevel: 0xbedbff,
+  bevelMix: 0.39,
   /**
    * The sun itself. The face looks away from it, but a fracture plane turned hard up-course and
-   * open to the sky (baked AO above `sunAo`) does catch the low afternoon sun: a crisp slate-cerulean
+   * open to the sky (baked AO above `sunAo`) does catch the low afternoon sun: a warm ivory
    * plane, the brightest thing on the rock. `sunAt` is the terminator on dot(N, sun).
    */
-  sun: 0xa9bef4,
-  sunAt: [0.04, 0.16] as const,
+  sun: 0xffe3c4,
+  sunAt: [0.06, 0.38] as const,
   sunAo: [0.62, 0.9] as const,
-  sunMix: 0.9,
+  sunMix: 0.83,
   /** Joints between columns (baked AO under `ao[0]`): navy, deepest fault -> open joint. */
-  crevice: [0x030416, 0x080b30] as const,
+  crevice: [0x0d1938, 0x162956] as const,
   ao: [0.44, 0.86] as const,
   /** Soft occlusion on open rock: what the value keeps at the AO window's floor. */
-  aoSoft: 0.42,
+  aoSoft: 0.58,
   /** How much the baked pigment's sky-lit planes, the mesh's bend, and bay-sized provinces move the exposure. */
   pigment: 0.2,
   bend: 0.16,
-  province: 0.24,
+  province: 0.32,
   /** Palette-knife strokes (tall, a metre or two wide): a quiet value drift, never a stripe. */
   stroke: 0.2,
   /** Crack lines drawn through the planes by the bake: the value they keep. */
   crack: 0.78,
   /** The crest catches the sun: from this fraction of a piece's height, on faces that turn to it. */
   crest: [0.8, 0.97] as const,
-  crestLit: 0xdfe5ff,
+  crestLit: 0xfff2d3,
   crestMix: 0.85,
   /**
    * Moss. It is a growth on the rock, not a tint laid over it: it starts where water sits (the tops
@@ -418,8 +433,8 @@ export const CLIFF_LOOK = {
    *   grow      : what each source adds: ledge tops, joints, the colonies' own spread, the tongues
    *   dampAt    : how much of the face the damp bays cover at all
    */
-  mossAt: 0.5,
-  mossEdge: 0.04,
+  mossAt: 0.45,
+  mossEdge: 0.09,
   grow: { ledge: 0.95, joint: 0.75, colony: 2.0, tongue: 0.7 },
   jointAo: [0.5, 0.86] as const,
   dampAt: [0.34, 0.56] as const,
@@ -432,9 +447,9 @@ export const CLIFF_LOOK = {
   thick: 0.55,
   nap: 0.25,
   /** Fold -> body -> sky-lit crown -> the few crowns the sun reaches. Pine-emerald; never olive, never lime. */
-  mossFold: 0x05160a,
-  moss: [0x0b2c10, 0x195a20] as const,
-  mossTop: 0x2f7e2c,
+  mossFold: 0x0f2535,
+  moss: [0x143643, 0x20614f] as const,
+  mossTop: 0x459450,
   mossSun: 0x74ac38,
   /** Contact shadow the cover lays on the rock round its edge. */
   mossContact: 0.4,
@@ -444,9 +459,9 @@ export const CLIFF_LOOK = {
   footH: 4,
   foot: 0.38,
   /** Lilac-blue air: over distance (e-fold m, ceiling), and up the face above the eye (m, ceiling). */
-  air: 0x6474da,
-  airDist: 1300,
-  airMax: 0.3,
+  air: 0x95abf0,
+  airDist: 950,
+  airMax: 0.38,
   airRise: 420,
   airHigh: 0.06,
   skyConverge: 0.1,

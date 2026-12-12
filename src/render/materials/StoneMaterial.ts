@@ -906,6 +906,12 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
   const top = opts.crown ?? 260;
   /** Height above the piece's own foot: where rock meets the terrace the sky is cut off. */
   const vH: N = varying(positionGeometry.y, 'vCliffY');
+  // Several cliff bays share a saddle. Shape only the high crags so the playable
+  // face and its collision samples stay fixed, even on the shorter buttresses.
+  const z = positionLocal.z;
+  const saddle = sin(z.mul(0.018)).mul(0.15).add(sin(z.mul(0.047)).mul(0.062)).add(0.23);
+  const cut = smoothstep(42, 228, positionGeometry.y).mul(saddle);
+  m.positionNode = positionLocal.add(vec3(cut.mul(40), cut.mul(-278), 0));
   const kl = 1 / Math.hypot(C.key[0], C.key[1], C.key[2]);
   const key = vec3(C.key[0] * kl, C.key[1] * kl, C.key[2] * kl);
   m.colorNode = Fn(() => {
@@ -971,7 +977,10 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
     // --- and the planes the low sun really reaches: turned hard up-course, standing open to the sky
     const sunK = smoothstep(C.sunAt[0], C.sunAt[1], dot(Nn, sunDirNode)).mul(smoothstep(-0.2, 0.05, dot(Ng, sunDirNode)))
       .mul(smoothstep(C.sunAo[0], C.sunAo[1], ao));
-    c = mix(c, col(C.sun).mul(sunCol), sunK.mul(tweak('cliffSun', C.sunMix)));
+    // Low vertical faces sit in the next spur's shadow. Let only ledges
+    // and the exposed upper spires pick up the warm light at full strength.
+    const openSky = max(smoothstep(0.26, 0.78, vH.div(top)), smoothstep(0.16, 0.7, Ng.y));
+    c = mix(c, col(C.sun).mul(sunCol), sunK.mul(openSky.mul(0.93).add(0.07)).mul(tweak('cliffSun', C.sunMix)));
 
     // --- occlusion: soft on open rock, a crisp navy joint between the columns; crack lines drawn in
     const aoS = smoothstep(C.ao[0], C.ao[1], ao);
@@ -1040,7 +1049,10 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
       mossC = mix(mossC, col(C.mossSun).mul(sunCol), sunM.mul(0.7));
       cOut.assign(mix(cOut, mossC, mossW));
     });
-    c = cOut;
+    // Trace tilted beds across neighbouring columns, broken up by the fracture map.
+    const beds = p.y.mul(0.19).add(p.z.mul(0.034)).add(province.mul(3)).add(bend);
+    const strata = sin(beds).mul(0.065).add(smoothstep(0.8, 1, sin(beds.mul(2.17))).mul(0.07));
+    c = cOut.mul(strata.add(1));
 
     // where the rock meets the terrace the sky is cut off
     c = c.mul(float(1).sub(exp(max(vH, 0).negate().div(C.footH)).mul(C.foot)));

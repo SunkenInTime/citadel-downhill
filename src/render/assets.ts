@@ -18,7 +18,7 @@ export const MODEL_URLS: Record<string, string> = {
   ramp: 'bastion_ramp.glb',
   citadel: 'citadel.glb',
   rider: 'rider_bike.glb',
-  skyship: 'skyship.glb',
+  skyship: 'skyship.glb?v=2',
 };
 
 /** Upgrade variants: loaded if on disk and complete, otherwise skipped without a word. */

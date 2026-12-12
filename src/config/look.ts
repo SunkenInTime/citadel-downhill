@@ -278,8 +278,8 @@ export const EMBANK = {
   wander: 5,
   /** Spur shadows: narrow tongues of the same shade reaching this much further down the bank, on the sun's diagonal. */
   tongue: 11,
-  /** Half-width of the shade's edge (m): hard, but not aliased. */
-  feather: 0.3,
+  /** A soft penumbra (m) where cliff shade falls across the far bank. */
+  feather: 2.2,
   /** The bank is lit as open meadow, lifted by this: it never takes the "turned from the sun" slope shade. */
   glow: 1.1,
   /**
@@ -324,7 +324,7 @@ export const MEADOW = {
   /** Canopy-as-paint (no blade or shell drawn): height seen looking down into it, and skimming it. */
   paintDepth: [0.72, 1.0] as const,
   /** Painted canopy: the stands' light-and-shade contrast melts away between these distances (m). */
-  paintFade: [110, 320] as const,
+  paintFade: [185, 510] as const,
   /**
    * Stand domes (1.5-4.5 m clumps, baked in tsl/wind `clumpTexture`): light multiplier of the flank
    * turned away from the sun and the flank facing it; and what the crease between stands keeps.
@@ -594,7 +594,7 @@ export const MEADOW = {
   shoulderBite: 0.3,
   /** Where far leaves and ridge tussocks give out varies by this much (m) over patches this size (m). */
   fadePatch: 30,
-  ridgeFadeJit: 90,
+  ridgeFadeJit: 48,
   farFadeJit: 50,
   /** A flower head's size within arm's reach of the lens (in one), how far its tilt wanders from the lens direction, and a single head's opacity in cast shadow. */
   flowerNearSize: 1.07,
@@ -736,24 +736,29 @@ export const MEADOW = {
   bladeFadeJit: 22,
   /** Leaves per far tuft. */
   farBlades: 3,
-  /** Far strokes: single leaves carrying blade texture over the shells out to ~150 m. */
   /** Ridge ring: tussocks of `ridgeBlades` leaves, their height (m), the patch they wrap in and its lead (m), and their fade (in from, full by, out from, gone by; m). */
-  ridgeCount: 900_000,
+  ridgeCount: 680_000,
   /** Value spread of the ridge tussocks (darkest, brightest): wide, so they read against the canopy behind. */
   ridgeVary: [0.88, 1.07] as const,
   /** A ridge tussock's shaded body (multiplier), its seed-head colour and how far the tip goes to it, and the noise cut of the stands it grows in. */
   ridgeBody: 1.0,
   ridgeTip: 0xc2d85c,
   ridgeTipAmt: 0.12,
-  ridgeStand: [0.4, 0.54] as const,
+  ridgeStand: [0.225, 0.49] as const,
   /** Size (m) of a stand of ridge tussocks, and a tussock's value on the stand's lee side and its sun side. */
   ridgeStandSize: 6.5,
   ridgeStandLit: [0.76, 1.03] as const,
-  ridgeBlades: 7,
-  ridgeH: [0.45, 0.95] as const,
-  ridgePatch: 460,
-  ridgeAhead: 170,
-  ridgeFade: [30, 90, 120, 230] as const,
+  // Split the same candidate pool between the shoulder and the distant skyline.
+  // Single triangles per leaf keep the distant fans cheap even on a long lens.
+  ridgeBlades: 5,
+  ridgeH: [0.43, 0.82] as const,
+  ridgePatch: 344,
+  ridgeAhead: 108,
+  ridgeFade: [23, 50, 148, 231] as const,
+  skylineShare: 0.4,
+  skylinePatch: 744,
+  skylineAhead: 210,
+  skylineFade: [96, 154, 329, 452] as const,
   /** Where (m) a ridge tussock eases to the plain lit sward's value, and that value. */
   ridgeFarAt: [55, 110] as const,
   ridgeFarV: 0.98,
@@ -763,10 +768,12 @@ export const MEADOW = {
   /** The lowest point of the canopy colour column a ridge leaf takes: body green, never the dark roots. */
   ridgeFloor: 0.58,
   /** A ridge leaf's minimum half-width in pixels: far off a tussock must stay a visible mark. */
-  ridgeMinPx: 1.0,
+  ridgeMinPx: 0.74,
   /** How far a ridge leaf bends, in one (of a near tuft's bend), and its half-width (m). */
   ridgeBend: 0.8,
-  ridgeW: [0.07, 0.13] as const,
+  ridgeW: [0.083, 0.154] as const,
+  /** Far leaves overlap the blades, reaching full height just before the last blades sink into the shells. */
+  farH: [0.29, 0.51] as const,
   tuftCount: 700_000,
   /** Far strokes are gone between these camera distances (m). */
   farFade: [50, 105] as const,

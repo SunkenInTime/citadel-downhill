@@ -1,5 +1,5 @@
 // Terrain surface: three camera-snapped grids displaced on the GPU from the world height array.
-// The near grid matches the sim's triangulation exactly. Carries the look alone beyond 180 m.
+// The near grid matches the sim's triangulation exactly. Carries the sward between tufts and beyond the last skyline blades.
 import { BufferGeometry, Float32BufferAttribute, Uint32BufferAttribute, Mesh, MeshBasicNodeMaterial, Group, Vector3, Vector4 } from 'three/webgpu';
 import {
   Fn, uniform, positionLocal, positionWorld, cameraPosition, vec2, vec3, vec4, float, normalize, varying, mix, max, abs, smoothstep, Discard, If,
@@ -10,7 +10,7 @@ import { col } from '../tsl/palette';
 import type { TerrainGPU } from '../tsl/terrainSample';
 import { type SunMap, sunDirNode } from '../tsl/sunVisibility';
 import {
-  fieldShadow, meadowTone, groundDiffuse, canopyColor, fieldLight, bladeCover, WIND_DIR, riderContact, clumpAt, domeLight, windBand, flowerDrift, grazeOf, farGold, palePatch, driftPatch, driftColor, skim, farStroke, farMass, farBloom, swardGrain, meadowFrame,
+  fieldShadow, shadeCanopy, meadowTone, groundDiffuse, canopyColor, fieldLight, bladeCover, WIND_DIR, riderContact, clumpAt, domeLight, windBand, flowerDrift, grazeOf, farGold, palePatch, driftPatch, driftColor, skim, farStroke, farMass, farBloom, swardGrain, meadowFrame,
 } from '../tsl/wind';
 import { applyWorldAerial, hazeTransmit, hazeColor, endlessVeil } from '../tsl/aerial';
 import { skyColorClamped, farMeadowColor } from '../tsl/skyColor';
@@ -73,9 +73,16 @@ export const wallXNode = (z: N): N => {
     .add(u0.w.mul(sin(z.mul(u1.x).add(u1.y))));
 };
 
+// Broaden the shadow penumbra beyond the dynamic map. The ceiling is
+// clamped at zero on open ground, so widen only towards the shaded side.
+export const ceilingLight = (ceil: N, height: N, dist: N): N => {
+  const soft = smoothstep(48, 185, dist).mul(1.35);
+  return smoothstep(ceil.sub(0.09).sub(soft), ceil.add(0.09), height);
+};
+
 export const groundVis = (sh: GroundShading, p: N, heightAbove: N, taps: number = SHADOW.groundTaps) => {
   const ceil = sh.terrain.ceilingAt(p.xz);
-  const ceilVis = smoothstep(ceil.sub(0.09), ceil.add(0.09), heightAbove);
+  const ceilVis = ceilingLight(ceil, heightAbove, length(p.xz.sub(meadowFrame.camXZ)));
   const d = p.xz.sub(sh.dyn.center.xz);
   const far = smoothstep(sh.dyn.halfWidth * 0.62, sh.dyn.halfWidth * 0.74, max(abs(d.x), abs(d.y)));
   const vis = ceilVis.toVar();
@@ -195,8 +202,9 @@ export class Terrain {
         paint.assign(paint.mul(float(1).add(saturate(comb.mul(2.2)).mul(0.12).mul(fineK)).sub(saturate(comb.mul(-2.2)).mul(0.1).mul(fineK))));
       });
       const openCov = float(1).sub(cover);
+      const grain = swardGrain(p.xz, dist.mul(meadowFrame.pxAngle));
       If(openCov.greaterThan(0.001), () => {
-        paint.assign(paint.mul(float(1).add(swardGrain(p.xz, dist.mul(meadowFrame.pxAngle)).mul(MEADOW.grainAmt).mul(openCov))));
+        paint.assign(paint.mul(float(1).add(grain.mul(MEADOW.grainAmt).mul(openCov))));
       });
       const fl = fieldLight(N, p.xz);
       const sk = skim(abs(dot(V, N)));
@@ -228,7 +236,8 @@ export class Terrain {
         c.assign(mix(c, col(MEADOW.trail), saturate(tr.trench.mul(0.96).add(tr.landed.mul(0.45)))));
       });
       const ndl = dot(N, sunDirNode);
-      const grassCol = mix(fieldShadow(float(0.25)), c, vis).mul(groundContact(sh, p.xz)).toVar();
+      const shade = mix(fieldShadow(float(0.25)), shadeCanopy(tone, clump, fl, grain), openCov);
+      const grassCol = mix(shade, c, vis).mul(groundContact(sh, p.xz)).toVar();
       // distant wildflower drifts: a soft cream bloom over the tips where the heads are too small to draw
       If(dist.greaterThan(40).and(vis.greaterThan(0.001)), () => {
         const drift = driftRaw.mul(smoothstep(40, 90, dist)).mul(airK.mul(0.7).add(0.3)).mul(mapV.x);

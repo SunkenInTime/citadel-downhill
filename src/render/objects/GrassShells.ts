@@ -16,7 +16,7 @@ import {
 import { MEADOW } from '../../config/look';
 import { col } from '../tsl/palette';
 import {
-  WIND_DIR, windBand, meadowTone, meadowFrame, canopyAt, clumpAt, clumpFromWarp, domeLight, fieldLight, fieldShadow, translucency, flowerDrift, shellCover,
+  WIND_DIR, windBand, meadowTone, meadowFrame, canopyAt, clumpAt, clumpFromWarp, domeLight, fieldLight, fieldShadow, shadeCanopy, translucency, flowerDrift, shellCover,
   tipGlow, grazeOf, farGold, palePatch, driftPatchWithHeart, driftPatchFromCache, tuftField, tuftFieldFromRaw, driftColor, skim, farStroke, swardGrain, swardGrainFromParts,
   hollowAt, hollowFade, nearMottle, nearMottleFromRaw, farMass, farMassFactorFromRaw, farBloom, farBloomFromBase, bloomIn, bloomInFromRaw,
 } from '../tsl/wind';
@@ -26,7 +26,7 @@ import { sunDirNode } from '../tsl/sunVisibility';
 import { farMeadowColor } from '../tsl/skyColor';
 import { hazeTransmit } from '../tsl/aerial';
 import { WALL_X } from '../../world/types';
-import { groundVis, groundContact, type GroundShading } from './Terrain';
+import { ceilingLight, groundVis, groundContact, type GroundShading } from './Terrain';
 import { tweak } from '../../debug/tweak';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -300,7 +300,7 @@ export class GrassShells {
       // giveOut jitter precomputed per lattice vertex (fadePatch = 28m wavelength -> zero fragment vnoise2!)
       const giveFade: N = float(1).sub(smoothstep(give0, give1, dist.add(vGiveJit)));
       const isFloor = sL.lessThan(0.001);
-      If(isFloor.not().and(giveFade.lessThan(0.01)), () => { Discard(); });
+      If(giveFade.lessThan(0.01), () => { Discard(); });
 
       // Check trail window first: outside 31 m of rider, trail is identically zero (farOnly tiles >= 52 m skip entirely)
       const nearFade: N = farOnly ? float(1) : smoothstep(MEADOW.shellNear[0], MEADOW.shellNear[1], dist.add(float(1).sub(sL).mul(4)).sub(sL.mul(shellTopTweak)));
@@ -436,7 +436,9 @@ export class GrassShells {
       // the floor layer is solid undergrowth; skip shell extinction pow() on isFloor
       // Scale optical depth by (shellLayers - 1) / (L - 1) so fewer-layer far stacks integrate to the exact same Beer-Lambert coverage!
       const extinct = MEADOW.shellExtinct * ((MEADOW.shellLayers - 1) / (L - 1));
-      const alpha = float(1).toVar();
+      // The last floor must also yield to terrain. An opaque floor here
+      // used to leave a dark contour at the shell radius on the wall bank.
+      const alpha = smoothstep(0, 0.55, giveFade).toVar();
       If(isFloor.not(), () => {
         const sLj: N = MEADOW.shellJitter > 0
           ? max(sL.add(hash21(floor(p.xz.mul(MEADOW.shellJitterCells))).sub(0.5).mul(MEADOW.shellJitter / (MEADOW.shellLayers - 1))), 0)
@@ -455,7 +457,7 @@ export class GrassShells {
         vis.assign(groundVis(sh, p, vH.add(0.02), 1));
       }).Else(() => {
         const ceil = sh.terrain.ceilingAt(p.xz);
-        const ceilVis = smoothstep(ceil.sub(0.09), ceil.add(0.09), vH.add(0.02).add(smoothstep(lift0, lift1, dist).mul(farVisVal)));
+        const ceilVis = ceilingLight(ceil, vH.add(0.02).add(smoothstep(lift0, lift1, dist).mul(farVisVal)), dist);
         const d = p.xz.sub(sh.dyn.center.xz);
         const farD = smoothstep(sh.dyn.halfWidth * 0.62, sh.dyn.halfWidth * 0.74, max(abs(d.x), abs(d.y)));
         vis.assign(ceilVis);
@@ -572,7 +574,10 @@ export class GrassShells {
               .mul(float(1).sub(saturate(trench.add(part).mul(4))))));
           });
         }
-        shadeOut.assign(shC);
+        const grain = cache
+          ? swardGrainFromParts(cacheC.x, cacheC.y, dist.mul(meadowFrame.pxAngle))
+          : swardGrain(p.xz, dist.mul(meadowFrame.pxAngle));
+        shadeOut.assign(mix(shC, shadeCanopy(tone, clump, vLight, grain), smoothstep(78, 154, dist)));
       });
 
       let out: N = mix(shadeOut, litOut, vis);
