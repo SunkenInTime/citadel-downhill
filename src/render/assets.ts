@@ -18,6 +18,7 @@ export const MODEL_URLS: Record<string, string> = {
   ramp: 'bastion_ramp.glb',
   citadel: 'citadel.glb',
   rider: 'rider_bike.glb',
+  skyship: 'skyship.glb',
 };
 
 /** Upgrade variants: loaded if on disk and complete, otherwise skipped without a word. */
@@ -31,7 +32,7 @@ export const OPTIONAL_URLS: Record<string, string> = {
   mountains: 'alpine_range.glb',
 };
 
-export type Models = Partial<Record<AssetId | 'citadel' | 'rider' | 'mountains', GLTF>>;
+export type Models = Partial<Record<AssetId | 'citadel' | 'rider' | 'mountains' | 'skyship', GLTF>>;
 
 /**
  * Fetch and sanity-check a GLB before parsing: dev/preview servers answer a missing file with

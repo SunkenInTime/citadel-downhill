@@ -1,10 +1,46 @@
 // The Grand White Citadel: merged static sub-meshes per material, stylized by SPEC material name.
-import { Group, Mesh, Vector3, type Material } from 'three/webgpu';
+import { CatmullRomCurve3, ConeGeometry, Group, Mesh, MeshBasicNodeMaterial, OctahedronGeometry, TorusGeometry, TubeGeometry, Vector3, type BufferGeometry, type Material } from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { dot, float, mix, normalWorld, positionWorld, smoothstep } from 'three/tsl';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { CITADEL_PLACEMENT, SUN_DIR } from '../../config/look';
+import { CITADEL_PLACEMENT, REGALIA, SUN_DIR } from '../../config/look';
 import { stoneMaterialFor, type StoneCtx, type StoneTex } from '../materials/StoneMaterial';
-import { LAYER_CITADEL } from '../tsl/sunVisibility';
+import { applyAerial } from '../tsl/aerial';
+import { col } from '../tsl/palette';
+import { LAYER_CITADEL, sunDirNode } from '../tsl/sunVisibility';
 import { tweak } from '../../debug/tweak';
+
+// The brass meridian at the crown of the upper gallery. Build in the
+// portal's own metre grid (build_citadel.py), then batch into one draw.
+function meridian() {
+  const metal: BufferGeometry[] = [
+    new TorusGeometry(21, 1.28, 8, 64),
+    new TorusGeometry(17.4, 0.53, 6, 64),
+    new OctahedronGeometry(6),
+  ];
+  for (let i = 0; i < 4; i++) {
+    const angle = i * Math.PI / 2;
+    const length = i % 2 ? 23 : 27;
+    metal.push(new ConeGeometry(4.2, length, 4).translate(0, length / 2, 0).rotateZ(angle));
+    metal.push(new OctahedronGeometry(1).scale(1.35, 5, 1.35).translate(0, 18, 0).rotateZ(angle + Math.PI / 4));
+  }
+  for (const s of [-1, 1]) {
+    const brace = new CatmullRomCurve3([
+      new Vector3(s * 62, -28, 0), new Vector3(s * 40, -24, 0),
+      new Vector3(s * 27, -16, 0), new Vector3(s * 20, -4, 0),
+    ]);
+    metal.push(new TubeGeometry(brace, 24, 1.04, 6));
+    metal.push(new ConeGeometry(5, 22, 6).translate(s * 12, -18, 0));
+  }
+  const m = new MeshBasicNodeMaterial();
+  const key = smoothstep(-0.45, 0.58, dot(normalWorld, sunDirNode));
+  const gilding = mix(col(REGALIA.amber), col(REGALIA.gold).mul(2.2), key);
+  m.colorNode = applyAerial(gilding, positionWorld, float(0.085));
+  const rose = new Mesh(mergeGeometries(metal.map(g => g.index ? g.toNonIndexed() : g)), m);
+  rose.name = 'Meridian';
+  rose.position.set(85, 427, -19);
+  return rose;
+}
 
 export class Citadel {
   readonly group = new Group();
@@ -28,7 +64,7 @@ export class Citadel {
       m.layers.enable(LAYER_CITADEL);
       m.frustumCulled = true;
     });
-    this.group.add(root);
+    this.group.add(root, meridian());
     this.group.position.copy(this.basePos);
     this.group.rotation.y = (tweak('citYaw', (CITADEL_PLACEMENT.rotY * 180) / Math.PI) * Math.PI) / 180;
     this.group.scale.setScalar(CITADEL_PLACEMENT.scale);

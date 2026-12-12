@@ -18,6 +18,7 @@ import { Terrain, wallCurveUniforms } from './objects/Terrain';
 import { Meadow } from './objects/Meadow';
 import { MeadowCache } from './objects/MeadowCache';
 import { GrassShells } from './objects/GrassShells';
+import { Skyships } from './objects/Skyships';
 import { TrailMap } from './objects/TrailMap';
 import { Fortress } from './objects/Fortress';
 import { Citadel } from './objects/Citadel';
@@ -69,6 +70,7 @@ export class GameView {
   rider!: RiderView;
   cape!: CapeView;
   birds!: Birds;
+  skyships!: Skyships;
   windfx!: WindFx;
   particles!: Particles;
   ghost!: Ghost;
@@ -134,6 +136,7 @@ export class GameView {
     this.meadow.group.add(this.shells.group);
     const stoneCtx = { dyn: this.dyn, cit: this.cit, wide: this.wide };
     this.fortress = new Fortress(models, stoneCtx);
+    await this.fortress.prepareDistanceMeshes();
     this.citadel = new Citadel(models.citadel, stoneCtx);
     this.mountains = new Mountains(models.mountains);
     this.pineAssets = pines;
@@ -141,6 +144,8 @@ export class GameView {
     this.rider = new RiderView(models.rider, this.dyn);
     this.cape = new CapeView(this.dyn);
     this.birds = new Birds(300);
+    this.skyships = new Skyships(models.skyship);
+    if (this.skyships.mesh) this.scene.add(this.skyships.mesh);
     this.windfx = new WindFx();
     this.particles = new Particles();
     this.ghost = new Ghost();
@@ -331,7 +336,7 @@ export class GameView {
 
   render(p: {
     snap: RiderSnapshot; time: number; dt: number; tier: number; glide: number; grounded: boolean;
-    flowGain: number; landed: number; blurSpeed: number; frozen?: boolean;
+    flowGain: number; landed: number; blurSpeed: number; flightTime: number; frozen?: boolean;
   }) {
     const t0 = performance.now();
     const { snap, time, dt } = p;
@@ -340,6 +345,7 @@ export class GameView {
     this.terrainGPU.sync(this.renderer);
     this.fortress.moss.setEye(cam.position);
     this.fortress.sync(this.course);
+    this.fortress.updateDetail(cam.position, 0.5 * innerHeight * cam.projectionMatrix.elements[5]);
     // Citadel shadow map translates exactly in Endless (Game.slideCitadelShadow); only rebake initially or after huge drift
     if (!this.citadelBaked || Math.abs(this.citadel.group.position.z - this.citadelBakeZ) > 20000) this.bakeCitadel();
     this.cit.matrix.value; // keep
@@ -383,6 +389,7 @@ export class GameView {
     // per-tuft meadow passes + shell lattice vertex compute: after sun & trail maps, before scene pass
     this.meadow.compute(this.renderer, this.shells.computeNode);
     // effects
+    this.skyships.update(this.course, cam.position, p.flightTime);
     this.birds.update(time, p.frozen ? 0 : dt, riderPos, snap.speed);
     this.tmpRiderMid.set(snap.x, snap.y + 0.9, snap.z);
     this.tmpRiderVel.set(snap.vx, snap.vy, snap.vz);

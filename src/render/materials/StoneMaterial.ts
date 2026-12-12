@@ -309,7 +309,7 @@ export function makeLimestone(ctx: StoneCtx, opts: { dome?: boolean; alabasterKi
     });
     const c = A.mul(litAo).mul(grain).mul(wA).add(B.mul(mix(float(1), ao, 0.5)).mul(grain).mul(wB)).add(C.mul(mix(float(1), grain, 0.5)).mul(wC));
     // (bounced stone is lit stone: it keeps its value with distance instead of converging on the sky)
-    const out: N = applyAerial(c, positionWorld, wC.mul(float(1).sub(bounce.mul(0.85))).add(wB.mul(0.3)).add(wA.mul(0.02)));
+    const out: N = applyAerial(c, positionWorld, wC.mul(float(1).sub(bounce.mul(0.85))).mul(0.47).add(wB.mul(0.3)).add(wA.mul(0.02)));
     if (opts.alabasterKit) return out;
     // valley mist pooled at the Citadel's foot: the foothill town dissolves into lilac air over the
     // meadow's far crest rather than standing on a hard green line

@@ -80,7 +80,7 @@ function flowerGeometry() {
   const uvs: number[] = [0, 0];
   for (let i = 0; i < P * 2; i++) {
     const a = (i / (P * 2)) * Math.PI * 2;
-    const r = i % 2 === 0 ? 1 : 0.84;
+    const r = i % 2 === 0 ? 1 : 0.65;
     verts.push(Math.cos(a) * r, Math.sin(a) * r, 1);
     uvs.push(Math.cos(a) * r, Math.sin(a) * r);
   }
@@ -380,14 +380,19 @@ export class Meadow {
                     const isFleck = select(map.z.greaterThan(h2.mul(0.8).add(0.35)), float(1), float(0));
                     let fc: N = mix(col(MEADOW.daisy), col(MEADOW.buttercup), isCup);
                     fc = mix(fc, col(MEADOW.flowerIslandCol), island.mul(0.75));
+                    // A whole drift shares its pigment. Heights and the lighter
+                    // outer petals still vary from flower to flower.
+                    const blue = smoothstep(0.54, 0.66, vnoise2(siteXZ.div(vec2(8, 13))));
+                    const violet = mix(col(MEADOW.gentian), col(MEADOW.lupine), h1);
+                    fc = mix(fc, violet, blue);
                     fc = mix(fc, col(MEADOW.fleck), isFleck);
-                    fc = mix(fc, col(MEADOW.flowerIslandCol), rim.mul(0.3)).mul(mix(float(MEADOW.flowerVary[0]), float(MEADOW.flowerVary[1]), h1)).mul(mix(float(1.06), float(MEADOW.flowerRimDim), rim)).mul(light.mul(0.85).add(0.15))
+                    fc = mix(fc, col(MEADOW.flowerIslandCol), rim.mul(0.15)).mul(mix(float(MEADOW.flowerVary[0]), float(MEADOW.flowerVary[1]), h1)).mul(mix(float(1.06), float(MEADOW.flowerRimDim), rim)).mul(light.mul(0.85).add(0.15))
                       .mul(mix(float(1), float(MEADOW.farHeadBright), island));
                     const vis: N = groundVis(sh, rootP.add(vec3(0, 0.03, 0)), float(0.2), 2);
                     const shade = mix(fieldShadow(float(0.9)), mix(col(MEADOW.flowerShade).mul(mix(float(MEADOW.flowerShadeVary[0]), float(MEADOW.flowerShadeVary[1]), pow(h1, 4))), fieldShadow(float(1)).mul(1.5), isCup),
                       mix(float(MEADOW.flowerShadeEdge), float(0.82), heartK));
                     const outC: N = mix(shade, fc, vis);
-                    const centre: N = float(1).sub(smoothstep(1.2, 3.2, camDist)).mul(float(1).sub(isCup.mul(0.6)));
+                    const centre: N = float(1).sub(smoothstep(3.2, 7.5, camDist)).mul(float(1).sub(isCup.mul(0.6)));
                     const slot = (atomicAdd(argsNode.element(1), uint(1)) as N).toVar('slot');
                     bA.element(slot).assign(vec4(head, width));
                     bB.element(slot).assign(vec4(off, centre, fadeOut.mul(mix(mix(float(MEADOW.flowerShadeKeep[0]), float(MEADOW.flowerShadeKeep[1]), heartK), float(1), vis))));
