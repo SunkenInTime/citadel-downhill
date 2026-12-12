@@ -997,7 +997,6 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number, inp: Inp
   s.trick.yaw += travelOff;
   const o0 = wrapAngle(bodyYaw(s));
   const touch = landTricks(s, ev, true);
-  s.heading = heading0;
   s.speed = Math.max(v, GRIND.dropSpeed + 1);
   s.mode = 'grind';
   s.rail = r.rail;
@@ -1018,7 +1017,8 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number, inp: Inp
   // (the style button still held from the air is not a hop across until it has been let go)
   if (inp.style) s.styleLatch = true;
   onStone(s);
-  if (touch === 'crash' && s.immune <= 0) { s.mode = 'air'; s.rail = null; doBail(s, ctx, 'trick'); return; }
+  if (touch === 'crash' && s.immune <= 0) { s.heading = heading0; s.mode = 'air'; s.rail = null; doBail(s, ctx, 'trick'); return; }
+  // (on the stone the heading is the rail's line: the approach angle lives in railYaw / revertYaw now)
   // what the bike is drawn at goes on through the latch: a slide seeded from it, the rest unwinding (revertYaw)
   let o = o0;
   if (touch === 'revert') {
@@ -1517,7 +1517,10 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   if (s.preloadArmed && inp.light) s.preload += dt;
   const shiftCharge = inp.heavy > 0.5 && s.heavyHeld >= PHYS.chargeMinHold ? Math.min(1, s.heavyHeld / PHYS.chargeTime) : 0;
   const released = s.preloadArmed && !inp.light;
-  if ((released || (inp.lightPressed && shiftCharge > 0)) && s.railT > 0.08) {
+  // (a press in the first 0.08 s on the stone is held, not dropped: it goes the moment the tyres
+  // have bitten, a tap let go as a hop and Shift already crouched as its pop)
+  const settled = s.railT > 0.08, justSettled = settled && s.railT - dt <= 0.08;
+  if ((released || (shiftCharge > 0 && (inp.lightPressed || (justSettled && s.preloadArmed)))) && settled) {
     const charge = released ? preloadCharge(s.preload) : shiftCharge;
     s.preloadArmed = false; s.preload = 0; s.lightBuffer = 0;
     // a committed slide snaps as the tyres leave the stone (paid along the exit)
@@ -1531,7 +1534,6 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
     popOff(GRIND.exitUp + GRIND.hopCharge * charge + (endPop ? GRIND.endPopUp : 0), endPop ? GRIND.endPopSpeed : GRIND.popSpeed, endPop, charge);
     return;
   }
-  if (released) { s.preloadArmed = false; s.preload = 0; }
   // ---- the style button with A / D: the same hop across, low (to a twin rail if there is one)
   if (inp.style && !s.styleLatch && Math.abs(rawSteer) >= GRIND.transferSteer && s.railT > 0.08) {
     s.styleLatch = true;
