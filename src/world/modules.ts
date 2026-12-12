@@ -732,5 +732,5 @@ export function fortressWall(ctx: LevelCtx, o: { rhythm?: (z: number) => number;
 
 /** The escarpment along the spine's cliff line. */
 export function escarpment(ctx: LevelCtx, zTop: number, zBot: number) {
-  buildCliff(ctx.c, zTop, zBot, 3, ctx.spine.cliffLine);
+  buildCliff(ctx.c, zTop, zBot, ctx.spine.recipe.seed, ctx.spine.cliffLine);
 }

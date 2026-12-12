@@ -7,6 +7,7 @@ import {
 } from './types';
 import { mulberry32, hash2 } from '../core/rng';
 import { CLIFF } from '../config/look';
+import { CLIFF_STEP, formation } from './geology';
 
 const H = (c: Course, x: number, z: number) => (c.placeHeight ? c.placeHeight(x, z) : c.heightAt(x, z));
 /** How far a watch turret stands proud of the wall face (m). */
@@ -131,7 +132,17 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
   // simply left out (the bays downstream keep the spacing everything else is tuned to)
   const buried = (z: number) => (opts.bury ? opts.bury(z) > 2.2 : false);
   const BAYS: AssetId[] = ['wall', 'wallB', 'wallC'];
-  let lastBay = -1, largeCount = 0;
+  // Endless lays four bays per call. Continue the shuffle across the join,
+  // including any substitution made to keep a bastion clear of a culvert.
+  let lastBay = -1;
+  for (let i = c.placements.length - 1; i >= 0; i--) {
+    const p = c.placements[i];
+    if (!p.corner && Math.abs(p.z - (zTop + 24)) < 0.01 && BAYS.includes(p.asset)) {
+      lastBay = BAYS.indexOf(p.asset);
+      break;
+    }
+  }
+  const seed = c.spine?.recipe.seed ?? c.seed;
   c.walls.push({ zTop, zBot: zTop - bays * 24 });
   const turretZ: { z: number; r: number }[] = [];
   /** Each bay's chord (its ends' x and foot height), for the merlon rails to sit on the stone as built. */
@@ -160,8 +171,8 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     const shear = (y1 - y0) / segLen; // dy per metre of local -Z
     chords.push({ z0, x0, x1, y0, y1 });
     // three authored bays, shuffled by world position and never the same one twice running
-    let pick = Math.floor(hash2(Math.round(z0 / 24), 11, 5) * 3);
-    if (pick === lastBay) pick = (pick + 1 + Math.floor(hash2(Math.round(z0 / 24), 29, 5) * 2)) % 3;
+    let pick = Math.floor(hash2(Math.round(z0 / 24), 11, seed) * 3);
+    if (pick === lastBay) pick = (pick + 1 + Math.floor(hash2(Math.round(z0 / 24), 29, seed) * 2)) % 3;
     // no culvert behind a bastion: the drain bay gives way to whichever plain bay did not run last
     if (pick === 2 && c.culvertFree.some(([a, b]) => z1 < a && z0 > b)) pick = lastBay === 0 ? 1 : 0;
     lastBay = pick;
@@ -188,12 +199,15 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
       const tRot = ws === 0 ? 0 : Math.atan2(ws, 1);
       const tCo = Math.cos(tRot), tSi = Math.sin(tRot);
       const tx = xtBase - tCo * 1.0, tz = zt + tSi * 1.0;
-      const girth = 1.12 + hash2(Math.round(-zt), 3, 41) * 0.12, tall = 1.1 + hash2(Math.round(-zt), 7, 41) * 0.12;
+      // Keep the rail exits and the clear lane beside the drums. Vary the
+      // silhouette above them, and give the collision roof the same height.
+      const girth = 1.12 + hash2(Math.round(-zt), 3, 41) * 0.12;
+      const tall = 1.055 + hash2(joint, 7, seed) ** 1.7 * 0.37;
       // seated on the meadow it stands in: on a steep chute the downhill side of its footing falls
       // away faster than the wall's base line, so the drum settles until its splayed foot (reaching
       // TURRET_REACH below its origin) meets the lowest ground round it
       const yb = Math.min(base(zt) - 0.2, meadowFloor(c, tx, tz, 6.2 * girth) + TURRET_REACH);
-      pieces.push(place(c, largeCount++ % 2 ? 'turretLB' : 'turretL', tx, yb, tz, { rotY: rnd() * Math.PI * 2, sx: girth, sz: girth, sy: tall, alabaster: !!opts.alabaster }));
+      pieces.push(place(c, hash2(joint, 17, seed) > 0.46 ? 'turretLB' : 'turretL', tx, yb, tz, { rotY: rnd() * Math.PI * 2, sx: girth, sz: girth, sy: tall, alabaster: !!opts.alabaster }));
       collider(c, { kind: 'cyl', x: tx, z: tz, r: 4.5 * girth, y0: yb - 2, y1: yb + 18 * tall, thread: true, name: 'turret', prof: scaleProf(TURRET_L_PROF, tall, girth), foot: yb,
         roof: yb + TURRET_L_ROOF[0] * tall, roofR: TURRET_L_ROOF[1] * girth });
       c.casters.push(cylCaster(tx, tz, 4.5 * girth, yb - 2, yb + 18 * tall));
@@ -201,7 +215,7 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     } else if (joint % stride === 0) {
       // A slim watch turret engaged in the wall, its crown level with the merlons.
       const yb = base(z0) - 0.2;
-      const s = (i % every === smallAt ? 0.84 : 0.6) + hash2(joint, 5, 43) * 0.1;
+      const s = (i % every === smallAt ? 0.79 : 0.56) + hash2(joint, 5, seed) * 0.16;
       const r = 2.4 * s, off = r - WATCH_OUT;
       const cx = x0 + co * off, cz = z0 - si * off;
       pieces.push(place(c, 'turretS', cx, yb, cz, { rotY: rnd() * Math.PI * 2, sx: s, sz: s, alabaster: !!opts.alabaster }));
@@ -247,40 +261,35 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
   return pieces;
 }
 
-/**
- * The escarpment: planar-fractured monoliths standing 14–22 m uphill of the wall's back face, their
- * feet buried in the grass terrace. Pieces overlap, alternate, wander in depth, yaw and scale, and
- * every third slot pushes a buttress forward so the face never reads as a flat tiled wall.
- * Slots sit on an absolute z grid and draw their randomness from the slot index, so the Descent
- * (one call) and the Endless stream (80 m chunks) lay down the same cliff.
- */
-export const CLIFF_STEP = 58;
 /** Where the cliff foot runs at z, and the yaw that turns a piece's face square to that line. */
 export type CliffLine = (z: number) => { x: number; yaw: number };
 const STRAIGHT: CliffLine = () => ({ x: CLIFF_X, yaw: 0 });
 export function buildCliff(c: Course, zTop: number, zBot: number, seed = 3, line: CliffLine = STRAIGHT) {
-  void seed;
   const slope = (z: number) => (c.wallBase(z - 12) - c.wallBase(z + 12)) / 24; // dy per metre of -Z
   for (let k = Math.ceil(-zTop / CLIFF_STEP); -k * CLIFF_STEP > zBot; k++) {
-    const zc = -k * CLIFF_STEP;
-    const r = (n: number) => hash2(k, n, 77);
-    const main: AssetId = (k + Math.floor(r(1) * 1.3)) % 2 ? 'cliffB' : 'cliffA';
-    const z = zc + (r(3) - 0.5) * 14;
+    const f = formation(seed, k);
+    const r = (n: number) => hash2(k, n, seed);
+    const main = r(1) < 0.52 ? 'cliffB' : 'cliffA';
+    const z = f.z;
     const L = line(z);
-    const x = L.x + (r(2) - 0.5) * 8;
-    // a turned piece is longer along the valley than its slot: widen it so the face stays closed
+    const x = L.x + (r(2) - 0.38) * 9;
+    // A common margin closes the joints between differently sized pieces.
+    // Use the actual placement scale for the measured collision face too.
     const turn = 1 / Math.max(0.6, Math.cos(L.yaw));
+    const width = (f.width + 33 + r(7) * 17) * turn;
     place(c, main, x, H(c, x + 3, z) - 4.5, z, {
-      castShadow: false, rotY: L.yaw + (r(4) - 0.5) * 0.3, shear: slope(z),
-      sx: (0.95 + r(5) * 0.3) * CLIFF_DEEP, sy: (1.0 + r(6) * 0.32) * CLIFF_TALL, sz: (0.94 + r(7) * 0.26) * turn,
+      castShadow: false, rotY: L.yaw + (r(4) - 0.5) * 0.32, shear: slope(z),
+      sx: (0.92 + r(5) * 0.42) * CLIFF_DEEP, sy: f.height * CLIFF_TALL,
+      sz: width / (main === 'cliffB' ? 100 : 90),
     });
-    if (k % 3 === 1) {
-      const bz = zc - CLIFF_STEP * 0.5 + (r(9) - 0.5) * 18;
+    if (f.hasSpur) {
+      const bz = z + (r(9) - 0.5) * f.width;
       const B = line(bz);
-      const bx = B.x - 2.5 + (r(8) - 0.5) * 5;
+      const bx = B.x - 1.5 - r(8) * 4;
       place(c, 'cliffButtress', bx, H(c, bx + 3, bz) - 4.5, bz, {
-        castShadow: false, rotY: B.yaw + (r(10) - 0.5) * 0.7, shear: slope(bz),
-        sx: 0.9 + r(11) * 0.35, sy: (0.85 + r(12) * 0.5) * CLIFF_TALL, sz: 0.9 + r(13) * 0.3,
+        castShadow: false, rotY: B.yaw + (r(10) - 0.5) * 0.58, shear: slope(bz),
+        sx: 0.91 + r(11) * 0.37, sy: (0.5 + r(12) * 0.49 + f.relief * 0.25) * CLIFF_TALL,
+        sz: 0.63 + r(13) * 0.68,
       });
     }
   }

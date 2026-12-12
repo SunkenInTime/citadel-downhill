@@ -201,9 +201,16 @@ export class PineForest {
     const dz0 = copse.y.sub(zc).add(L.mul(0.5));
     const dz = dz0.sub(L.mul(floor(dz0.div(L)))).sub(L.mul(0.5));
     const wz = zc.add(dz);
-    const s = copse.w.mul(float(1).sub(smoothstep(PINES.tileZ * 0.5 - 220, PINES.tileZ * 0.5 - 40, abs(dz))));
+    // Tile wrap happens outside the fade. Salt each repeat by its absolute
+    // valley location so silhouettes and species change on long runs.
+    const turn = floor(wz.sub(copse.y).div(L).add(0.5));
+    const yaw = copse.z.add(turn.mul(2.399963));
+    const grove = vnoise2(vec2(copse.x.mul(0.009), wz.mul(0.0073)).add(vec2(17.3, 8.6)));
+    const variety = grove.mul(0.73).add(fract(yaw.mul(4.17)).mul(0.27));
+    const spire = smoothstep(0.45, 0.82, variety);
+    const s = copse.w.mul(spire.mul(0.25).add(0.91)).mul(float(1).sub(smoothstep(PINES.tileZ * 0.5 - 220, PINES.tileZ * 0.5 - 40, abs(dz))));
     const ground = T.heightAt(vec2(copse.x, wz)).sub(s.mul(0.5));
-    const cy = cos(copse.z), sy = sin(copse.z);
+    const cy = cos(yaw), sy = sin(yaw);
     /** Copse-local -> world (rotation about Y by the instance yaw). */
     const toWorld = (v: N): N => vec3(v.x.mul(cy).add(v.z.mul(sy)), v.y, v.z.mul(cy).sub(v.x.mul(sy)));
     const toLocal = (v: N): N => vec3(v.x.mul(cy).sub(v.z.mul(sy)), v.y, v.z.mul(cy).add(v.x.mul(sy)));
@@ -216,7 +223,8 @@ export class PineForest {
     const right: N = normalize(vec3(out.z, 0, out.x.negate()));
     const up: N = cross(out, right);
     // crown width varies copse to copse (the image is stretched, the parallax stays in copse units)
-    const aspect = fract(copse.z.mul(3.71).add(copse.w.mul(1.3))).mul(PINES.widthVary * 2).add(1 - PINES.widthVary);
+    const aspect = fract(yaw.mul(3.71).add(copse.w.mul(1.3))).mul(PINES.widthVary * 2).add(1 - PINES.widthVary)
+      .mul(float(1.15).sub(spire.mul(0.39)));
     const plane: N = right.mul(card.x.sub(0.5).mul(aspect)).add(up.mul(float(0.5).sub(card.y))).mul(WIDTH);
     m.positionNode = centerW.add(toWorld(plane).mul(s));
 
@@ -236,12 +244,14 @@ export class PineForest {
     const vOut: N = varying(vec4(out, dist), 'vPineOut');
     const vW: N = varying(vec3(w0, w1, w2), 'vPineW');
     const vT01: N = varying(vec4(t0, t1), 'vPineT01');
-    const vT2: N = varying(vec4(t2, s, copse.z), 'vPineT2');
+    const vT2: N = varying(vec4(t2, s, yaw), 'vPineT2');
     const vCard: N = varying(card, 'vPineCard');
     const vHeight: N = varying(float(0.5).sub(card.y).mul(up.y).mul(WIDTH).add(C[1]).div(C[1] * 2), 'vPineH');
 
     /** Per-copse seed (the yaw is uniform random): value and hue spread between stands. */
-    const vSeed: N = varying(fract(copse.z.mul(7.13).add(copse.x.mul(0.0137))), 'vPineSeed');
+    const species = varying(mix(mix(vec3(1.84, 1.19, 0.69), vec3(1, 1, 1), smoothstep(0.16, 0.5, variety)),
+      vec3(0.53, 0.89, 2.46), spire), 'vPineTint');
+    const vSeed: N = varying(fract(yaw.mul(7.13).add(copse.x.mul(0.0137))), 'vPineSeed');
 
     // ---------------- fragment: depth-parallax re-projection of three captures ----------------
     const shaded = Fn(() => {
@@ -322,7 +332,7 @@ export class PineForest {
       const shelf = mix(float(1), mix(float(1).sub(depthK.mul(PINES.clusterDepth)), float(1 + PINES.clusterDepth * 0.5), smoothstep(0.3, 0.7, bough)), clusterK);
       // per copse: older stands darker and bluer, young growth yellower
       const v = vSeed.sub(0.5).mul(PINES.vary * 2);
-      const tint = vec3(float(1).add(v.mul(0.6)), float(1).add(v.mul(0.25)), float(1).sub(v.mul(0.5)));
+      const tint = vec3(float(1).add(v.mul(0.6)), float(1).add(v.mul(0.25)), float(1).sub(v.mul(0.5))).mul(species);
       const upper = smoothstep(0.35, 0.85, vHeight);
       const litBase: N = mix(col(PINES.lit), col(PINES.rim), smoothstep(0.55, 0.95, ndl).mul(upper));
       const lit: N = mix(litBase.mul(mix(float(0.62), float(1.18), tone)), alb.mul(2.6), bark.mul(0.6)).mul(tint);

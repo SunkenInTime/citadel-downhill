@@ -112,7 +112,10 @@ function cliffSweep(): [number, number][] {
     // a piece's far corner reaches ~50 m down-course of its slot; ease onto the ray with softplus
     const need = ray(z - 55) - CLIFF_X;
     const k = 18;
-    out.push([z, k * Math.log1p(Math.exp(need / k))]);
+    // The wall rises out of a wide grassy shoulder in the Swells. Keep that
+    // terrace open for riders as the new, broader rock spurs turn the corner.
+    const shoulder = (z - WALL_SPANS[0][0] + 100) / 165;
+    out.push([z, k * Math.log1p(Math.exp(need / k)) + 16 * Math.exp(-shoulder * shoulder)]);
   }
   return out;
 }

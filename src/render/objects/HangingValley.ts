@@ -13,7 +13,7 @@ import { GI } from '../../config/giLook';
 import { mulberry32 } from '../../core/rng';
 import { tweak } from '../../debug/tweak';
 import type { Course } from '../../world/Course';
-import { CLIFF_STEP } from '../../world/placement';
+import { cliffCell, formation, springAt } from '../../world/geology';
 import { applyCliffAerial } from '../tsl/aerial';
 import { vnoise2 } from '../tsl/noise';
 import { skyUniforms } from '../tsl/skyColor';
@@ -21,9 +21,9 @@ import { skyUniforms } from '../tsl/skyColor';
 type Point = [number, number, number];
 const tint = (hex: number) => vec3(...new Color(hex).toArray());
 
-function terrace() {
-  const rng = mulberry32(4098);
-  const moss = mulberry32(112);
+function terrace(seed: number) {
+  const rng = mulberry32(seed);
+  const moss = mulberry32(seed + 112);
   const xyz: number[] = [], rgb: number[] = [];
   const tri = (a: Point, b: Point, c: Point, colour: number, light = 1, fade = 1) => {
     xyz.push(...a, ...b, ...c);
@@ -49,17 +49,20 @@ function terrace() {
 
   // Adjacent fractured columns taper back into the face. Leave the notch
   // in the middle low so a stream can run right over the lip.
-  for (let i = -5; i <= 5; i++) {
+  const wings = 3 + Math.floor(rng() * 4);
+  const woodland = 0.12 + rng() * 0.86;
+  const slant = (rng() - 0.5) * 4;
+  for (let i = -wings; i <= wings; i++) {
     const z = i * 5.2;
     const edge = Math.abs(i);
     const x = edge * edge * 0.64 + rng() * (edge < 2 ? 2 : 7);
-    const y = edge < 2 ? -0.4 : (rng() * 7 - 2) + (i < 0 ? -1.9 : 1.8) * edge;
+    const y = edge < 2 ? -0.4 : (rng() * 7 - 2) + slant * i;
     const drop = 18 + rng() * 37;
     const top: Point = [x + 7, y + 0.2, z];
-    const rim: Point[] = [[x + 34, y, z - 4], [x + 3, y, z - 3.6], [x, y, z - 2], [x + rng(), y, z + 1.8], [x + 2, y, z + 3.6], [x + 34, y, z + 4]];
+    const rim: Point[] = [[x + 66, y, z - 4], [x + 3, y, z - 3.6], [x, y, z - 2], [x + rng(), y, z + 1.8], [x + 2, y, z + 3.6], [x + 66, y, z + 4]];
     const lip: Point[] = rim.map(([u, v, w]) => [u + rng() - 0.55, v - 0.65 - rng() * 3.2, w]);
     const knee: Point[] = rim.map(([u, v, w]) => [u + rng() * 6, v - (0.2 + rng() * 0.45) * drop, w + rng() * 2]);
-    const root: Point[] = rim.map(([u, v, w]) => [u + 29 + rng() * 8, v - drop, w]);
+    const root: Point[] = rim.map(([u, v, w]) => [u + 48 + rng() * 10, v - drop, w]);
     for (let n = 0; n < rim.length - 1; n++) {
       const a = n + 1;
       const face = n < 2 ? L.seam : n === 2 ? L.basalt : L.plane;
@@ -80,8 +83,8 @@ function terrace() {
         tri([a - 0.19, b + 0.28, c], [a - 0.31, b - 0.4, c + 0.95],
           [a - 0.56, b - h, c + 0.9], j % 3 ? L.bough : L.turf, 1.47, 0.48);
       }
-      fir(x + 1.35, y, z + 0.4, 9 + rng() * 17);
-      if (rng() > 0.4) fir(x + 4, y, z - 2.6, 4 + rng() * 6);
+      if (rng() < woodland) fir(x + 1.35, y, z + 0.4, 9 + rng() * 17);
+      if (rng() < woodland * 0.75) fir(x + 4, y, z - 2.6, 4 + rng() * 6);
     }
   }
   const geo = new BufferGeometry();
@@ -161,32 +164,45 @@ function batch({ geo, mat }: ReturnType<typeof terrace>, name: string) {
 
 export class HangingValley {
   readonly group = new Group();
-  private shelves = batch(terrace(), 'Spruce ledges');
-  private falls = batch(waterfall(), 'Bridal falls');
+  // A small library of independently grown ledges stays resident as
+  // Endless recycles its terrain. Trees, stone and vines share each draw.
+  private readonly shelves = [4098, 713, 1217, 6835].map(seed => batch(terrace(seed), 'Spruce ledges'));
+  private readonly falls = batch(waterfall(), 'Bridal falls');
 
   constructor() {
-    this.group.add(this.shelves, this.falls);
+    this.group.add(...this.shelves, this.falls);
   }
 
   sync(course: Course) {
-    this.shelves.count = this.falls.count = 0;
+    const seed = course.spine?.recipe.seed ?? course.seed;
+    for (const mesh of this.group.children as InstancedMesh[]) mesh.count = 0;
     for (const p of course.placements) {
       if (p.asset !== 'cliffA' && p.asset !== 'cliffB') continue;
-      const k = Math.round(-p.z / CLIFF_STEP);
-      const rng = mulberry32(87342 + k);
-      // Alternate broad, quiet stretches with pairs of hanging streams.
-      const reach = ((k % 21) + 21) % 21;
-      const wet = reach === 4 || reach === 9 || reach === 18;
-      if (!wet && rng() < 0.54) continue;
+      const k = cliffCell(p.z);
+      const f = formation(seed, k);
+      const rng = mulberry32(Math.imul(k, 374761393) ^ seed);
+      const spring = springAt(seed, k);
+      if (!spring && rng() > 0.18 + f.wet * 0.65) continue;
       const frame = new Matrix4().makeRotationY(p.rotY).setPosition(p.x, p.y, p.z);
-      const h = wet ? 151 + rng() * 56 : 59 + rng() * 165;
-      const offset = wet ? -14 : -5 - rng() * 12;
-      const centre = frame.multiply(new Matrix4().makeTranslation(offset, h, (rng() - 0.5) * 35));
-      const span = wet ? (reach === 4 ? 1.48 : 0.67 + rng() * 0.52) : 0.46 + rng() * 0.6;
-      this.shelves.setMatrixAt(this.shelves.count++, centre.clone().scale(new Vector3(1, 0.68 + rng() * 0.56, span)));
-      if (wet) this.falls.setMatrixAt(this.falls.count++, centre.scale(new Vector3(1, h / 160, span)));
+      const top = p.sy * (p.asset === 'cliffA' ? 260 : 280);
+      const height = Math.min(224, top * (spring ? 0.5 + rng() * 0.13 : 0.26 + rng() * 0.31));
+      const span = spring ? 0.88 + f.wet * 0.69 + rng() * 0.35 : 0.4 + rng() * 0.8;
+      const shelf = (y: number, z: number, width: number, wet: boolean) => {
+        const dx = wet ? -13 : -3 - rng() * 9;
+        const centre = frame.clone().multiply(new Matrix4().makeTranslation(dx, y, z));
+        const rock = this.shelves[Math.floor(rng() * this.shelves.length)];
+        rock.setMatrixAt(rock.count++, centre.clone().scale(new Vector3(1, 0.54 + rng() * 0.64, width)));
+        if (wet) this.falls.setMatrixAt(this.falls.count++, centre.scale(new Vector3(0.8 + rng() * 0.36, y / 160, width * (0.54 + rng() * 0.62))));
+      };
+      const dz = (rng() - 0.5) * f.width * 0.48;
+      shelf(height, dz, span, spring);
+      if (height > 100 && rng() < f.rubble * 0.86) {
+        // Broken lower lips occasionally split off a neighbouring cascade.
+        const side = dz < 0 ? 1 : -1;
+        shelf(height * (0.44 + rng() * 0.28), dz + side * (17 + 12 * span), span * 0.54, spring && rng() < 0.63);
+      }
     }
-    for (const mesh of [this.shelves, this.falls]) {
+    for (const mesh of this.group.children as InstancedMesh[]) {
       mesh.visible = mesh.count > 0;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
