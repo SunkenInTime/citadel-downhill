@@ -338,32 +338,56 @@ export const GLIDE = {
 };
 
 /**
- * Grinding: the stone slide. The keys keep their meaning: the ground has the drift angle, the air
- * the whip, and the coping the slide (`railYaw`), all on A / D. Rolled straight a rail is fast and
- * clean (the rail's own slope with the hill's rush, a little friction, the air, a raised soft cap).
- * A / D throw the bike across the coping into a slide that scrubs a little and charges; squared
- * back up it snaps for a boost, and swung key to key it fishtails, snapping at every pass through
- * the line. Held pegged at the edge it washes out into the air, its yaw carried on as the whip (a
- * WHIP SLIDE on the grass). Space is a real hop (preload, pop, re-land on the same rail; with A / D
- * beside a twin rail, a transfer; in the last metres, an End Pop). Shift is only the crouch, and S
- * held in the air refuses a rail.
+ * Grinding: the stone slide on a coping of real width. The keys keep their meaning: the ground has
+ * the drift angle, the air the whip, and the coping the slide (`railYaw`), all on A / D. Rolled
+ * straight a rail is fast and clean (the rail's own slope with the hill's rush, a little friction,
+ * the air, a raised soft cap); W pedals and S brakes as on the grass, and the trick button holds a
+ * manual. A / D throw the rear across the coping into a slide that scrubs a little and charges
+ * while the front tyre carves across the stone toward that side; squared back up it snaps for a
+ * boost, and swung key to key it fishtails, snapping at every pass through the line, weaving inside
+ * the coping's width. Held to one side the front tyre runs off that edge (or, pegged, the slide
+ * washes out) into the air, its yaw carried on as the whip (a WHIP SLIDE on the grass). Space is a
+ * real hop (preload, pop, re-land on the same rail; with A / D beside a twin rail, a transfer; in
+ * the last metres, an End Pop); the style button with A / D is the same hop across. Shift is only
+ * the crouch, and S held in the air refuses a rail. There is no magnet: the tyres meet the stone
+ * where the flight actually crosses its top.
  */
 export const GRIND = {
-  lookAhead: 0.35,
   /**
-   * The magnet: a rail the predicted arc passes within `radiusBase + radiusPerSpeed * speed` m of
-   * (at most `radiusMax`) bends the arc onto it at up to `maxCorrection` m/s^2. Crisp, not a tractor
-   * beam: a line that misses by a bike's width still latches, one across the meadow does not.
+   * Touchdown: the tyre's path this tick is swept through each coping's top (only while it comes
+   * down onto it, relative to the stone's own slope: a hop never takes the rail it is rising off).
+   * It may land up to `touchdownMargin` m past either edge (the tyre's own width and a little
+   * forgiveness: it lands on the edge), at most `maxAngle` off the line. `lateralKeep` of the
+   * arrival's sideways speed carries on across the coping.
    */
-  radiusBase: 1.2,
-  radiusPerSpeed: 0.05,
-  radiusMax: 1.4,
+  touchdownMargin: 0.13,
+  lateralKeep: 0.12,
+  /** A tyre found up to this far (m) under the top on the tick it crosses onto it (off a ramp's lip, between two ticks) still lands on it. */
+  contactSink: 0.06,
+  /** The rail just left is taken again only once the tyres have been this far (m) over its top: a hop comes back down on it, a roll off its end or side never does. */
+  separation: 0.04,
   maxAngle: 50 * D,
-  maxCorrection: 14,
-  cleanDist: 0.3,
+  /** A latch within `cleanOffset` m of the coping's middle and `cleanAngle` of its line is a CLEAN LATCH. */
+  cleanOffset: 0.15,
   cleanAngle: 15 * D,
+  /**
+   * Across the coping: A / D push the front tyre sideways at `steerAccel` m/s^2 against
+   * `lateralDrag` (1/s) of its own sideways speed: a held key settles at steerAccel / lateralDrag
+   * (0.8 m/s) within a tenth of a second and reaches a 0.3 m edge from the middle in about 0.5 s,
+   * while a fishtail's keys swapped every 0.4 s or quicker weave within about 0.25 m of the middle.
+   * A manual steers `manualCarve` as much. Nothing pulls it back to the middle. Past the edge it
+   * rides off sideways at the larger of its own sideways speed and `rideOffOut` m/s, `rideOffUp`
+   * m/s up.
+   */
+  steerAccel: 8,
+  lateralDrag: 10,
+  manualCarve: 0.6,
+  rideOffOut: 1.8,
+  rideOffUp: 0.6,
+  /** The rear tyre (2 x PHYS.wheelOffset behind the front) swung this far (m) past the edge scrapes it at full (sparks, the rear wheel's drop). */
+  fullScrape: 0.22,
   cleanBonus: 0.03,
-  /** An angled latch is turned onto the rail, not projected onto it: it keeps at least this share of the horizontal speed. */
+  /** A latch keeps its speed turned onto the rail, a clean one `cleanBonus` more; an angled one at least `latchKeep` of the horizontal speed. */
   latchKeep: 0.96,
   /** Down a rail the hill's rush pulls as it does on the ground (PHYS.gravRush); a climbing rail is plain gravity. */
   gravRush: PHYS.gravRush,
@@ -377,13 +401,12 @@ export const GRIND = {
    * Space on the rail is a real hop: pressed it preloads (as on the ground), let go it pops
    * `exitUp` m/s (plus up to `hopCharge` m/s from a full preload) off the coping into the air,
    * carrying `popSpeed` m/s more along the exit, A / D aiming it up to `exitAim` off the line.
-   * Square on a straight rail it comes back down on the same one: the magnet keeps off rails for
-   * `hopLock` s only.
+   * Square on a straight rail it comes back down on the same one (the tyres take the stone again
+   * only once they are coming down onto it).
    */
   exitUp: 5.5,
   hopCharge: 1.6,
   exitAim: 25 * D,
-  hopLock: 0.16,
   /**
    * End Pop: the hop inside the last `endPopDist` m of the rail (or `endPopTime` s of travel, when
    * that is longer: the window does not shrink to a few frames at speed) adds `endPopSpeed` m/s
@@ -395,7 +418,6 @@ export const GRIND = {
   endPopUp: 1.6,
   /** A hop anywhere else along the rail still carries this much (m/s) along the exit. */
   popSpeed: 1.2,
-  chalkLen: 20,
   /**
    * The stone slide (`railYaw`, rad, + nose right of the line as the drift's slip angle and the
    * air whip). A / D throw the bike across the coping: to `yawFast` in about `yawFastT` s, then it
@@ -418,24 +440,24 @@ export const GRIND = {
   scrub: 3,
   chargeTime: 0.9,
   /**
-   * The snap: a slide held `snapCommit` s or more and squared back inside `snapAngle` (let go, or
+   * The snap: a slide held `snapCommit` s or more (a quick fishtail tap counts) and squared back inside `snapAngle` (let go, or
    * swung through the line onto the other side) pays `snapMin` .. `snapMax` m/s by its charge,
    * Flow `snapFlow`, and a cosmetic flash of `snapShow` s. The rear tyre needs a moment to bite
    * again: a snap within `snapRecover` s of the last pays that share of the time since (a fast
    * fishtail is a rhythm, not a rocket).
    */
   snapAngle: 8 * D,
-  snapCommit: 0.3,
+  snapCommit: 0.15,
   snapMin: 2.0,
   snapMax: 3.5,
   snapFlow: [3, 5] as const,
   snapShow: 0.45,
-  snapRecover: 2.0,
+  snapRecover: 2.4,
   /**
    * Pegged within `washBand` of `yawMax` for `washTime` s the slide washes out: the bike drops off
    * the side its nose is over, `washOut` m/s sideways and `washUp` up, keeping `washKeep` of its
-   * speed, its yaw carried into the air whip (lands crooked: a WHIP SLIDE), the magnet off rails for
-   * `washLock` s, the drop a hard landing at worst.
+   * speed, its yaw carried into the air whip (lands crooked: a WHIP SLIDE), the tyres taking no
+   * coping for `washLock` s, the drop a hard landing at worst. Riding off the edge is the same drop.
    */
   washBand: 3 * D,
   washTime: 0.25,
@@ -445,7 +467,7 @@ export const GRIND = {
   washLock: 0.7,
   /** On the merlons within this many seconds of travel of a large turret's drum, a wash-off goes to the wall-walk (at `walkOut`), never into the stone. */
   washTurretLook: 1.7,
-  /** No wash-off inside the last this-many seconds of a rail: the bike hangs on to its end. */
+  /** No wash-off inside the last this-many seconds of an aqueduct's or the merlons' rail (a gap or a turret past its end): the bike hangs on to its end. */
   washEndLook: 1,
   /**
    * The latch keeps the rider's attitude. The bike's yaw off the rail's line (its travel, whip and
@@ -461,17 +483,20 @@ export const GRIND = {
   /** Heading and pitch shown on the rail are damped toward the rail's chord at these rates (1/s): its 5 m knots never snap the bike or the camera. */
   headingRate: 14,
   pitchRate: 12,
-  /** The bike is seen to lean into the slide this far (rad) at `yawMax`. */
+  /** The bike is seen to lean into the slide this far (rad) at `yawMax`, and into a carve across the coping this far at 1.2 m/s sideways. */
   leanShow: 14 * D,
+  carveLean: 8 * D,
   /**
-   * Rail transfer (Space with A / D beside a parallel rail): the search looks `transferLook` s
-   * ahead for another rail `transferLat` m to the side being steered (at least `transferSteer`),
-   * within `transferDy` m of height and `transferAngle` of the line. The hop pops `transferUp` m/s,
-   * carries `transferCarry` m/s more along, and is aimed at the target: while it flies the magnet
-   * sees only that rail, `transferMagnet` times wider, and the rail left behind stays invisible to
-   * it for `transferIgnore` s after the hop would have landed. A hop that would come down on the
-   * target (falling onto it in the rails' own frame) in under `transferMinT` s, or need more than
-   * `transferLatMax` m/s sideways to reach it, is not a transfer: it is a plain hop.
+   * Rail transfer (Space or the style button with A / D beside a parallel rail): the search looks
+   * `transferLook` s ahead for another rail `transferLat` m to the side being steered (at least
+   * `transferSteer`), within `transferDy` m of height and `transferAngle` of the line. The hop pops
+   * `transferUp` m/s and carries `transferCarry` m/s more along; its sideways throw is solved once,
+   * at take-off, for the target's coping `transferShort` x its half-width inside the near edge.
+   * From there it is an ordinary flight (the A / D that threw it is not air steer until let go): no
+   * pull toward the target, it scores RAIL TRANSFER if it comes down there. A hop that would come
+   * down on the target (falling onto it in the rails' own frame) in under `transferMinT` s, or need
+   * more than `transferLatMax` m/s sideways to reach it, is not a transfer: it is a plain hop (the
+   * style button's is a low one, `transferUp`).
    */
   transferLook: 0.28,
   transferMinT: 0.14,
@@ -482,8 +507,7 @@ export const GRIND = {
   transferAngle: 40 * D,
   transferUp: 3.4,
   transferCarry: 1.0,
-  transferMagnet: 1.4,
-  transferIgnore: 0.25,
+  transferShort: 0.4,
   /** Stone joints the tyres knock over (m apart): merlons, and the coping stones of a parapet. The knees take `jointKick`, `jointSlide` x more at full slide. */
   merlonPitch: 2.2,
   jointPitch: 3,
@@ -507,7 +531,7 @@ export const GRIND = {
  * knocks the bike back up off the stone. Up here Space does nothing else. The bounce is absolute,
  * never stacked: vy = clamp(max(vy, 0) x `keepUp` + `popUp`, `popMin`, `popMax`), so tap after tap
  * never climbs. The tap kicks `kick` m/s along (never past the soft cap), compresses the fork
- * (`squash`), and keeps the grind magnet off for `lock` s so a coping bonk bounces off it. One tap
+ * (`squash`), and the tyres take no coping for `lock` s so a coping bonk bounces off it. One tap
  * per stone per flight.
  */
 export const TAP = {
@@ -735,6 +759,8 @@ export const TRICK = {
   manualMinSpeed: 6,
   manualDrag: 0.1,
   manualSteer: 0.6,
+  /** The nose lifted in a manual (rad). */
+  manualPitch: 0.32,
   manualLoopPitch: 18 * D,
 };
 

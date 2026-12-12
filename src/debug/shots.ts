@@ -1,4 +1,4 @@
-// ?shot=establishing|chase|wide|air|rail|railSide : deterministic rider + camera placement, time frozen
+// ?shot=establishing|chase|wide|air|rail|railSide|railFish|railFishSide : deterministic rider + camera placement, time frozen
 // (GAME_DESIGN §3.5 / §4.3). Sets __telemetry.shotReady once the frame has settled.
 import { Vector3 } from 'three/webgpu';
 import type { Game } from '../app/Game';
@@ -10,8 +10,8 @@ import { WALL_X } from '../world/types';
 
 interface Recipe {
   x: number; z: number; speed: number; heading: number; lean: number; tuck?: number; sim?: boolean;
-  /** Onto the named rail with the real sim, D held from the latch for `slideT` s: a stone slide. */
-  rail?: string; slideT?: number;
+  /** Onto the named rail with the real sim, D held from the latch for `slideT` s: a stone slide. Or `keys`: A / D in turn from the latch ([steer, seconds]...), a fishtail. */
+  rail?: string; slideT?: number; keys?: readonly (readonly [number, number])[];
   /** Air moving past the rider (world m/s) for the cape in this still; default is the live breeze. */
   air?: readonly [number, number, number];
 }
@@ -28,9 +28,14 @@ export const RECIPES: Record<string, Recipe> = {
   // in open sun between the wall's shadow and the last slalom gate's, so the bike's own shadow and trench read
   wide: { x: -9, z: -2300, speed: 24, heading: 0.01, lean: 0.04 },
   air: { x: -16, z: -2582, speed: 25, heading: 0, lean: 0, sim: true },
-  // a stone slide on the Causeway: thrown right across the coping, the rear swung out round the front tyre
+  // a stone slide on the Causeway: thrown right across the coping, the front tyre carved toward the
+  // right edge and the rear swung out past the left one round it
   rail: { x: 0, z: 0, speed: 20, heading: 0, lean: 0, rail: 'Causeway', slideT: 0.45 },
   railSide: { x: 0, z: 0, speed: 20, heading: 0, lean: 0, rail: 'Causeway', slideT: 0.45 },
+  // a fishtail on the Causeway, swung from A onto D: the front tyre back near the middle of the
+  // coping, the rear thrown out past its left edge and dropped off it
+  railFish: { x: 0, z: 0, speed: 20, heading: 0, lean: 0, rail: 'Causeway', keys: [[-1, 0.3], [1, 0.32]] },
+  railFishSide: { x: 0, z: 0, speed: 20, heading: 0, lean: 0, rail: 'Causeway', keys: [[-1, 0.3], [1, 0.32]] },
   title: { x: TITLE_VISTA.x, z: TITLE_VISTA.z, speed: 0, heading: TITLE_VISTA.heading, lean: 0 },
 };
 
@@ -61,11 +66,15 @@ export function setupShot(game: Game, name: string) {
     s.vx = tx * r.speed; s.vz = tz * r.speed; s.vy = -0.6; s.heading = Math.atan2(-tx, -tz);
     s.mode = 'air'; s.airT = 0.3; s.pedaling = false;
     let on = -1;
+    const keys = r.keys ?? [[1, r.slideT ?? 0.4]];
+    const total = keys.reduce((a, k) => a + k[1], 0);
     for (let i = 0; i < 120 * 3; i++) {
       if ((s.mode as string) === 'grind' && on < 0) on = i;
-      inp.steer = on >= 0 ? 1 : 0;
+      let since = on >= 0 ? (i - on) * DT : -1;
+      inp.steer = 0;
+      for (const [k, d] of keys) { if (since >= 0 && since < d) { inp.steer = k; break; } since -= d; }
       step(s, inp, game.ctx, DT);
-      if (on >= 0 && (i - on) * DT >= (r.slideT ?? 0.4)) break;
+      if (on >= 0 && (i - on) * DT >= total) break;
     }
     // (no furrow on stone: one point far behind keeps the trail primed with nothing near the bike)
     track.push([s.x + Math.sin(s.heading) * 60, s.z + Math.cos(s.heading) * 60, 3, 0], [s.x + Math.sin(s.heading) * 59, s.z + Math.cos(s.heading) * 59, 2.9, 0]);
@@ -121,5 +130,5 @@ export function setupShot(game: Game, name: string) {
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  (window as unknown as { __shot: unknown }).__shot = { name, rider: { x: s.x, y: s.y, z: s.z, mode: s.mode, vy: s.vy, airT: s.airT, railYaw: s.railYaw } };
+  (window as unknown as { __shot: unknown }).__shot = { name, rider: { x: s.x, y: s.y, z: s.z, mode: s.mode, vy: s.vy, airT: s.airT, railYaw: s.railYaw, railOffset: s.railOffset, railScrape: s.railScrape } };
 }

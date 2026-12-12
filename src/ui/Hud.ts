@@ -31,13 +31,13 @@ const caps = (list: Cap[]) => list.map(cap).join('');
 // Two hands: the left rides (W A S D, Shift, Space), the right throws the tricks (the mouse
 // buttons, no pointer lock, or J / K). E / F still work, unlisted.
 const CONTROLS: { k: Cap[]; p: Cap[]; what: string; sub?: string }[] = [
-  { k: ['k:W', '/', 'k:S'], p: ['t:RT', '/', 't:LT'], what: 'pedal / brake', sub: 'air · tilt nose down / up' },
-  { k: ['k:A', 'k:D'], p: ['t:LS', 't:RS'], what: 'steer, carve & whip', sub: 'steer & carve · air whip · rail slide (let go to snap boost)<br>hold a whip to land crooked into a slide' },
+  { k: ['k:W', '/', 'k:S'], p: ['t:RT', '/', 't:LT'], what: 'pedal / brake', sub: 'on grass and stone · air: tilt nose down / up' },
+  { k: ['k:A', 'k:D'], p: ['t:LS', 't:RS'], what: 'steer, carve & whip', sub: 'steer & carve · air whip · rail: carve across & slide, let go to snap boost<br>hold one side to ride off the edge · hold a whip to land crooked into a slide' },
   { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], what: 'power-slide', sub: 'let go of S for a boost · S in the air: refuse a rail' },
   { k: ['k:Space'], p: ['p:A'], what: 'hop & tyre tap', sub: 'hop · tap over stone to bounce · rail + A/D: transfer across twin walls<br>tap pops · hold charges' },
   { k: ['k:Shift'], p: ['t:LB'], what: 'crouch, pump & scrub', sub: 'pump: hold going down bumps, let go going up<br>hold + A/D over a lip to scrub low · dive in air' },
-  { k: ['k:LMB', '/', 'k:J'], p: ['p:X'], what: 'bike trick', sub: 'air + A/D barspin · W tailwhip · S tabletop · alone x-up<br>ground: manual' },
-  { k: ['k:RMB', '/', 'k:K'], p: ['p:Y'], what: 'spin & flip', sub: 'air + A/D tap 180 revert, hold 360+ · S backflip · W frontflip' },
+  { k: ['k:LMB', '/', 'k:J'], p: ['p:X'], what: 'bike trick', sub: 'air + A/D barspin · W tailwhip · S tabletop · alone x-up<br>ground and rail: manual' },
+  { k: ['k:RMB', '/', 'k:K'], p: ['p:Y'], what: 'spin, flip & transfer', sub: 'air + A/D tap 180 revert, hold 360+ · S backflip · W frontflip<br>rail + A/D: transfer across twin walls' },
 ];
 const UTILITY: [Cap, string][] = [['k:C', 'camera'], ['k:R', 'restart'], ['k:H', 'hide hud'], ['k:Tab', 'controls']];
 
@@ -59,8 +59,8 @@ const KEYS_MIN = 7;
 
 /** What a rail is for: shown under the rail chip on the first few grinds. */
 const RAIL_HINT: Record<'k' | 'p', [Cap[], string][]> = {
-  k: [[['k:A', 'k:D'], 'slide'], [['k:Space'], 'hop']],
-  p: [[['t:LS'], 'slide'], [['p:A'], 'hop']],
+  k: [[['k:A', 'k:D'], 'carve & slide'], [['k:Space'], 'hop'], [['k:RMB'], 'transfer']],
+  p: [[['t:LS'], 'carve & slide'], [['p:A'], 'hop'], [['p:Y'], 'transfer']],
 };
 /** The first jumps' air hint: the two trick buttons, and that a direction picks the trick. */
 const AIR_HINT: Record<'k' | 'p', [Cap, Cap]> = { k: ['k:LMB', 'k:RMB'], p: ['p:X', 'p:Y'] };
@@ -445,8 +445,8 @@ export class Hud {
     else {
       let ground: TrickView | null = null;
       if (ride.mode === 'wall') ground = { chips: ['WALL RIDE'], live: 0, track: true };
-      // a rail: RAIL rolling; thrown into a slide, RAIL SLIDE over the drift's own charge bar
-      else if (ride.mode === 'grind') ground = ride.rail > 0 ? { chips: ['RAIL SLIDE'], live: 0, bar: ride.rail, stage: ride.railStage } : { chips: ['RAIL'], live: 0 };
+      // a rail: RAIL rolling (RAIL MANUAL on the back wheel); thrown into a slide, RAIL SLIDE over the drift's own charge bar
+      else if (ride.mode === 'grind') ground = ride.rail > 0 ? { chips: ['RAIL SLIDE'], live: 0, bar: ride.rail, stage: ride.railStage } : { chips: [ride.manual ? 'RAIL MANUAL' : 'RAIL'], live: 0, track: ride.manual };
       else if (ride.drift >= 0) ground = { chips: ['DRIFT'], live: 0, bar: ride.drift, stage: ride.driftStage };
       else if (ride.manual) ground = { chips: ['MANUAL'], live: 0, track: true };
       if (ground && ride.lineOpen) ground.mult = ride.mult;

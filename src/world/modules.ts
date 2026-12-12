@@ -15,7 +15,7 @@ import { L, S, sstep, sstep5, band, type Stamp } from './stamps';
 import { type TrackSpine, type TerrainComposer, type Weave, weaveAt } from './spline';
 import { buildGate, buildRamp, buildAqueduct, buildParapet, buildWall, buildCliff, arcRings, gatePillars, buildStoneLine, buildCairn } from './placement';
 import { bankStamps } from './wallBank';
-import { WALL_X, WALKWAY_H } from './types';
+import { type Rail, WALL_X, WALKWAY_H } from './types';
 import { hash2 } from '../core/rng';
 import { clamp } from '../core/math';
 import { PHYS } from '../config/tuning';
@@ -590,9 +590,8 @@ export function parapetGrindLine(ctx: LevelCtx, z0: number, o: { len: number; of
   const ya = h(x, zTop), yb = h(x, zBot);
   const slope = (yb - ya) / o.len;
   ctx.ground.add(L.pad(x, (zTop + zBot) / 2, (ya + yb) / 2 - 0.05, 1.8, 4, { halfL: o.len / 2 + 1, slope, tag: 'parapet', protect: true }));
-  // ollie ramp: rises over 7 m to 0.5 m, a metre short of the rail
-  ctx.ground.add(L.profile(() => x, zTop + 9, 8.5, 1.6, 3, (d) => (d <= 7 ? 0.5 * sstep(0, 7, d) : 0.5 * (1 - (d - 7) / 1.5)), x, x, 'ollie'));
-  buildParapet(ctx.c, x, zTop, zBot, o.name ?? 'Parapet');
+  const rail = buildParapet(ctx.c, x, zTop, zBot, o.name ?? 'Parapet');
+  ollieRamp(ctx, () => x, rail);
   return span(ctx, o.name ?? 'Parapet', z0, lead + o.len + 10);
 }
 
@@ -666,10 +665,27 @@ function stoneKnots(cx: (z: number) => number, bed: (z: number) => number, zA: n
   return zs.map((z, i) => [cx(z), ys[i] - Math.max(i > 0 ? sag[i - 1] : 0, i < n ? sag[i] : 0), z] as [number, number, number]);
 }
 
-/** Earth ollie ramp onto a rail's uphill end at zTop: it rises over 7 m to 0.5 m, a metre short of the stone. */
-function ollieRamp(ctx: LevelCtx, cx: (z: number) => number, zTop: number, halfW = 1.6, soft = 3) {
-  const [a, b] = lineRange(cx, zTop + 9, zTop);
-  ctx.ground.add(L.profile(cx, zTop + 9, 8.5, halfW, soft, (d) => (d <= 7 ? 0.5 * sstep(0, 7, d) : 0.5 * (1 - (d - 7) / 1.5)), a, b, 'ollie'));
+/**
+ * Grade the toe into the approach and seat the lip on the first coping chord. Work
+ * in absolute heights: a fixed bump on the meadow can be below or above the stone
+ * once the bed is graded, especially on a staggered pair.
+ */
+function ollieRamp(ctx: LevelCtx, cx: (z: number) => number, rail: Rail, halfW = 1.6, soft = 3) {
+  const [, y, zTop, , y1, z1] = rail.pts;
+  const slope = (y1 - y) / (z1 - zTop);
+  const run = 16;
+  const [a, b] = lineRange(cx, zTop + run, zTop);
+  const toe = ctx.ground.height(cx(zTop + run), zTop + run);
+  const rise = y + slope * run + 0.05 - toe;
+  ctx.ground.add({
+    x0: a - halfW - soft, x1: b + halfW + soft, z0: zTop + run, z1: zTop - 1, tag: 'ollie',
+    fn(x, z, h) {
+      const d = z - zTop;
+      const k = band(x - cx(z), halfW, soft) * sstep(-1, 1, d) * (1 - sstep(run - 4, run, d));
+      const target = y + slope * d + 0.05 - 0.022 * d - (rise - 0.022 * run) * sstep(3, run, d);
+      return h + (target - h) * k;
+    },
+  });
 }
 
 /**
@@ -701,14 +717,16 @@ export function drystoneWall(ctx: LevelCtx, z0: number, o: { len: number; offset
   const zTop = z0 - lead, zBot = zTop - o.len;
   const cx = frozenLine(ctx.spine, zTop + 14, zBot - 14, o.offset);
   const bed = gradeBed(ctx, cx, zTop, zBot, 1.8);
-  ollieRamp(ctx, cx, zTop);
   if (o.runOut !== false) runOutRamp(ctx, cx, zBot);
   const nGap = clamp(Math.round(o.gaps ?? 1), 0, 2);
   const gl = clamp(o.gapLen ?? 4.5, 3.5, 5.5);
   // the gaps split the wall into even runs (a grind settles before each hop)
   const runLen = (o.len - nGap * gl) / (nGap + 1);
   const name = o.name ?? 'Drystone Wall';
-  for (let k = 0, z = zTop; k <= nGap; k++, z -= runLen + gl) buildStoneLine(ctx.c, stoneKnots(cx, bed, z, z - runLen), name);
+  for (let k = 0, z = zTop; k <= nGap; k++, z -= runLen + gl) {
+    const rail = buildStoneLine(ctx.c, stoneKnots(cx, bed, z, z - runLen), name);
+    if (k === 0) ollieRamp(ctx, cx, rail);
+  }
   if (o.cairns) {
     // on the far shoulder of each gap, clear of the hop itself
     const out = o.offset < 0 ? -1 : 1;
@@ -723,7 +741,7 @@ export function drystoneWall(ctx: LevelCtx, z0: number, o: { len: number; offset
 /**
  * Twin walls: two drystone walls `gap` m apart (2.6-3.2, centre to centre) side by side for `len`
  * m (60-110), on one shared bed, the second staggered `stagger` m down-course (negative: the left
- * one is). Ride one, Space + A / D across to the other (sim/step railTransfer), and back.
+ * one is). Ride one, Space or RMB + A / D across to the other (sim/step railTransfer), and back.
  */
 export function parallelRails(ctx: LevelCtx, z0: number, o: { len: number; offset: number; gap?: number; stagger?: number; name?: string }): ModuleSpan {
   const lead = 12;
@@ -736,9 +754,9 @@ export function parallelRails(ctx: LevelCtx, z0: number, o: { len: number; offse
     const cx = (z: number) => mid(z) + (side * gap) / 2;
     const a = zTop - ((side > 0) === (st > 0) ? Math.abs(st) : 0), b = a - o.len;
     // (narrow ramps: each stays off its twin's stones, 2.9 m across)
-    ollieRamp(ctx, cx, a, 1.1, 0.9);
     runOutRamp(ctx, cx, b, 1.1, 0.9);
-    buildStoneLine(ctx.c, stoneKnots(cx, bed, a, b), name);
+    const rail = buildStoneLine(ctx.c, stoneKnots(cx, bed, a, b), name);
+    ollieRamp(ctx, cx, rail, 1.1, 0.9);
   }
   return span(ctx, name, z0, lead + o.len + Math.abs(st) + 10);
 }

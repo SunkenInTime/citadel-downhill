@@ -561,12 +561,14 @@ export function shotPose(name: string, course: Course, rider: Vector3, heading =
   const hz = (fovDeg: number, frac: number) => Math.atan((frac - 0.5) * 2 * Math.tan((fovDeg * D) / 2));
   switch (name) {
     case 'rail':
-    case 'railSide': {
+    case 'railSide':
+    case 'railFish':
+    case 'railFishSide': {
       // look-dev of the stone slide: from behind and a little left and above the line, or square
       // off its right side, close
       const fx = -Math.sin(heading), fz = -Math.cos(heading), rx = Math.cos(heading), rz = -Math.sin(heading);
       fov = 45;
-      if (name === 'rail') { pos.set(rider.x - fx * 4.6 - rx * 1.1, rider.y + 2.1, rider.z - fz * 4.6 - rz * 1.1); yaw = heading - 8 * D; pitch = -19 * D; }
+      if (!name.endsWith('Side')) { pos.set(rider.x - fx * 4.6 - rx * 1.1, rider.y + 2.1, rider.z - fz * 4.6 - rz * 1.1); yaw = heading - 8 * D; pitch = -19 * D; }
       else { pos.set(rider.x + rx * 4.2 + fx * 0.3, rider.y + 1.3, rider.z + rz * 4.2 + fz * 0.3); yaw = heading + 90 * D; pitch = -10 * D; }
       break;
     }

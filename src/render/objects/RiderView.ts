@@ -50,6 +50,7 @@ const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3(), v4 = new Vecto
 const v7 = new Vector3(), v8 = new Vector3(), v9 = new Vector3(), v10 = new Vector3();
 const q1 = new Quaternion(), q2 = new Quaternion(), q3 = new Quaternion(), q4 = new Quaternion(), q5 = new Quaternion(), q6 = new Quaternion();
 const e1 = new Euler();
+const m1 = new Matrix4(), m2 = new Matrix4(), m3 = new Matrix4();
 const X_AXIS = new Vector3(1, 0, 0);
 /** The spine's own long axis in the Torso bone's frame (lumbar joint to the base of the neck): twisting about it turns the shoulders without swinging the chest sideways. */
 const SPINE_AXIS = new Vector3(0, 0.26, -0.245).normalize();
@@ -121,14 +122,15 @@ const RAIL = {
   crouch: [0.055, 0.03, 0.17] as const,
   /** The slide's stance (the drift's own) is full by this railYaw (rad). */
   slideFull: 30 * (Math.PI / 180),
-  /** Swung out past the coping's edge the rear wheel drops: the frame noses up about the front tyre this far (rad) at `GRIND.yawMax`. */
-  dip: 0.08,
+  /** The rear tyre swung out past the coping's edge drops off it, this far (m) at full scrape (the sim's railScrape): the frame pivots down about the front tyre, still on the stone. */
+  rearDrop: 0.1,
+  /** Off the pedal on the coping the inside foot is held this much higher (m) than over the grass: out beside the stone, the leg bent, not reaching for the meadow. */
+  footUp: 0.22,
   /** Stone joints: the bike knocks over each one (m, rad) under hips the legs hold still, a third harder across the stone in a slide. */
   knock: 0.03,
   knockPitch: 0.03,
   knockSlide: 0.35,
-  /** Only a slide scrapes: sparks from `sparkFrom` rad of railYaw, per second per m/s at full slide, and the snap's burst. */
-  sparkFrom: 10 * (Math.PI / 180),
+  /** Only the rear tyre swung out over the coping's edge scrapes (the sim's railScrape): sparks per second per m/s at full scrape, and the snap's burst. */
   sparks: 2.6,
   snapBurst: 34,
   /** Rolled straight, rubber on stone: a little dust per second per m/s. */
@@ -194,6 +196,12 @@ export class RiderView {
   /** Sole plates (they ride the pedals), and the boots' and head's rest orientation in the bike's frame. */
   private soles: { L: Object3D | null; R: Object3D | null } = { L: null, R: null };
   private bootRel = { L: new Quaternion(), R: new Quaternion() };
+  /**
+   * The pedals' own meshes. In the rig the boot (skinned, its body weighted to the pedal bone) and
+   * its sole plate (a child of the pedal bone) ride the pedal bone: a foot taken off the pedal
+   * moves that bone, foot and all, to the ankle, and the pedal's mesh is held back on the crank.
+   */
+  private pedalMesh: { L: Object3D | null; R: Object3D | null } = { L: null, R: null };
   private headRel = new Quaternion();
   /** Smoothed state: airborne, pedalling, sliding, manual (0..1). */
   private airK = 0;
@@ -280,7 +288,9 @@ export class RiderView {
     });
     this.soles.L = scene.getObjectByName('BootLGeometry') ?? null;
     this.soles.R = scene.getObjectByName('BootRGeometry') ?? null;
-    for (const o of [...Object.values(this.n), this.soles.L, this.soles.R]) if (o) this.rest.set(o, { p: o.position.clone(), q: o.quaternion.clone() });
+    this.pedalMesh.L = this.n.PedalLeft?.getObjectByName('PedalLeftGeometry') ?? null;
+    this.pedalMesh.R = this.n.PedalRight?.getObjectByName('PedalRightGeometry') ?? null;
+    for (const o of [...Object.values(this.n), this.soles.L, this.soles.R, this.pedalMesh.L, this.pedalMesh.R]) if (o) this.rest.set(o, { p: o.position.clone(), q: o.quaternion.clone() });
     scene.updateMatrixWorld(true);
     // rest orientations relative to the bike (the bind pose: boots flat on the pedals, eyes ahead)
     const bikeInv = (this.n.BikeRoot ?? scene).getWorldQuaternion(new Quaternion()).invert();
@@ -584,11 +594,14 @@ export class RiderView {
     const slip = s.heading - s.driftAngle - railYaw + s.wallYaw;
     const yaw = slip;
     const pf = mix(DRIFT.pivotFwd, -this.axle.front, grind);
-    // (the rear swung off the stone drops a little, the front tyre held on it)
-    const dip = grind * RAIL.dip * Math.min(1, Math.abs(railYaw) / GRIND.yawMax);
+    // (the rear swung out past the coping's edge drops off it, the front tyre held on the stone)
+    const base = this.axle.rear - this.axle.front;
+    const dip = grind * Math.asin(Math.min(1, (RAIL.rearDrop * s.railScrape) / base));
+    // (a manual on the coping lifts the nose about the rear tyre, which stays on the stone)
+    const wheelie = grind * this.manK * TRICK.manualPitch * 0.85;
     r.position.set(
       s.x - pf * Math.sin(s.heading) + pf * Math.sin(slip) + s.wallFace,
-      s.y + knock * RAIL.knock + this.axle.front * Math.sin(dip),
+      s.y + knock * RAIL.knock + this.axle.front * Math.sin(dip) + this.axle.rear * Math.sin(wheelie),
       s.z - pf * Math.cos(s.heading) + pf * Math.cos(slip),
     );
     // Roll about the tyres' contact line. Leaning into a turn tips the top of the bike toward the
@@ -826,27 +839,37 @@ export class RiderView {
       const out = sg === inside ? sm(0.35, 0.8, slide) * (1 - this.airK) : 0;
       const off = Math.max(out, s.trickFeet);
       if (off > 0.001 && n.BikeRoot) {
-        if (out >= s.trickFeet) v8.set(sg * 0.42, 0.1 + 0.4 * Math.tan(Math.min(0.9, Math.abs(s.lean))), -0.3);
+        if (out >= s.trickFeet) v8.set(sg * 0.42, 0.1 + RAIL.footUp * grind + 0.4 * Math.tan(Math.min(0.9, Math.abs(s.lean))), -0.3);
         else v8.set(sg * 0.17, 0.62, 0.12);
         tgt.lerp(n.BikeRoot.localToWorld(v8), off);
-      }
-      const sole = this.soles[side];
-      if (sole) {
-        // the sole plate rides the pedal; off the pedal it goes with the boot
-        if (off > 0.001) {
-          pedal.worldToLocal(sole.position.copy(tgt).sub(v8.copy(ANKLE_FROM_SPINDLE).applyQuaternion(bikeQ)));
-          pedal.getWorldQuaternion(q5).invert();
-          sole.quaternion.copy(q5.multiply(bikeQ));
-        }
-        sole.updateMatrixWorld(true);
       }
       const open = kneeOpen(sg);
       const pole = thigh.getWorldPosition(v9).add(v8.set(sg * (kneeOut + 0.5 * out + open), 0.1, -1).applyQuaternion(bikeQ));
       this.twoBone(thigh, shin, () => boot.getWorldPosition(v10), tgt, pole);
       // ankle: the boot stays flat on the pedal whatever the shin is doing (toe down when it is off)
-      q4.copy(bikeQ);
-      if (off > 0.001) q4.multiply(q5.setFromAxisAngle(X_AXIS, -0.45 * off));
-      this.setWorldQuat(boot, q4.multiply(this.bootRel[side]));
+      const foot = q5.copy(bikeQ);
+      if (off > 0.001) foot.multiply(q4.setFromAxisAngle(X_AXIS, -0.45 * off));
+      this.setWorldQuat(boot, q4.copy(foot).multiply(this.bootRel[side]));
+      // Off the pedal the whole foot goes: the boot's body (skinned to the pedal bone) and its sole
+      // plate (the pedal bone's child) with it, to where the leg actually put the ankle (short of
+      // the aim when the leg cannot reach that far). The pedal's own mesh stays on the crank.
+      const pm = this.pedalMesh[side];
+      if (off > 0.001 && pedal.parent) {
+        m1.copy(pedal.matrixWorld);
+        v9.copy(boot.getWorldPosition(v10)).sub(v8.copy(ANKLE_FROM_SPINDLE).applyQuaternion(foot));
+        pedal.parent.worldToLocal(pedal.position.copy(v9));
+        // (turned as the foot is, from the way the pedal sat under it)
+        q2.copy(bikeQ).invert().premultiply(foot).multiply(pedal.getWorldQuaternion(q3));
+        pedal.quaternion.copy(pedal.parent.getWorldQuaternion(q1).invert().multiply(q2));
+        pedal.updateMatrixWorld(true);
+        if (pm) {
+          // (where the pedal's mesh was, in the moved bone's frame)
+          m1.premultiply(m2.copy(pedal.matrixWorld).invert()).multiply(m3.compose(pm.position, pm.quaternion, pm.scale));
+          m1.decompose(pm.position, pm.quaternion, v8);
+          pm.updateMatrixWorld(true);
+        }
+      }
+      this.soles[side]?.updateMatrixWorld(true);
     }
 
     // ---- arms to grips (wide for the banner, off the bars while they spin)
@@ -887,14 +910,14 @@ export class RiderView {
     if (n.RiderRoot) { last.hipX = px; last.hipY = py; last.hipZ = pz; }
 
     const fx = Particles.active;
-    // ---- the rail. Only a slide scrapes: the rear tyre dragged across the coping throws sparks
-    // back and out to the side it swings to, more the deeper and faster it goes, and a bright
-    // burst as it snaps back square. Rolled straight, rubber on stone lifts a little dust.
+    // ---- the rail. Only the rear tyre swung out past the coping's edge scrapes: dragged over the
+    // arris it throws sparks back and out to the side it swings to, more the further out and faster
+    // it goes, and a bright burst as the slide snaps back square. Rubber on stone lifts a little dust.
     if (fx && dt > 0 && s.grind > 0.5 && n.RearWheel && n.FrontWheel) {
-      const scrape = Math.max(0, Math.abs(railYaw) - RAIL.sparkFrom) / (GRIND.yawMax - RAIL.sparkFrom);
-      this.sparkAcc += dt * RAIL.sparks * speed * Math.min(1, scrape);
+      const scrape = s.railScrape;
+      this.sparkAcc += dt * RAIL.sparks * speed * scrape;
       if (s.railSnap > this.snapWas + 0.3) this.sparkAcc += RAIL.snapBurst;
-      this.dustAcc += dt * RAIL.dust * speed * (1 - Math.min(1, scrape));
+      this.dustAcc += dt * RAIL.dust * speed * (1 - scrape);
       const count = Math.floor(this.sparkAcc), dusts = Math.floor(this.dustAcc);
       this.sparkAcc -= count; this.dustAcc -= dusts;
       const fwx = -Math.sin(s.heading), fwz = -Math.cos(s.heading), rx = -fwz, rz = fwx;

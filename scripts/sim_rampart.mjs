@@ -47,7 +47,7 @@ try {
   const { createRiderState, emptyInput } = await load('/src/sim/RiderState.ts');
   const { EventBus } = await load('/src/core/events.ts');
   const { DT } = await load('/src/config/tuning.ts');
-  const { WALL_X, MERLON_H } = await load('/src/world/types.ts');
+  const { WALL_X, MERLON_H, BAY } = await load('/src/world/types.ts');
 
   const course = buildDescent();
   const prof = { turretL: stoneProfile('fortress_turret_large.glb'), turretLB: stoneProfile('fortress_turret_large_b.glb'), turretS: stoneProfile('fortress_turret_small.glb') };
@@ -134,7 +134,7 @@ try {
   const rails = course.rails.filter((r) => r.merlon && r.length > 30);
   for (const r of [rails[2], rails[5], rails[Math.min(rails.length - 1, 12)]].filter(Boolean)) {
     const z = r.maxZ - 6;
-    const init = { x: WALL_X + 0.55, y: base(z) + MERLON_H + 0.4, z, vz: -18, vy: -0.5 };
+    const init = { x: WALL_X + (BAY.merlonX[0] + BAY.merlonX[1]) / 2, y: base(z) + MERLON_H + 0.4, z, vz: -18, vy: -0.5 };
     results.push(run(`rail grind from z=${z.toFixed(0)} (rail ${r.id}, ${r.length.toFixed(0)} m), rolled straight, no exit`, init, null, 12));
     results.push(run(`rail grind from z=${z.toFixed(0)}, fishtailed, no exit`, init, (s, inp, t) => { inp.steer = fishtail(s, t); }, 12));
     let held = false;

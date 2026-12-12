@@ -169,11 +169,18 @@ export interface RiderState {
   railDir: number;
   railT: number;
   merlonAcc: number;
-  magnet: number; // 0..1 chalk line visibility
-  magnetRail: Rail | null;
-  magnetS: number;
-  /** Seconds for which the grind magnet ignores rails (after stepping off one on purpose). */
+  /** Seconds for which the tyres take no coping (after washing or stepping off one on purpose). */
   railLock: number;
+  /**
+   * Where the front tyre is across the coping (m, + right of travel, from the rail's centre line:
+   * the stone's own half-width either side, nothing pulling it back to the middle) and its
+   * sideways speed (m/s). Past the edge the bike rides off it.
+   */
+  railOffset: number;
+  railLatV: number;
+  /** The rear tyre swung out past the coping's edge (m, signed like railOffset), and how hard it scrapes the arris (0..1). */
+  railOverhang: number;
+  railScrape: number;
   /**
    * The stone slide: the bike thrown across the coping (rad, + nose right of the line, as
    * `driftAngle` and the whip), its rate (1/s), seconds continuously past GRIND.slideFrom, the
@@ -195,14 +202,15 @@ export interface RiderState {
   railSteerLatch: number;
   /** Washed off a rail: the drop that follows is a hard landing at worst, never a bail (held until the tyres have stayed down a moment). */
   softLand: boolean;
-  /** Rail transfer (Space + A / D beside a parallel rail): the rail the hop is aimed at, and seconds the magnet keeps to it. */
+  /** Rail transfer (Space or RMB + A / D beside a parallel rail): the rail the hop was aimed at (scored as a transfer if it lands there), and seconds that holds. */
   transferRail: Rail | null;
   transferT: number;
-  /** F held through a transfer's take-off: not a spin until it has been let go. */
+  /** The style button held through a transfer's take-off: not a spin until it has been let go. */
   styleLatch: boolean;
-  /** The rail a transfer left: invisible to the magnet for `skipRailT` s. */
-  skipRail: Rail | null;
-  skipRailT: number;
+  /** A / D held through a hop across off the coping (-1, 0, +1): the direction was the hop's, not air steer, until it is let go. */
+  hopSteerLatch: number;
+  /** The rail the tyres just left: not taken again until they have risen GRIND.separation clear of its top (a hop), so a roll off its end or its side never catches it again. */
+  leftRail: Rail | null;
   /** Stones (cairns, parapet copings) the tyres have tapped this flight: one tap each. Cleared on touching down. */
   tapped: Set<Collider>;
   // wall
@@ -280,10 +288,10 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     glideCharge: 1.6, gliding: false, entrySpeed: 0, diving: false, trimPitch: 0, pitchLatch: 0, whip: 0, whipV: 0,
     lipWindUp: 0, scrubbed: false, scrubT: 0, scrubOwed: false, scrubAt: -1e9, revertT: 0, revertYaw: 0,
     predLand: { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, valid: false },
-    rail: null, railS: 0, railDir: 1, railT: 0, merlonAcc: 0, magnet: 0, magnetRail: null, magnetS: 0, railLock: 0,
+    rail: null, railS: 0, railDir: 1, railT: 0, merlonAcc: 0, railLock: 0, railOffset: 0, railLatV: 0, railOverhang: 0, railScrape: 0,
     railYaw: 0, railYawV: 0, railSlideT: 0, railSlideCharge: 0, railWashT: 0, railSnapT: 0, railSnapAgo: 9, railHeading: heading, railPitch: 0, railSteerLatch: 0,
     softLand: false,
-    transferRail: null, transferT: 0, styleLatch: false, skipRail: null, skipRailT: 0, tapped: new Set(),
+    transferRail: null, transferT: 0, styleLatch: false, hopSteerLatch: 0, leftRail: null, tapped: new Set(),
     wallT: 0, wallH: 0, wallFromRamp: 9, lastRamp: 9, wallBank: 0, wallBankV: 0, wallFace: 0, wallYaw: 0, wallKickT: 0, wallIn: 0, wallSeek: 0, crownT: 9, wallGrip: 0,
     bailT: 0, bailReason: '', immune: 0, safe: [],
     flow: 0, tier: 0,
@@ -321,8 +329,8 @@ export interface RiderSnapshot {
   trickHands: number; trickFeet: number; trickCurl: number;
   /** The rider's own inputs, for the body: handlebar command (-1 left .. +1 right) and the brake lever (0..1, straight braking only). */
   steer: number; brake: number;
-  /** Rail: 0/1 on it, the stone slide's angle (rad, + nose right), its charge (0..1), and the snap's flash (1 -> 0). */
-  grind: number; railYaw: number; railCharge: number; railSnap: number;
+  /** Rail: 0/1 on it, the stone slide's angle (rad, + nose right), its charge (0..1), the snap's flash (1 -> 0), and the rear tyre scraping past the coping's edge (0..1). */
+  grind: number; railYaw: number; railCharge: number; railSnap: number; railScrape: number;
 }
 
 export const emptySnapshot = (): RiderSnapshot => ({
@@ -331,7 +339,7 @@ export const emptySnapshot = (): RiderSnapshot => ({
   wallRoll: 0, wallOn: 0, wallFace: 0, wallYaw: 0, wallKick: 0, wallGrip: 0,
   driftAngle: 0, drift: 0, driftCharge: 0, driftBoost: 0,
   squash: 0, whip: 0, air: 0, pedal: 0, manual: 0, slide: 0, scrub: 0, revertYaw: 0, trickHands: 0, trickFeet: 0, trickCurl: 0,
-  steer: 0, brake: 0, grind: 0, railYaw: 0, railCharge: 0, railSnap: 0,
+  steer: 0, brake: 0, grind: 0, railYaw: 0, railCharge: 0, railSnap: 0, railScrape: 0,
 });
 
 export function snapshot(s: RiderState, o: RiderSnapshot) {
@@ -350,10 +358,11 @@ export function snapshot(s: RiderState, o: RiderSnapshot) {
   o.scrub = s.scrubbed && s.mode === 'air' ? 1 : 0; o.revertYaw = s.revertYaw;
   o.trickHands = s.trick.hands; o.trickFeet = s.trick.feet; o.trickCurl = s.trick.curl;
   o.steer = s.mode === 'ground' ? s.steerCmd : 0;
-  o.brake = s.mode === 'ground' && s.braking ? s.brakeLever : 0;
+  o.brake = (s.mode === 'ground' || s.mode === 'grind') && s.braking ? s.brakeLever : 0;
   const rail = s.mode === 'grind';
   o.grind = rail ? 1 : 0; o.railYaw = s.railYaw; o.railCharge = rail ? s.railSlideCharge : 0;
   o.railSnap = s.railSnapT > 0 ? s.railSnapT / GRIND.snapShow : 0;
+  o.railScrape = rail ? s.railScrape : 0;
   return o;
 }
 

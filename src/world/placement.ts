@@ -3,7 +3,7 @@
 import { Course, makeRail } from './Course';
 import {
   type Placement, type AssetId, type Collider, type ShadowCaster,
-  WALL_X, WALL_THICK, MERLON_H, CLIFF_X,
+  WALL_X, WALL_THICK, MERLON_H, CLIFF_X, BAY,
 } from './types';
 import { mulberry32, hash2 } from '../core/rng';
 import { CLIFF } from '../config/look';
@@ -220,7 +220,8 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     segStart = Math.min(segStart, t.z - t.r);
   }
   if (segStart - 4 > zEnd) segs.push([segStart, zEnd]);
-  // The rail rides the merlons' outer edge (bay frame x 0.55) on each bay's own chord and shear, so
+  const mid = (BAY.merlonX[0] + BAY.merlonX[1]) / 2;
+  // Centre the support strip on each bay's own chord and shear, so
   // on a curving wall it never floats off the stone between bay joints.
   const onChord = (z: number, pts: number[]) => {
     const i = Math.min(chords.length - 1, Math.max(0, Math.floor((zTop - z) / 24 + 1e-9)));
@@ -228,7 +229,7 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     const t = (k.z0 - z) / 24;
     const dx = k.x1 - k.x0, len = Math.hypot(dx, 24);
     // the bay's local +x (across, into the wall) is (24, dx) / len in world x, z
-    pts.push(k.x0 + dx * t + (0.55 * 24) / len, k.y0 + (k.y1 - k.y0) * t + MERLON_H, z + (0.55 * dx) / len);
+    pts.push(k.x0 + dx * t + (mid * 24) / len, k.y0 + (k.y1 - k.y0) * t + MERLON_H, z + (mid * dx) / len);
   };
   for (const [a, b] of segs) {
     const pts: number[] = [];
@@ -242,7 +243,7 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
     }
     // the far end belongs to the bay it lies in (a joint goes to the bay that starts there)
     onChord(b, pts);
-    c.rails.push(makeRail(c.rails.length, 'Rampart', pts, true));
+    c.rails.push(makeRail(c.rails.length, 'Rampart', pts, true, (BAY.merlonX[1] - BAY.merlonX[0]) / 2));
   }
   return pieces;
 }
@@ -331,12 +332,13 @@ export function buildRamp(c: Course, x: number, z: number, rotY: number, o: { sx
  * Consecutive spans merge into one parapet rail pair; gaps break the rails.
  */
 export function buildAqueduct(c: Course, x: number, spans: [number, number][], deckY: (z: number) => number, name: string, o: { alabaster?: boolean; threadPiers?: boolean } = {}) {
+  const halfWidth = 0.32;
   let railL: number[] = [], railR: number[] = [];
   let lastEnd = Infinity;
   const flush = () => {
     if (railL.length >= 6) {
-      c.rails.push(makeRail(c.rails.length, name, railL));
-      c.rails.push(makeRail(c.rails.length, name, railR));
+      c.rails.push(makeRail(c.rails.length, name, railL, false, halfWidth, true));
+      c.rails.push(makeRail(c.rails.length, name, railR, false, halfWidth, true));
     }
     railL = []; railR = [];
   };
@@ -352,7 +354,7 @@ export function buildAqueduct(c: Course, x: number, spans: [number, number][], d
     // the parapets along both deck edges (aqueduct_arch: 0.75 m of stone, ~0.6 m thick): a wall to
     // ride against, topped a hair under the rail on their coping so a grind latches clean
     for (const side of [-1, 1]) {
-      collider(c, { kind: 'box', x: x + side * 4.1, z: zc, halfX: 0.32, halfZ: len / 2, y0: yc - 0.2, y1: yc + 0.71, shear: slope, name: 'parapet' });
+      collider(c, { kind: 'box', x: x + side * 4.1, z: zc, halfX: halfWidth, halfZ: len / 2, y0: yc - 0.2, y1: yc + 0.71, shear: slope, name: 'parapet' });
     }
     for (const pz of [za - 1.6, zb + 1.6]) {
       const py = deckY(pz);
@@ -379,7 +381,7 @@ export function buildParapet(c: Course, x: number, zTop: number, zBot: number, n
     const z = zTop + ((zBot - zTop) * k) / n;
     knots.push([x, H(c, x, z), z]);
   }
-  buildStoneLine(c, knots, name);
+  return buildStoneLine(c, knots, name);
 }
 
 /** A drystone wall's coping above the ground it is bedded on (m): the parapet's 0.75 m of stone. */
@@ -396,7 +398,8 @@ const DRYSTONE_BED = 0.06;
 export function buildStoneLine(c: Course, knots: readonly (readonly [number, number, number])[], name: string) {
   const pts: number[] = [];
   for (const [x, y, z] of knots) pts.push(x, y + DRYSTONE_H, z);
-  c.rails.push(makeRail(c.rails.length, name, pts));
+  const rail = makeRail(c.rails.length, name, pts);
+  c.rails.push(rail);
   const sy = (DRYSTONE_H + DRYSTONE_BED) / 0.75;
   for (let i = 0; i < knots.length - 1; i++) {
     const [xa, ya, za] = knots[i], [xb, yb, zb] = knots[i + 1];
@@ -410,6 +413,7 @@ export function buildStoneLine(c: Course, knots: readonly (readonly [number, num
     place(c, 'parapet', xc, yc - DRYSTONE_BED, zc, { rotY, sz: len, sy, shear });
     collider(c, { kind: 'box', x: xc, z: zc, halfX: 0.3, halfZ: len / 2, y0: yc - 0.6, y1: yc + DRYSTONE_H - 0.04, shear, rot: rotY, name: 'parapet' });
   }
+  return rail;
 }
 
 /** A cairn's dressed stone: 1.4 m across, 0.85 m tall (render/objects/Fortress cairnPrims). */

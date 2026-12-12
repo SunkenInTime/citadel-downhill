@@ -4,7 +4,7 @@ import { Heightfield, type SurfaceSample } from './Heightfield';
 import {
   type Collider, type Deck, type Gate, type Placement, type Rail, type Ring, type Updraft,
   type WallSpan, type Zone, type CameraHint, type ShadowCaster, type NamedGap, type JumpInfo, type WallBay,
-  type RockPiece, WALL_X, WALKWAY_H, MERLON_H, BAY, CLIFF_KIT,
+  type RockPiece, COPING_WIDTH, WALL_X, WALKWAY_H, MERLON_H, BAY, CLIFF_KIT,
 } from './types';
 import type { TrackSpine, SeatReport } from './spline';
 import { WALL } from '../config/tuning';
@@ -551,23 +551,6 @@ export class Course {
     return out;
   }
 
-  /**
-   * Nearest rail point to p within maxDist (3D). `skip` is a rail the magnet is not to find (the one
-   * a transfer just left); `only`, when given, is the one rail it may find (the one it is aimed at).
-   */
-  nearestRail(x: number, y: number, z: number, maxDist: number, out: RailHit, skip: Rail | null = null, only: Rail | null = null): boolean {
-    const rs = Course.get(this.railB, z);
-    if (!rs) return false;
-    let best = maxDist;
-    let found = false;
-    for (let i = 0; i < rs.length; i++) {
-      const r = rs[i];
-      if (r === skip || (only && r !== only)) continue;
-      if (this.nearestOnRail(r, x, y, z, best, out)) { best = out.dist; found = true; }
-    }
-    return found;
-  }
-
   /** Nearest point of one rail to p, if it is closer than maxDist (3D): written to `out`. */
   nearestOnRail(r: Rail, x: number, y: number, z: number, maxDist: number, out: RailHit): boolean {
     if (x < r.minX - maxDist || x > r.maxX + maxDist || z < r.minZ - maxDist || z > r.maxZ + maxDist) return false;
@@ -667,7 +650,7 @@ export class Course {
 const scratchHit: GroundHit = { h: 0, nx: 0, ny: 1, nz: 0, stone: false, deck: null, walkway: false };
 const NO_RAILS: readonly Rail[] = [];
 
-export function makeRail(id: number, name: string, pts: number[], merlon = false): Rail {
+export function makeRail(id: number, name: string, pts: number[], merlon = false, halfWidth = COPING_WIDTH / 2, deck = false): Rail {
   const n = pts.length / 3;
   const cum = new Float32Array(n);
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxY = -Infinity;
@@ -680,5 +663,5 @@ export function makeRail(id: number, name: string, pts: number[], merlon = false
       cum[i] = cum[i - 1] + Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
   }
-  return { id, name, pts: new Float32Array(pts), cum, length: cum[n - 1], merlon, minX, maxX, minZ, maxZ, maxY };
+  return { id, name, halfWidth, pts: new Float32Array(pts), cum, length: cum[n - 1], merlon, deck, minX, maxX, minZ, maxZ, maxY };
 }

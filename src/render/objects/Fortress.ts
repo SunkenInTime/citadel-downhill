@@ -9,7 +9,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { Course } from '../../world/Course';
-import { type AssetId, type Placement, ASSET_FALLBACK, CLIFF_KIT } from '../../world/types';
+import { type AssetId, type Placement, ASSET_FALLBACK, CLIFF_KIT, COPING_WIDTH } from '../../world/types';
 import { stoneMaterialFor, type StoneCtx, type StoneTex } from '../materials/StoneMaterial';
 import { LAYER_CASTER, LAYER_KIT } from '../tsl/sunVisibility';
 import { WallMoss, reshapeBank, type MossItem } from './WallMoss';
@@ -249,7 +249,7 @@ function parapetPrims(): Prim[] {
     });
   };
   lay([0.27, 0.22, 0.29, 0.22], 0, 0.4, 0.61, 0.13, [0]);
-  lay([0.18, 0.24, 0.2, 0.22, 0.16], 0.415, 0.75, 0.585, 0.47, [0, 0.012, 0.004, 0.016, 0.007]);
+  lay([0.18, 0.24, 0.2, 0.22, 0.16], 0.415, 0.75, COPING_WIDTH, 0.47, [0, 0.012, 0.004, 0.016, 0.007]);
   return [{ geo: stonesGeometry(stones), mat: 'Fortress_Stone', tex: {}, casts: true }];
 }
 

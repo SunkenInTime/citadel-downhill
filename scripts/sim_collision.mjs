@@ -244,10 +244,10 @@ try {
         for (let k = 0; k < r.pts.length; k += 3) {
           if (!course.bayAt(r.pts[k], r.pts[k + 2], bh)) continue;
           railPts++;
-          railErr = Math.max(railErr, Math.abs(bh.lx - 0.55), Math.abs(r.pts[k + 1] - bh.foot - MERLON_H));
+          railErr = Math.max(railErr, Math.abs(bh.lx - (BAY.merlonX[0] + BAY.merlonX[1]) / 2), Math.abs(r.pts[k + 1] - bh.foot - MERLON_H));
         }
       }
-      report(`${mode}: merlon rails on the merlons`, railErr < 0.02, `${railPts} rail points, worst offset from bay x 0.55 / foot + ${MERLON_H}: ${f2(railErr * 100)} cm`);
+      report(`${mode}: merlon rails on the merlons`, railErr < 0.02, `${railPts} rail points, worst offset from bay x ${(BAY.merlonX[0] + BAY.merlonX[1]) / 2} (the merlons' middle) / foot + ${MERLON_H}: ${f2(railErr * 100)} cm`);
     }
 
     // ------------------------------------------------------------------ 2. riding the walk
@@ -323,7 +323,9 @@ try {
       for (const [side, lx0, steer] of [['curb', 4.3, 0.55], ['merlons', 2.5, -0.55]]) {
         let inside = 0, minClear = 9;
         const r = ride(course, start(lx0, 2, 13), (s, inp, t) => {
-          inp.steer = steer;
+          // (off the ground the rider pushes for it: with no grind magnet to drag the hop sideways
+          // onto the merlons' rail, a half stick in the air drifts too slowly to clear before a turret)
+          inp.steer = s.mode === 'air' ? Math.sign(steer) : steer;
           inp.light = t > 0.05 && t < 0.5;
         }, 2.2, (s) => {
           const q = lxOf(s);
@@ -335,7 +337,11 @@ try {
         });
         const q = lxOf(r.s);
         const where = q ? `ended at bay x ${f2(q.lx)}, ${f2(r.s.y - q.foot)} m up, mode ${r.s.mode}` : `ended off the bay (${r.s.mode})`;
-        const crossed = q ? (side === 'curb' ? q.lx > BAY.curbX[1] : q.lx < BAY.merlonX[0]) : true;
+        // (pressed against the merlons the hop goes straight up and drifts over them on air steer
+        // alone: where a turret's drum stands within that flight, the hop meets the drum first,
+        // in the air above the merlons, not their stone)
+        const turretFirst = side === 'merlons' && r.bail && (r.s.bailReason === 'turret' || r.s.bailReason === 'watch') && q && r.s.y - q.foot > MERLON_H;
+        const crossed = q ? (side === 'curb' ? q.lx > BAY.curbX[1] : q.lx < BAY.merlonX[0] || turretFirst) : true;
         report(`${tag}: hop over the ${side}`, inside === 0 && crossed, `${where}; lowest pass over the ${side} ${f2(minClear)} m above its collision top, ticks inside its stone ${inside}${r.bail ? `, then bail (${r.s.bailReason}) at ${r.bail.t}s` : ''} [${evs(r.log)}]`);
       }
     }

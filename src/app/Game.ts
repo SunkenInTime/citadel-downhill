@@ -361,10 +361,10 @@ export class Game {
       }
       case 'driftHop': v.particles.spray(s.stone ? 'dust' : 'blade', s.x, s.y + 0.05, s.z, 10, 0, 2, 0, 2, 0.3); break;
       case 'latch': {
-        // the tyres bite the coping: dust, as much as the drop onto it; landed already sliding, the
-        // rear scrapes in with a first burst of sparks
+        // the tyres bite the coping: dust, as much as the drop onto it; landed with the rear already
+        // out over the edge, it scrapes in with a first burst of sparks
         v.particles.emit('dust', s.x, s.y, s.z, Math.round(4 + Math.min(8, e.impact * 2)), 0.3);
-        if (Math.abs(s.railYaw) > GRIND.slideFrom) v.particles.spray('spark', s.x, s.y + 0.03, s.z, 12, s.vx * 0.4, 1.8, s.vz * 0.4, 2.2, 0.2);
+        if (s.railScrape > 0.2) v.particles.spray('spark', s.x, s.y + 0.03, s.z, Math.round(6 + 8 * s.railScrape), s.vx * 0.4, 1.8, s.vz * 0.4, 2.2, 0.2);
         v.director.jolt(Math.min(0.9, 0.15 + e.impact * 0.12));
         break;
       }

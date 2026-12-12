@@ -49,7 +49,12 @@ export interface Placement {
   corner?: boolean;
 }
 
+/** Width of the dressed coping course in the procedural parapet mesh (m). */
+export const COPING_WIDTH = 0.585;
+
 export interface Rail {
+  /** Half the width of the stone the tyres ride across (m): a coping's, or the merlons' tops. */
+  halfWidth: number;
   id: number;
   name: string;
   /** xyz triplets. */
@@ -58,6 +63,8 @@ export interface Rail {
   cum: Float32Array;
   length: number;
   merlon: boolean;
+  /** An aqueduct's parapet: the deck lies beside it and a gap may lie past its end (so nothing washes off in its last second). */
+  deck: boolean;
   /** Bounding box for quick rejection. */
   minX: number; maxX: number; minZ: number; maxZ: number; maxY: number;
 }
