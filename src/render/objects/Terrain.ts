@@ -5,7 +5,8 @@ import {
   Fn, uniform, positionLocal, positionWorld, cameraPosition, vec2, vec3, vec4, float, normalize, varying, mix, max, abs, smoothstep, Discard, If,
   mrt, saturate, dot, select, length, floor, step, exp, sin,
 } from 'three/tsl';
-import { MEADOW, CITADEL, SHADOW, SUN_DIR, EMBANK, AERIAL } from '../../config/look';
+import { MEADOW, CITADEL, SUN_DIR, EMBANK, AERIAL } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { col } from '../tsl/palette';
 import type { TerrainGPU } from '../tsl/terrainSample';
 import { type SunMap, sunDirNode } from '../tsl/sunVisibility';
@@ -80,7 +81,7 @@ export const ceilingLight = (ceil: N, height: N, dist: N): N => {
   return smoothstep(ceil.sub(0.09).sub(soft), ceil.add(0.09), height);
 };
 
-export const groundVis = (sh: GroundShading, p: N, heightAbove: N, taps: number = SHADOW.groundTaps) => {
+export const groundVis = (sh: GroundShading, p: N, heightAbove: N, taps: number = QUALITY.shadow.groundTaps) => {
   const ceil = sh.terrain.ceilingAt(p.xz);
   const ceilVis = ceilingLight(ceil, heightAbove, length(p.xz.sub(meadowFrame.camXZ)));
   const d = p.xz.sub(sh.dyn.center.xz);
@@ -302,7 +303,9 @@ export class Terrain {
       });
       return outCol;
     })();
-    m.mrtNode = mrt({ gbuf: vec4(positionWorld.sub(cameraPosition), 1), nrm: vec4((normalize(Nt) as N).mul(0.5).add(0.5), 1) });
+    if (QUALITY.useMrt) {
+      m.mrtNode = mrt({ gbuf: vec4(positionWorld.sub(cameraPosition), 1), nrm: vec4((normalize(Nt) as N).mul(0.5).add(0.5), 1) });
+    }
     return m;
   }
 

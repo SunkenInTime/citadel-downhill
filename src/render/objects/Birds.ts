@@ -12,6 +12,7 @@ import {
 } from 'three/webgpu';
 import { Fn, positionLocal, float, vec3, mix, attribute, normalWorld, faceDirection, dot, normalize, smoothstep, min, positionWorld, select, normalLocal } from 'three/tsl';
 import { col } from '../tsl/palette';
+import { QUALITY } from '../../config/quality';
 import { sunDirNode } from '../tsl/sunVisibility';
 import { applyWorldAerial } from '../tsl/aerial';
 
@@ -182,7 +183,8 @@ export class Birds {
     m.side = DoubleSide;
     // Opaque, faded by MSAA coverage. A blended bird left a half-mixed position in the gbuffer and the
     // speed blur read it as something a few metres off the lens: a long streak across the sky.
-    m.alphaToCoverage = true;
+    m.alphaToCoverage = QUALITY.msaa > 1;
+    if (QUALITY.msaa <= 1) m.alphaTest = 0.25;
     const bird: N = attribute('bird', 'vec3');
     const part: N = attribute('part', 'vec3');
     // three applies the instance matrix to positionLocal and normalLocal before positionNode runs,

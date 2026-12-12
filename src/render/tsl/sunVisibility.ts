@@ -12,6 +12,7 @@ import {
   saturate, screenCoordinate, cos, sin,
 } from 'three/tsl';
 import { SUN_DIR, SHADOW } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { ign } from './noise';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -153,7 +154,7 @@ export class SunMap {
   }
 
   /** Visibility (1 lit, 0 shaded) of a world position; 1 outside the map. Fragment stage only. */
-  visibility = (pIn: N, nrm?: N, taps = SHADOW.taps): N => {
+  visibility = (pIn: N, nrm?: N, taps = QUALITY.shadow.taps): N => {
     const sunV = vec3(SUN.x, SUN.y, SUN.z);
     let p: N = pIn;
     // a face tilted from the sun climbs through depth across the kernel: give it that much room
@@ -200,7 +201,7 @@ export class SunMap {
    * kernel is right for stone, where grain hides it; on grass it showed as a stippled shadow edge.
    * No screen-space inputs, so it runs in the vertex stage too (the blades shade there).
    */
-  visibilitySmooth = (pIn: N, taps: number = SHADOW.groundTaps): N => {
+  visibilitySmooth = (pIn: N, taps: number = QUALITY.shadow.groundTaps): N => {
     const sunV = vec3(SUN.x, SUN.y, SUN.z);
     const p: N = pIn.add(sunV.mul(this.depthBias.mul(0.5)));
     const clip = this.matrix.mul(vec4(p, 1));

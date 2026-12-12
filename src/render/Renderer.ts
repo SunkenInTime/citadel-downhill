@@ -5,6 +5,7 @@ import {
 } from 'three/webgpu';
 import { positionLocal, uniform, vec3 } from 'three/tsl';
 import { POST, SHADOW, CITADEL_PLACEMENT, SUN_DIR } from '../config/look';
+import { QUALITY } from '../config/quality';
 import { CAPE_SIM } from '../config/tuning';
 import type { Course } from '../world/Course';
 import type { RiderSnapshot } from '../sim/RiderState';
@@ -97,17 +98,22 @@ export class GameView {
   frameMs = 0;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new WebGPURenderer({ canvas, antialias: false, reversedDepthBuffer: true });
+    this.renderer = new WebGPURenderer({ canvas, antialias: false, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = NoToneMapping;
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.setPixelRatio(1);
     this.renderer.info.autoReset = false;
     this.director = new CameraDirector(innerWidth / innerHeight);
-    this.dyn = new SunMap(SHADOW.dynamicSize, SHADOW.dynamicWidth, SHADOW.dynamicDepth, LAYER_CASTER);
-    this.cit = new SunMap(SHADOW.citadelSize, 1, 1, LAYER_CITADEL);
-    this.wide = new SunMap(SHADOW.wideSize, SHADOW.wideWidth, SHADOW.wideDepth, LAYER_KIT, SHADOW.wideHeight, SHADOW.wideEdge);
+    this.dyn = new SunMap(QUALITY.shadow.dynamicSize, SHADOW.dynamicWidth, SHADOW.dynamicDepth, LAYER_CASTER);
+    const dynTexelScale = SHADOW.dynamicSize / QUALITY.shadow.dynamicSize;
+    if (dynTexelScale !== 1) {
+      this.dyn.normalBias.value = SHADOW.normalBias * dynTexelScale;
+      this.dyn.depthBias.value = SHADOW.depthBias * dynTexelScale;
+    }
+    this.cit = new SunMap(QUALITY.shadow.citadelSize, 1, 1, LAYER_CITADEL);
+    this.wide = new SunMap(QUALITY.shadow.wideSize, SHADOW.wideWidth, SHADOW.wideDepth, LAYER_KIT, SHADOW.wideHeight, SHADOW.wideEdge);
     // biases follow the texel: across the strip it is width / size, up the sun's slope finer
-    const wideTexel = SHADOW.wideWidth / SHADOW.wideSize;
+    const wideTexel = SHADOW.wideWidth / QUALITY.shadow.wideSize;
     this.wide.normalBias.value = wideTexel * SHADOW.wideNormalBias;
     this.wide.depthBias.value = wideTexel * SHADOW.wideDepthBias;
     this.wide.setPenumbra(SHADOW.widePenumbra);
@@ -331,8 +337,14 @@ export class GameView {
     else { d.frameVel[0] = 0; d.frameVel[1] = 0; d.frameVel[2] = 0; }
     if (reset) { this.cape.reset(d); this.capeAcc = 0; }
     this.capeAcc += Math.min(dt, 0.05);
-    const step = 1 / 120;
-    while (this.capeAcc >= step) { this.cape.step(d, step); this.capeAcc -= step; }
+    const step = 1 / QUALITY.cape.hz;
+    let steps = 0;
+    while (this.capeAcc >= step && steps < QUALITY.cape.maxStepsPerFrame) {
+      this.cape.step(d, step);
+      this.capeAcc -= step;
+      steps++;
+    }
+    if (this.capeAcc > step) this.capeAcc = step;
     this.cape.lane.value += ((info.shadowed ? 1 : 0) - this.cape.lane.value) * Math.min(1, dt * 8);
     riderUniforms.lane.value = this.cape.lane.value;
     this.cape.hemBoost.value = info.tier / 4;

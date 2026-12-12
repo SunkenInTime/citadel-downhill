@@ -14,6 +14,7 @@ import {
   floor, fract, saturate, pow, sqrt, mrt, normalize, Discard, If, dot, clamp, floatBitsToUint, uint, storage,
 } from 'three/tsl';
 import { MEADOW, AERIAL } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { col } from '../tsl/palette';
 import {
   WIND_DIR, windBand, meadowTone, meadowFrame, canopyAt, clumpAt, clumpFromWarp, domeLight, fieldLight, fieldShadow, shadeCanopy, translucency, flowerDrift, shellCover,
@@ -156,9 +157,10 @@ export class GrassShells {
     const b3 = storage(s3Attr, 'vec4', Nv);
 
     this.computeNode = this.vertexKernel(sh, bIn, b0, b1, b2, b3).compute(Nv);
-    const matInner = this.material(sh, b0, b1, b2, b3, MEADOW.shellLayers, 0, false);
-    const midLayers = Math.max(3, Math.round(MEADOW.shellLayers * 0.625)); // 5 layers on 52..106 m ring w/ matched Beer-Lambert optical depth
-    const farLayers = Math.max(2, Math.round(MEADOW.shellLayers / 2));     // 4 layers on 106..205 m outer ring
+    const innerLayers = QUALITY.meadow.shellLayers;
+    const midLayers = Math.max(2, Math.round(innerLayers * 0.625)); // 5 desktop / 3 mobile on 52..106 m ring w/ matched Beer-Lambert optical depth
+    const farLayers = QUALITY.meadow.shellFarLayers;                // 4 desktop / 2 mobile on 106..205 m outer ring
+    const matInner = this.material(sh, b0, b1, b2, b3, innerLayers, 0, false);
     // Outer ring of the 4x4 inner tiles (min dist >= 52 m) and the 4 m outer ring (>= 106 m) are
     // strictly beyond fibreFar (40m), tuftFieldFar (26m), bedGapFar (36m), hollowFar (44m), and trail window -> zero near-detail code!
     const matInnerFar = this.material(sh, b0, b1, b2, b3, midLayers, 0, true);
@@ -173,7 +175,7 @@ export class GrassShells {
       const geo = new InstancedBufferGeometry();
       geo.setAttribute('position', sharedPos);
       geo.setIndex(new Uint32BufferAttribute(t.indices, 1));
-      const layers = t.lod === 1 ? farLayers : isFarInner ? midLayers : MEADOW.shellLayers;
+      const layers = t.lod === 1 ? farLayers : isFarInner ? midLayers : innerLayers;
       geo.instanceCount = layers * shellScale;
       geo.boundingSphere = new Sphere(new Vector3(t.lcx, 0, t.lcz), t.halfW * 1.5 + 100);
       const mat = t.lod === 1 ? matOuter : isFarInner ? matInnerFar : matInner;
@@ -248,16 +250,24 @@ export class GrassShells {
 
   private material(sh: GroundShading, b0: N, b1: N, b2: N, b3: N, layerCount: number, lod: 0 | 1, farOnly: boolean) {
     const m = new MeshBasicNodeMaterial();
-    m.alphaToCoverage = true;
+    const useBlend = QUALITY.msaa <= 1;
+    m.alphaToCoverage = !useBlend;
+    if (useBlend) {
+      // Without 4x MSAA alphaToCoverage, smooth bottom-to-top alpha blending reproduces Beer-Lambert
+      // canopy volume with zero screen-door dither while staying depth-tested behind opaque blades/wall.
+      m.transparent = true;
+      m.depthWrite = false;
+    }
     const L = layerCount;
     const S0A: N = b0.toAttribute();
     const S1A: N = b1.toAttribute();
     const S2A: N = b2.toAttribute();
     const S3A: N = b3.toAttribute();
 
-    // layer 0 is the top of the stand (drawn first, so the layers under it are depth-rejected where it covers)
+    // Desktop (alphaToCoverage): layer 0 is top of stand (drawn first for Early-Z).
+    // Mobile (alpha blend): layer 0 is floor (drawn first, bottom-to-top for standard over-blending).
     const k = float(instanceIndex);
-    const s = float(1).sub(k.div(L - 1));
+    const s = useBlend ? k.div(L - 1) : float(1).sub(k.div(L - 1));
     const hk = mix(float(MEADOW.shellH[0]), float(MEADOW.shellH[1]), s);
     const wpos = vec3(S0A.x, S0A.y.add(hk.mul(S3A.y)), S0A.z);
     m.positionNode = wpos;
@@ -273,7 +283,7 @@ export class GrassShells {
     const vDrift: N = varying(S3A.x, 'vShellDrift');
     const vGiveJit: N = varying(S3A.w, 'vShellGiveJit');
     const vWorld: N = varying(wpos, 'vShellWorld');
-    const vRel: N = varying(wpos.sub(cameraPosition), 'vShellRel');
+    const vRel: N = QUALITY.useMrt ? varying(wpos.sub(cameraPosition), 'vShellRel') : null;
     const grassV: N = varying(S0A.w, 'vShellGrass');
 
     const off0 = this.off0;
@@ -607,7 +617,9 @@ export class GrassShells {
       If(nonFinite(out.x).or(nonFinite(out.y)).or(nonFinite(out.z)).or(nonFinite(alpha)), () => { Discard(); });
       return vec4(out, alpha);
     })();
-    m.mrtNode = mrt({ gbuf: vec4(vRel, 1), nrm: vec4((normalize(vN) as N).mul(0.5).add(0.5), 1) });
+    if (QUALITY.useMrt) {
+      m.mrtNode = mrt({ gbuf: vec4(vRel, 1), nrm: vec4((normalize(vN) as N).mul(0.5).add(0.5), 1) });
+    }
     return m;
   }
 
