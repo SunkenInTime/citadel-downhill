@@ -148,6 +148,7 @@ function waterfall() {
   const sheet = edge.mul(float(1).sub(smoothstep(0.69, 1, v))).mul(white.mul(0.52).add(0.45));
   const radius = length(vec2(u, v.sub(3))).add(veil.sub(0.5).mul(0.3));
   const spray = float(1).sub(smoothstep(0.02, 0.85, radius)).mul(white.mul(0.15).add(0.25));
+  mat.alphaTest = 0.003;
   mat.opacityNode = select(mist, spray, sheet);
   mat.colorNode = applyCliffAerial(mix(tint(L.water), tint(L.foam), foam), positionWorld, float(0.2), float(90));
   const none = vec4(0, 0, 0, 0);

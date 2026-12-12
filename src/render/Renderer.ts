@@ -378,6 +378,7 @@ export class GameView {
     this.prevWheel.copy(wheel);
     // meadow + terrain
     this.terrain.update(cam.position);
+    this.pines.rim?.update(cam, this.course.hf);
     const camFwd = this.tmpCamFwd;
     cam.getWorldDirection(camFwd);
     const riderPos = this.tmpRiderPos.set(snap.x, snap.y, snap.z);

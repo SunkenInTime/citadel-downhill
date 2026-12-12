@@ -1,5 +1,5 @@
 // Small TSL noise kit: hashes and value noise (no texture fetches).
-import { Fn, float, vec2, vec3, fract, sin, dot, floor, mix, abs, min, sqrt } from 'three/tsl';
+import { Fn, float, vec2, vec3, fract, sin, dot, floor, mix, abs, min, sqrt, hash, int, uint } from 'three/tsl';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type N = any;
@@ -23,6 +23,17 @@ export const vnoise2 = Fn(([p]: [N]) => {
   const c = hash21(i.add(vec2(0, 1)));
   const d = hash21(i.add(vec2(1, 1)));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+});
+
+/** Integer cell hashes keep fine detail decorrelated kilometres from the
+ * origin, where floating-point sine hashes start resolving as a lattice. */
+export const detailNoise = Fn(([p]: [N]) => {
+  const i: N = floor(p), f: N = fract(p);
+  const u = f.mul(f).mul(float(3).sub(f.mul(2)));
+  const row = uint(65537);
+  const base = uint(int(i.x)).add(uint(int(i.y)).mul(row));
+  const top = base.add(row);
+  return mix(mix(hash(base), hash(base.add(1)), u.x), mix(hash(top), hash(top.add(1)), u.x), u.y);
 });
 
 export const fbm2 = Fn(([p]: [N]) => {

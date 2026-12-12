@@ -220,7 +220,7 @@ export class GrassShells {
       If(inView, () => {
         const Nt = T.normalAt(wxz);
         const map = T.mapAt(wxz);
-        const grassV = smoothstep(0.3, 0.7, map.x).mul(float(1).sub(map.w));
+        const grassV = smoothstep(0.04, 0.98, map.x).mul(float(1).sub(map.w));
         const tone = meadowTone(wxz);
         const gust = windBand(wxz);
         const light = fieldLight(Nt, wxz).mul(groundContact(sh, wxz));
@@ -234,7 +234,7 @@ export class GrassShells {
         b0.element(i).assign(vec4(wx, h, wz, grassV));
         b1.element(i).assign(vec4(Nt, light));
         b2.element(i).assign(vec4(tone, gust));
-        b3.element(i).assign(vec4(drift, cov, v.z, giveJit));
+        b3.element(i).assign(vec4(drift, cov.mul(grassV), v.z, giveJit));
       }).Else(() => {
         b0.element(i).assign(vec4(wx, h, wz, 0));
         b1.element(i).assign(vec4(0, 1, 0, 1));
@@ -303,7 +303,10 @@ export class GrassShells {
       If(giveFade.lessThan(0.01), () => { Discard(); });
 
       // Check trail window first: outside 31 m of rider, trail is identically zero (farOnly tiles >= 52 m skip entirely)
-      const nearFade: N = farOnly ? float(1) : smoothstep(MEADOW.shellNear[0], MEADOW.shellNear[1], dist.add(float(1).sub(sL).mul(4)).sub(sL.mul(shellTopTweak)));
+      // Let the transition follow the same patches of turf on every frame.
+      // The shift is interpolated from the metre lattice, not a screen dither.
+      const nearD = dist.add(vTone.x.sub(0.5).mul(6)).add(vTone.z.sub(0.5).mul(3));
+      const nearFade: N = farOnly ? float(1) : smoothstep(MEADOW.shellNear[0], MEADOW.shellNear[1], nearD.add(float(1).sub(sL).mul(4)).sub(sL.mul(shellTopTweak)));
       let inTrail: N = float(0).greaterThan(1);
       if (!farOnly) {
         const td = p.xz.sub(sh.trail.u.center);
@@ -438,7 +441,7 @@ export class GrassShells {
       const extinct = MEADOW.shellExtinct * ((MEADOW.shellLayers - 1) / (L - 1));
       // The last floor must also yield to terrain. An opaque floor here
       // used to leave a dark contour at the shell radius on the wall bank.
-      const alpha = smoothstep(0, 0.55, giveFade).toVar();
+      const alpha = smoothstep(0, 0.55, giveFade).mul(grassV).toVar();
       If(isFloor.not(), () => {
         const sLj: N = MEADOW.shellJitter > 0
           ? max(sL.add(hash21(floor(p.xz.mul(MEADOW.shellJitterCells))).sub(0.5).mul(MEADOW.shellJitter / (MEADOW.shellLayers - 1))), 0)
@@ -567,7 +570,7 @@ export class GrassShells {
       const shadeOut = vec3(0, 0, 0).toVar();
       If(vis.lessThan(0.999), () => {
         const skyK = mix(float(MEADOW.shadeVary[0]), float(MEADOW.shadeVary[1]), clump.w.mul(0.4).add(r2.mul(0.35)).add(clump.z.mul(0.25)));
-        const shC = fieldShadow(sL).mul(vLight.mul(0.4).add(0.6)).mul(skyK).mul(sL.mul(0.35).add(0.85)).mul(farOnly ? float(1) : float(1).sub(crease.mul(MEADOW.trailShadeDark))).toVar();
+        const shC = fieldShadow(max(sL, float(0.14).mul(float(1).sub(smoothstep(5, 33, dist))))).mul(vLight.mul(0.4).add(0.6)).mul(skyK).mul(sL.mul(0.35).add(0.85)).mul(farOnly ? float(1) : float(1).sub(crease.mul(MEADOW.trailShadeDark))).toVar();
         if (!farOnly) {
           If(dist.lessThan(34).and(tuftSee.greaterThan(0.001)).and(vDrift.greaterThan(0.001)), () => {
             shC.assign(mix(shC, col(MEADOW.flowerShade), vDrift.mul(smoothstep(0.12, 0.45, sc)).mul(smoothstep(MEADOW.flowerShadePool[0], MEADOW.flowerShadePool[1], vnoise2(p.xz.div(0.8).add(vec2(7.1, 2.9))).mul(0.7).add(vnoise2(p.xz.div(0.27).add(vec2(3.3, 9.6))).mul(0.3)))).mul(MEADOW.flowerShadePatch).mul(tuftSee).mul(float(1).sub(smoothstep(14, 34, dist)))

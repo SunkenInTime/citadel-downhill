@@ -306,6 +306,8 @@ export const MEADOW = {
    * Deep alpine forest emerald, trough -> lawn -> sunlit crest.
    */
   ground: [0x113425, 0x16452b, 0x245427] as const,
+  /** Crushed limestone and packed earth in the wheel tracks before a kicker. */
+  runIn: { light: [0x86734a, 0xe5c47c], shade: [0x353450, 0x8e83a0], recess: 0x090e20 } as const,
   /** Blade mid-body, trough -> lawn, and the lift a sunlit crest gives it. */
   body: [0x22623e, 0x549334] as const,
   bodyCrest: 0x94b341,
@@ -345,7 +347,7 @@ export const MEADOW = {
   /** Upper shells fade in over these camera distances (m): nearer, the hero leaves are the canopy. */
   /** A leaf tuft's height in one (pocket, crown) where the lens skims the sward and the tuft relief is eased out. */
   tuftSkimH: [0.82, 1.08] as const,
-  shellNear: [7, 18] as const,
+  shellNear: [5, 25] as const,
   /** The canopy height (0..1) the floor layer is at least coloured as near the lens. */
   shellNearFloorS: 0.16,
   /** Height (m) added far off to a shell layer in the canopy's own-shade test: the distant sward is one lit surface. */
@@ -723,8 +725,8 @@ export const MEADOW = {
    */
   heroBlades: 5,
   heroCount: 150_000,
-  heroPatch: 20,
-  heroAhead: 6,
+  heroPatch: 24,
+  heroAhead: 8,
   /** Mid sward: tufts of `tuftBlades` three-segment leaves. */
   tuftBlades: 4,
   bladeCount: 290_000,

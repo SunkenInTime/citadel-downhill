@@ -233,8 +233,7 @@ export class Meadow {
         let pxz: N = c.add(fmod(cell.sub(c).add(Lp.mul(0.5)), Lp)).sub(Lp.mul(0.5));
         const siteXZ = pxz;
         const edge = max(abs(pxz.x.sub(c.x)), abs(pxz.y.sub(c.y)));
-        // the hero patch thins smoothly from its heart, the others only at their rim
-        const baseFade: N = float(1).sub(smoothstep(Lp.mul(L.kind === 'hero' ? 0.3 : 0.42), Lp.mul(0.5), edge));
+        const baseFade: N = float(1).sub(smoothstep(Lp.mul(L.kind === 'hero' ? 0.22 : 0.42), Lp.mul(0.5), edge));
         let s3: N = float(0), fh1: N = float(0), fh2: N = float(0), fh3: N = float(0);
         if (flower) {
           s3 = hash(site.add(salt + 15731));
@@ -302,12 +301,21 @@ export class Meadow {
                 fade.assign(fade.mul(float(1).sub(smoothstep(MEADOW.bladeFade[0], MEADOW.bladeFade[1], camDist.add(depthJit.mul(MEADOW.bladeFadeJit))))));
               }
             }
+            // Dense foreground tufts used to sink in unison along a square
+            // centred ahead of the bike. Feather individual tufts over the
+            // full overlap with the mid field, anchored to their world site.
+            if (L.kind === 'hero') {
+              const patch = vnoise2(pxz.mul(0.38)).sub(0.5).mul(3.8);
+              const order = hash(fi.add(6931)).mul(7.2);
+              const dropout = smoothstep(4.4, 13.5, camDist.add(patch).sub(order));
+              fade.assign(sqrt(baseFade).mul(float(1).sub(dropout)));
+            }
             if (!far) fade.assign(fade.mul(smoothstep(0.5, 1.9, camDist)));
             if (flower) fade.assign(fade.mul(smoothstep(MEADOW.flowerLensClear[0], MEADOW.flowerLensClear[1], camDist)));
 
             If(fade.greaterThan(0.002), () => {
               const map = T.mapAt(pxz);
-              const grass = smoothstep(0.3, 0.7, map.x).mul(float(1).sub(map.w));
+              const grass = (flower ? smoothstep(0.46, 0.85, map.x) : smoothstep(0.04, 0.98, map.x)).mul(float(1).sub(map.w));
               If(grass.greaterThan(0.001), () => {
                 const h1 = flower ? fh1 : hash(fi.add(salt + 3));
                 const h2 = flower ? fh2 : hash(fi.add(salt + 7922));
@@ -572,7 +580,9 @@ export class Meadow {
                   if (farArgsNode && L.lodDist !== undefined) {
                     const slot = uint(0).toVar('slot');
                     const ok = float(1).toVar('slotOk');
-                    If(camDist.lessThan(L.lodDist), () => {
+                    // Stagger the segment handoff over six metres. The
+                    // immutable tuft index keeps the choice stable in motion.
+                    If(camDist.lessThan(hash(fi.add(salt + 6127)).mul(6).add(L.lodDist - 3)), () => {
                       const sN: N = (atomicAdd(argsNode.element(1), uint(1)) as N).toVar('sN');
                       slot.assign(sN);
                       If(sN.greaterThanEqual(uint(nearCap)), () => { ok.assign(0); });

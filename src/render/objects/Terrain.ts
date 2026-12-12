@@ -15,7 +15,7 @@ import {
 import { applyWorldAerial, hazeTransmit, hazeColor, endlessVeil } from '../tsl/aerial';
 import { skyColorClamped, farMeadowColor } from '../tsl/skyColor';
 import { stepAA } from '../tsl/ramp';
-import { vnoise2, hash21 } from '../tsl/noise';
+import { vnoise2, hash21, detailNoise } from '../tsl/noise';
 import { WALL_X } from '../../world/types';
 import { tweak } from '../../debug/tweak';
 import { TRAIL_SIZE, type TrailMap } from './TrailMap';
@@ -183,7 +183,10 @@ export class Terrain {
       const tone = meadowTone(p.xz);
       // Under the shell canopy this surface is its floor: forest-emerald dark, all but hidden.
       // Past the shells it is the canopy itself, as paint, lit by the same stands and swells.
-      const cover = bladeCover(p.xz);
+      // A cropped approach and the bank at a wall see sky between the
+      // short stems. Only darken the undergrowth where a canopy exists.
+      const turf = smoothstep(0.04, 0.98, mapV.x);
+      const cover = bladeCover(p.xz).mul(turf);
       const farK = smoothstep(60, 240, dist);
       // the painted canopy keeps the sward's grain: wind-combed strokes of tip light, and the dark
       // between stands at the same 1 m and 3 m scales the blades clump at. Each scale fades out
@@ -243,6 +246,24 @@ export class Terrain {
         const drift = driftRaw.mul(smoothstep(40, 90, dist)).mul(airK.mul(0.7).add(0.3)).mul(mapV.x);
         const dpv: N = driftPatch(p.xz, drift, dist, sk);
         grassCol.assign(mix(grassCol, driftColor(dist, sk, dpv.y).mul(fl), dpv.x.mul(vis)));
+      });
+      // R below one marks worn turf, ground under a deck or the hidden
+      // step up to the wall walk. Keep the latter dark inside embrasures.
+      If(mapV.x.lessThan(0.998).and(mapV.w.lessThan(0.99)), () => {
+        const level = float(1).sub(turf);
+        const soil = detailNoise(p.xz.mul(vec2(1.05, 0.54)));
+        const grit = detailNoise(vec2(p.x.mul(12).sub(p.z.mul(7)), p.z.mul(11).add(p.x.mul(6))));
+        const scratch = detailNoise(p.xz.mul(vec2(6.3, 1.81)).add(soil.mul(2)));
+        const tiny = float(1).sub(smoothstep(9, 44, dist));
+        const wear = soil.mul(0.4).add(scratch.mul(0.35)).add(grit.mul(0.25));
+        const chips = smoothstep(0.65, 0.89, grit).sub(smoothstep(0.7, 0.9, float(1).sub(grit)).mul(0.73));
+        const mottling = saturate(wear.add(chips.mul(0.46).mul(tiny)));
+        const path = MEADOW.runIn;
+        const bed = mix(mix(col(path.shade[0]), col(path.shade[1]), mottling),
+          mix(col(path.light[0]), col(path.light[1]), mottling), vis);
+        const recess = smoothstep(-0.15, 0.86, p.x.sub(wallXNode(p.z))).mul(level);
+        const exposed = smoothstep(0.26, 0.94, level.add(wear.sub(0.5).mul(0.48)));
+        grassCol.assign(mix(mix(grassCol, bed, exposed), col(path.recess), recess));
       });
       // stone causeway: the Citadel's limestone ramp
       const stone = mapV.w;

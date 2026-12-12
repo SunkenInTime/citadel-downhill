@@ -29,7 +29,7 @@ export function paintMap(course: Course, r0: number, r1: number, o: PaintOpts) {
       const k = hf.idx(c, r) * 4;
       const stone = o.stone(x, z);
       let grass = 1 - stone;
-      if (wall && x > wx - 0.5 && x < wx + WALL_THICK + 0.5) grass = 0;
+      if (wall && x > wx + 0.5 && x < wx + WALL_THICK + 0.5) grass = 0;
       // Fast path for far western ridges & cliff embankment where flower drifts & buttercup hints never read
       if (stone === 0 && (x < wx - 190 || x > wx + 6)) {
         m[k] = Math.round(grass * 255);
@@ -56,22 +56,34 @@ export function paintMap(course: Course, r0: number, r1: number, o: PaintOpts) {
   // reads as the way onto the kicker (feathered at its sides and its uphill end)
   for (const d of course.decks) {
     if (d.kind !== 'ramp') continue;
+    // Project each lattice point once into the deck frame. Rounding many
+    // half-metre samples onto a cell left stair steps on diagonal aprons.
     const apron = d.apron ?? 0, side = d.halfW + 1.5;
-    for (let f = -apron; f <= d.len; f += 0.5) {
-      const w = f >= 0 ? d.halfW : side;
-      for (let s = -w; s <= w; s += 0.5) {
-        const x = d.x + s * d.cos + -d.sin * f;
-        const z = d.z - s * d.sin + -d.cos * f;
-        const cc = Math.round(hf.xToCol(x)), rr = Math.round(hf.zToRow(z));
-        if (rr < r0 || rr >= r1) continue;
-        const k = hf.idx(cc, rr) * 4;
-        if (f >= 0) { m[k] = 0; m[k + 1] = 0; m[k + 2] = 0; continue; }
-        // apron: short turf (grass 0.15 at the toe, back to the meadow at the far end and the sides)
-        const keep = 1 - ss(apron * 0.55, apron, -f);
-        const crop = 1 - 0.85 * keep * (1 - ss(side - 2, side, Math.abs(s)));
+    const extent = Math.max(apron, d.len);
+    const dx = Math.abs(d.sin) * extent + Math.abs(d.cos) * side;
+    const dz = Math.abs(d.cos) * extent + Math.abs(d.sin) * side;
+    const left = Math.max(0, Math.ceil(hf.xToCol(d.x - dx)));
+    const right = Math.min(hf.nx - 1, Math.floor(hf.xToCol(d.x + dx)));
+    const first = Math.max(r0, Math.ceil(hf.zToRow(d.z + dz)));
+    const last = Math.min(r1 - 1, Math.floor(hf.zToRow(d.z - dz)));
+    for (let r = first; r <= last; r++) {
+      const z = hf.rowZ(r) - d.z;
+      for (let c = left; c <= right; c++) {
+        const x = hf.colX(c) - d.x;
+        const s = x * d.cos - z * d.sin;
+        const f = -x * d.sin - z * d.cos;
+        if (f < -apron || f > d.len || Math.abs(s) > side) continue;
+        const k = hf.idx(c, r) * 4;
+        const run = apron ? ss(-apron, -apron * 0.2, f) : ss(-0.01, 0.8, f);
+        const edge = vnoise(s * 0.69, f * 0.46, 23) - 0.5;
+        const width = d.halfW * (0.38 + 0.62 * run);
+        const track = ss(0.9, 0.12, Math.abs(Math.abs(s) - 0.85 + edge * 0.32));
+        const wear = run * (1 - ss(width * 0.46, width + 0.75, Math.abs(s) + edge * 1.3));
+        const crop = f >= 0 && Math.abs(s) <= d.halfW ? 0
+          : 1 - wear * (0.74 + 0.21 * track + edge * 0.1);
         m[k] = Math.min(m[k], Math.round(255 * crop));
         m[k + 1] = Math.round(m[k + 1] * crop * crop);
-        m[k + 2] = 0;
+        m[k + 2] = Math.round(m[k + 2] * crop);
       }
     }
   }
