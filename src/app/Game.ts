@@ -4,6 +4,11 @@ import { Vector3, Matrix4, Box3 } from 'three/webgpu';
 import { DT, PHYS, TITLE_VISTA, DRIFT, GRIND } from '../config/tuning';
 import { HUD_COLORS } from '../config/look';
 import { EventBus, type GameEvent } from '../core/events';
+import { ParkMenu } from '../ui/ParkMenu';
+import { buildPark, runLength, startAt, stations } from '../world/course/park';
+import { ParkItems } from '../render/ParkItems';
+import { bankLine } from '../sim/flow';
+import { resetItems, stepItems } from '../sim/parkItems';
 import { buildDescent } from '../world/course/descent';
 import { EndlessGenerator, endlessBaseY } from '../world/course/endless';
 import type { Course } from '../world/Course';
@@ -25,7 +30,7 @@ import { CITADEL_PLACEMENT } from '../config/look';
 import { setupShot } from '../debug/shots';
 import type { Perch } from '../render/objects/Birds';
 
-type State = 'boot' | 'title' | 'run' | 'results';
+type State = 'boot' | 'title' | 'run' | 'results' | 'stations';
 
 export class Game {
   readonly ev = new EventBus();
@@ -33,6 +38,9 @@ export class Game {
   readonly audio = new AudioEngine();
   view!: GameView;
   hud: Hud;
+  private parkMenu: ParkMenu;
+  private park?: Course;
+  private items?: ParkItems;
   state: State = 'boot';
   mode: GameMode = 'timeAttack';
   descent!: Course;
@@ -86,6 +94,16 @@ export class Game {
 
   constructor(readonly canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
     this.hud = new Hud(hudRoot, this.input);
+    this.parkMenu = new ParkMenu(hudRoot, () => this.rideStation(), () => this.toTitle(), () => this.browse());
+    addEventListener('keydown', (e) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (this.state === 'stations' && (e.code === 'Enter' || e.code === 'Space')) e.preventDefault();
+      if (this.state !== 'run' || this.mode !== 'park') return;
+      if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+        this.parkMenu.move(e.code === 'BracketLeft' ? -1 : 1);
+        this.rideStation();
+      }
+    });
     // Tab or ? brings the quick-controls strip back (or puts it away) at any point in a run
     addEventListener('keydown', (e) => {
       if (e.code === 'Enter' && this.state === 'title') e.preventDefault();
@@ -106,13 +124,21 @@ export class Game {
   async boot() {
     const t0 = performance.now();
     this.hud.setLoading('loading the mountain…');
+    const park = new URLSearchParams(location.search).get('park');
+    const linked = park !== null && !this.shot;
     const [course, loaded, pines] = await Promise.all([
-      new Promise<Course>((res) => setTimeout(() => res(buildDescent()), 0)),
+      new Promise<Course>((res) => setTimeout(() => res(linked ? buildPark() : buildDescent()), 0)),
       loadModels((d, n) => this.hud.setLoading(`loading the mountain… ${d}/${n}`)),
       loadPineImpostor(),
     ]);
     this.hud.setLoading('Lighting the valley…');
-    this.descent = this.course = course;
+    this.course = course;
+    if (linked) {
+      const index = Number(park) - 1;
+      if (Number.isInteger(index) && stations[index]) this.parkMenu.select(index);
+      this.park = course;
+      course.start = startAt(this.parkMenu.index);
+    } else this.descent = course;
     this.models = loaded.models;
     for (const id of ['gate', 'turretL', 'turretLB'] as const) {
       const g = this.models[id];
@@ -121,6 +147,11 @@ export class Game {
     telemetry.assetErrors = loaded.errors;
     this.view = new GameView(this.canvas);
     await this.view.init(course, this.models, pines);
+    if (linked) {
+      this.items = new ParkItems(course);
+      this.items.update(0, course.start.z);
+      this.view.scene.add(this.items.group);
+    }
     telemetry.backend = this.view.isWebGPU ? 'webgpu' : 'webgl2-fallback';
     const dev = (this.view.renderer.backend as unknown as { device?: GPUDevice }).device;
     dev?.addEventListener?.('uncapturederror', (e: Event) => {
@@ -143,7 +174,7 @@ export class Game {
     }
     this.last = performance.now();
     await this.warmUp(dev);
-    if (!this.shot) {
+    if (!this.shot && !linked) {
       this.hud.setLoading('Preparing the starting line…');
       this.stageTitle();
       await this.warmUp(dev);
@@ -153,6 +184,7 @@ export class Game {
     this.hud.onResult = (a) => this.onAction(a === 'again' ? 'confirm' : 'pause');
     this.hud.setLoading(null);
     telemetry.ready = true;
+    if (linked) this.browse();
     this.last = performance.now();
     this.view.renderer.setAnimationLoop(() => this.frame());
   }
@@ -193,9 +225,16 @@ export class Game {
 
   private onAction(a: string) {
     this.audio.start();
+    if (this.state === 'stations') {
+      if (a === 'pause') this.toTitle();
+      if (a === 'up' || a === 'down') this.parkMenu.move(a === 'up' ? -1 : 1);
+      if (a === 'left' || a === 'right') this.parkMenu.move(a === 'left' ? -10 : 10);
+      if (a === 'confirm' || a === 'light' || a === 'restart') this.rideStation();
+      return;
+    }
     if (this.state === 'title') {
       if (this.hud.guideOpen) {
-        if (a === 'pause' || a === 'confirm') this.hud.toggleGuide();
+        if (a === 'pause' || a === 'confirm' || a === 'light') this.hud.toggleGuide();
         return;
       }
       if (a === 'up' || a === 'down') { this.hud.moveSelection(a === 'up' ? -1 : 1); this.audio.ui('hover'); }
@@ -212,21 +251,55 @@ export class Game {
       if (a === 'restart') this.restart();
       if (a === 'camera') { this.classic = !this.classic; this.saveData.settings.classicCam = this.classic; writeSave(this.saveData); }
       if (a === 'hud') this.hud.toggle();
-      if (a === 'pause') this.toTitle();
-      if (a === 'backToGate') this.backToGate();
+      if (this.mode === 'park' && (a === 'pause' || a === 'backToGate')) this.browse();
+      else if (a === 'pause') this.toTitle();
+      else if (a === 'backToGate') this.backToGate();
     }
   }
 
+  private browse(summary?: RiderState) {
+    this.state = 'stations';
+    telemetry.state = 'stations';
+    this.hud.showTitle(false);
+    this.hud.setPrompt(null);
+    this.hud.touch.setLive(false);
+    this.parkMenu.open(summary);
+  }
+
+  private rideStation() {
+    if (!this.park) {
+      this.park = buildPark();
+      this.items = new ParkItems(this.park);
+    }
+    if (this.course !== this.park) {
+      this.course = this.park;
+      this.view.setCourse(this.course);
+      this.view.scene.add(this.items!.group);
+      this.rebakeCitadel();
+    }
+    this.course.start = startAt(this.parkMenu.index);
+    this.beginRun('park');
+  }
+
   private toTitle() {
+    this.parkMenu.hide();
+    if (this.items) this.view.scene.remove(this.items.group);
+    const url = new URL(location.href);
+    if (url.searchParams.has('park')) {
+      url.searchParams.delete('park');
+      history.replaceState(null, '', url);
+    }
     this.state = 'title';
     telemetry.state = 'title';
     this.hud.showTitle(true);
     // the title card is always staged on the Descent
     if (this.course !== this.descent) {
+      this.descent ??= buildDescent();
       this.course = this.descent;
       this.view.setCourse(this.course);
       this.rebakeCitadel();
     }
+    this.mode = 'timeAttack';
     this.newRun(this.mode, true);
     this.stageTitle();
   }
@@ -248,6 +321,7 @@ export class Game {
   }
 
   beginRun(m: ModeId) {
+    if (m === 'park' && this.state === 'title') { this.browse(); return; }
     this.audio.start();
     // the run-start whoosh (title or results -> the start line); R's restart plays its own
     this.audio.ui('transition');
@@ -272,7 +346,7 @@ export class Game {
     this.hud.showTitle(false);
     this.hud.setClockVisible(true);
     this.hud.showKeys();
-    if (this.firstRun && this.mode !== 'endless') {
+    if (this.firstRun && this.mode !== 'endless' && m !== 'park') {
       this.view.director.startOpening(this.course, new Vector3(this.s.x, this.s.y, this.s.z));
     } else {
       this.view.director.opening = 1;
@@ -288,13 +362,23 @@ export class Game {
     const sn = c.hf.sample(c.start.x, c.start.z, { h: 0, nx: 0, ny: 1, nz: 0 });
     this.s.nx = sn.nx; this.s.ny = sn.ny; this.s.nz = sn.nz;
     this.s.glideCharge = 1.6;
+    if (m === 'park') {
+      this.input.clearEdges();
+      this.s.zone = c.zoneAt(c.start.z);
+      this.s.speed = 17;
+      this.s.vz = -17;
+      resetItems(c);
+      this.items!.update(0, this.s.z, this.s.collectedRings);
+      snapshot(this.s, this.drawSnap);
+      this.parkMenu.start();
+    }
     this.ctx = createSimContext(c, this.ev, m);
     this.ctx.pure = this.saveData.settings.pure;
     snapshot(this.s, this.prevSnap);
     snapshot(this.s, this.curSnap);
     this.acc = 0;
     this.ghostRec = new GhostTrack();
-    this.ghostPB = m === 'endless' ? null : GhostTrack.parse(this.saveData.ghost);
+    this.ghostPB = m === 'endless' || m === 'park' ? null : GhostTrack.parse(this.saveData.ghost);
     this.view?.ghost.setTrack(this.ghostPB);
     this.view?.particles.clear();
     this.view?.windfx.reset();
@@ -544,9 +628,13 @@ export class Game {
           snapshot(this.s, this.prevSnap);
           this.prevVy = this.s.vy;
           step(this.s, this.inp, this.ctx, DT);
+          if (this.mode === 'park') {
+            stepItems(this.course, this.s, DT, this.parkMenu.feedback, this.ev);
+            this.parkMenu.tick(this.s, DT);
+          }
           this.vAccel = this.vAccel * 0.8 + ((this.s.vy - this.prevVy) / DT) * 0.2;
           snapshot(this.s, this.curSnap);
-          if (this.mode !== 'endless') this.ghostRec.record(this.s.runTime, this.s.x, this.s.y, this.s.z, this.s.heading, DT);
+          if (this.mode !== 'endless' && this.mode !== 'park') this.ghostRec.record(this.s.runTime, this.s.x, this.s.y, this.s.z, this.s.heading, DT);
         } else if (this.s.finished) {
           // coast through the Gatehouse
           snapshot(this.s, this.prevSnap);
@@ -557,8 +645,19 @@ export class Game {
         this.acc -= DT;
         ticks++;
         telemetry.ticks++;
+        // Stop on the crossing tick even when the renderer is catching up several ticks at once.
+        if (this.mode === 'park' && this.course.start.z - this.s.z >= runLength) {
+          bankLine(this.s, this.ev);
+          this.acc = 0;
+          this.browse(this.s);
+          break;
+        }
       }
       telemetry.simTickMs = ticks ? +((performance.now() - tStart) / ticks).toFixed(3) : telemetry.simTickMs;
+      if (this.mode === 'park') {
+        this.items!.update(this.s.runTime, this.s.z, this.s.collectedRings);
+        this.parkMenu.update(this.course.start.z - this.s.z);
+      }
       this.course.stream?.(this.s.z);
       // endless: the Citadel hangs on the horizon at 0.985x, gently following the curved valley axis
       if (this.course.kind === 'endless') {
@@ -574,7 +673,7 @@ export class Game {
       // control prompts: pedal first (nothing moves the bike for you), then Heavy if unused
       this.promptT += dt;
       const pedalHint = !this.usedPedal && this.s.speed < 3 && this.promptT > 1.2;
-      const heavyHint = this.usedPedal && !this.usedHeavy && this.promptT > 6 && this.promptT < 16 && this.mode !== 'endless';
+      const heavyHint = this.mode !== 'park' && this.usedPedal && !this.usedHeavy && this.promptT > 6 && this.promptT < 16 && this.mode !== 'endless';
       this.hud.setPrompt(pedalHint ? 'hold w to pedal' : heavyHint ? 'hold shift' : null);
     }
 
@@ -623,8 +722,8 @@ export class Game {
       }, this.state === 'run' ? this.rideFrame() : undefined);
       this.hud.inputViz.update(this.input.readPad());
       this.audio.update({
-        speed: s.speed, grounded, slide: s.slide, pedaling: s.pedaling, mode: s.mode, flow: s.flow, tier: s.tier,
-        capeFlutter: s.speed, shadowed: s.shadowed, boost: s.boostT, gliding: s.gliding, still: s.stillness > 0,
+        speed: this.state === 'stations' ? 0 : s.speed, grounded, slide: s.slide, pedaling: s.pedaling, mode: s.mode, flow: s.flow, tier: s.tier,
+        capeFlutter: this.state === 'stations' ? 0 : s.speed, shadowed: s.shadowed, boost: s.boostT, gliding: s.gliding, still: s.stillness > 0,
         // the slide's skid layer, and a lighter rear-brake skid while braking hard at speed
         drift: s.drifting ? Math.min(1, Math.abs(s.driftAngle) / DRIFT.angleMax) : s.braking && grounded && s.speed > 4 ? 0.3 * Math.min(1, s.speed / 16) : 0,
         stone: s.stone,

@@ -1,0 +1,71 @@
+import { mulberry32 } from '../../core/rng';
+import { Course } from '../Course';
+import { Heightfield } from '../Heightfield';
+import { escarpment, fortressWall, type LevelCtx } from '../modules';
+import { paintMap } from '../paint';
+import { TerrainComposer, TerrainProfile, TrackSpine, type TrackRecipe } from '../spline';
+import { band } from '../stamps';
+import { bakeSunCeiling } from '../sunCeiling';
+import { DESCENT_RECIPE } from './descent';
+import { terrainStations } from './parkTerrain';
+import { stoneStations } from './parkStone';
+import { itemStations } from './parkItems';
+
+export interface Station {
+  name: string;
+  hint: string;
+  build(ctx: LevelCtx, x: number, z: number): void;
+}
+
+export const stations = [...terrainStations, ...stoneStations, ...itemStations];
+export const runLength = 410;
+export const startAt = (i: number) => ({ x: -144 + (i % 5) * 40, z: -20 - Math.floor(i / 5) * 500, heading: 0 });
+
+export function buildPark() {
+  const hf = new Heightfield(641, 3801, 1, -420, 200);
+  const c = new Course('descent', hf);
+  const recipe: TrackRecipe = {
+    ...DESCENT_RECIPE, name: 'Playground', elevation: { y0: 300, grade: 0.085 },
+    line: { x: -64, clamp: [-165, 28] }, crossSlope: 0, valleyGrade: 0,
+    ridge: { ...DESCENT_RECIPE.ridge, x: -260 },
+    wall: { ...DESCENT_RECIPE.wall, spans: [[144, -3240]] },
+  };
+  const spine = new TrackSpine(recipe);
+  const ground = new TerrainComposer(new TerrainProfile(spine), hf);
+  c.boundsX = [-195, 90];
+  c.spine = spine;
+  c.wallBase = spine.y;
+  c.placeHeight = ground.height;
+  c.lineX = spine.x;
+  c.zones = ['Earthworks', 'High country', 'Stoneworks', 'Ramparts', 'Relics', 'Trials'].map((name, i) =>
+    ({ name, z0: i ? -500 * i : 400, z1: i === 5 ? -9999 : -500 * (i + 1) }));
+  let chain = 0;
+  const ctx: LevelCtx = { c, ground, spine, rnd: mulberry32(7), difficulty: 0, chain: () => chain++ };
+  stations.forEach((station, i) => {
+    const { x, z } = startAt(i);
+    // A berm can weave its spine. Give each lane its own so the next builder always starts straight.
+    const lane = new TrackSpine({ ...recipe, line: { ...recipe.line, x } });
+    const first = ground.stamps.length;
+    station.build({ ...ctx, spine: lane, rnd: mulberry32(71 + i) }, x, z);
+    // A jump's landing cut can be wider than its lip. Feather it before the neighbouring run.
+    for (const stamp of ground.stamps.slice(first)) {
+      const fn = stamp.fn;
+      stamp.x0 = Math.max(stamp.x0, x - 20);
+      stamp.x1 = Math.min(stamp.x1, x + 20);
+      stamp.fn = (u, v, h) => h + band(u - x, 15, 5) * (fn(u, v, h) - h);
+    }
+  });
+  ctx.wallClear = [[-1490, -1940]];
+  fortressWall(ctx, { turretEvery: 6 });
+  escarpment(ctx, 120, -3700);
+  ground.rasterise(0, hf.nz);
+  c.placeHeight = null;
+  c.reindex();
+  paintMap(c, 0, hf.nz, {
+    lineX: c.lineX, meanGrade: 0.085,
+    // A paired stone stripe across each run-out marks the timing line.
+    stone: (x, z) => x >= -163 && x < 30 && z >= -2950 && z < 0 && Math.abs(((-z) % 500) - (20 + runLength)) === 2 ? 1 : 0,
+  });
+  bakeSunCeiling(c, c.casters, 0, hf.nz);
+  return c;
+}

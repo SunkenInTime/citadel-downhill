@@ -20,7 +20,8 @@ export const KEYS = {
   camera: ['KeyC'],
   hud: ['KeyH'],
   pause: ['Escape'],
-  confirm: ['Enter', 'Space'],
+  // The light action also accepts menus. Binding Space twice would accept two screens.
+  confirm: ['Enter'],
 } as const;
 
 export type Action = keyof typeof KEYS;
