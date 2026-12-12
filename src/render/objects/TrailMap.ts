@@ -83,12 +83,15 @@ export class TrailMap {
       const reach = mix(float(MEADOW.trailShoulder * 0.55), float(MEADOW.trailShoulder), clamp(power, 0, 1));
       // the tyre presses hardest on its centre line and the mark falls away to its edges, so the
       // grass springs back from the edges inward and the crease narrows as it ages
-      const core = pow(float(1).sub(smoothstep(0, MEADOW.trailCore, d)), 0.7);
+      const core = pow(max(float(1).sub(smoothstep(0, MEADOW.trailCore, d)), 1e-5), 0.7);
       const shoulder = float(1).sub(smoothstep(MEADOW.trailCore, reach, d));
       const stamp = max(core, shoulder.mul(SHOULDER)).mul(clamp(power.mul(1.6), 0, 1));
-      const along = select(length(ab).greaterThan(1e-4), normalize(ab), vec2(0, -1));
+      const abLen = length(ab);
+      const along = select(abLen.greaterThan(1e-4), ab.div(max(abLen, 1e-4)), vec2(0, -1));
       const outward = off.div(max(d, 1e-4));
-      const push = normalize(mix(along, outward, smoothstep(MEADOW.trailCore * 0.35, MEADOW.trailCore * 1.3, d)));
+      const pushRaw = mix(along, outward, smoothstep(MEADOW.trailCore * 0.35, MEADOW.trailCore * 1.3, d));
+      const pushLen = length(pushRaw);
+      const push = select(pushLen.greaterThan(1e-4), pushRaw.div(max(pushLen, 1e-4)), along);
       // landing: a disc of grass thrown flat, radially out from the impact
       const lo: N = w.sub(u.land);
       const ld = length(lo);

@@ -367,7 +367,8 @@ export class Meadow {
                   const cap = riderCapsule(pxz);
                   const push = meadowFrame.riderPush.mul(float(1).sub(meadowUniforms.riderAir));
                   const wake = float(1).sub(smoothstep(0.1, mix(float(0.75), float(1.35), saturate(push)), cap.dist)).mul(push);
-                  const wakeDir = normalize(cap.dir.sub(meadowUniforms.riderFwd.mul(0.45)));
+                  const wakeRaw = cap.dir.sub(meadowUniforms.riderFwd.mul(0.45));
+                  const wakeDir = wakeRaw.div(max(length(wakeRaw), 1e-4));
                   const laid = furrow.mul(mix(float(0.35), float(1), pocket));
                   let pushVec: N = trPush.mul(laid.mul(2.2).add(part.mul(0.85).mul(select(h5.greaterThan(MEADOW.shoulderInward), float(-0.9), float(1)))).add(landed.mul(1.3))).add(wakeDir.mul(wake.mul(1.1)));
                   const flat = saturate(furrow.add(landed.mul(0.7)).add(wake.mul(0.3)));
@@ -441,7 +442,8 @@ export class Meadow {
                 const cap = riderCapsule(pxz);
                 const push = meadowFrame.riderPush.mul(float(1).sub(meadowUniforms.riderAir));
                 const wake = float(1).sub(smoothstep(0.1, mix(float(0.75), float(1.35), saturate(push)), cap.dist)).mul(push);
-                const wakeDir = normalize(cap.dir.sub(meadowUniforms.riderFwd.mul(0.45)));
+                const wakeRaw = cap.dir.sub(meadowUniforms.riderFwd.mul(0.45));
+                const wakeDir = wakeRaw.div(max(length(wakeRaw), 1e-4));
                 const laid = furrow.mul(mix(float(0.35), float(1), pocket));
                 const pushVec = trPush.mul(laid.mul(2.2).add(part.mul(0.85).mul(select(h5.greaterThan(MEADOW.shoulderInward), float(-0.9), float(1)))).add(landed.mul(1.3))).add(wakeDir.mul(wake.mul(1.1))).toVar();
                 const flat = saturate(furrow.add(landed.mul(0.7)).add(wake.mul(0.3)));
@@ -653,7 +655,7 @@ export class Meadow {
     const la: N = B.z.add(splay);
     const cl = cos(la), sl = sin(la);
     const leanDir = vec2(WIND_DIR.x.mul(cl).sub(WIND_DIR.y.mul(sl)), WIND_DIR.x.mul(sl).add(WIND_DIR.y.mul(cl)));
-    const bendV: N = leanDir.mul(B.w.mul(mix(float(MEADOW.fanBend[0]), float(MEADOW.fanBend[1]), pow(b1, 1.6)))).add(B.xy);
+    const bendV: N = leanDir.mul(B.w.mul(mix(float(MEADOW.fanBend[0]), float(MEADOW.fanBend[1]), pow(max(b1, 1e-5), 1.6)))).add(B.xy);
     // (a far tussock stands nearly upright: splayed as wide as a near tuft, each one drew a little crown on the slope)
     const bendLen = length(bendV);
     const bm = min(bendLen, 1.5).mul(ridge ? MEADOW.ridgeBend : 1);
@@ -683,7 +685,8 @@ export class Meadow {
     const camSide = vec2(dc.y.negate(), dc.x);
     const jit = b1.sub(0.5).mul(0.9);
     const cj = cos(jit), sj = sin(jit);
-    const ax0 = normalize(mix(perp, camSide.mul(sign(dot(perp, camSide)).add(0.001)), 0.55));
+    const ax0Raw = mix(perp, camSide.mul(sign(dot(perp, camSide)).add(0.001)), 0.55);
+    const ax0 = ax0Raw.div(max(length(ax0Raw), 1e-4));
     const ax = vec2(ax0.x.mul(cj).sub(ax0.y.mul(sj)), ax0.x.mul(sj).add(ax0.y.mul(cj)));
     const ax3 = vec3(ax.x, 0, ax.y);
     // needle taper; a leaf keeps to about half a pixel as it recedes, so the far sward is strokes, not shimmer
@@ -692,14 +695,19 @@ export class Meadow {
     const halfW: N = max(C.z.mul(wLeaf), camD.mul(meadowFrame.pxAngle).mul(ridge ? MEADOW.ridgeMinPx : far ? 0.7 : 0.45)).mul(smoothstep(0, 0.02, tuftH));
     // (and tips of different cuts: some needle-fine, some broad almost to the end)
     // For segs===1 (ridge), t===0 has u===1 -> prof===0.85, and t===1 has side===0 -> skips pow() on all ridge verts
-    const prof = L.segs === 1 ? float(0.85) : pow(u, mix(float(MEADOW.fanTip[0]), float(MEADOW.fanTip[1]), b3)).mul(t.mul(0.5).add(0.85));
+    const prof = L.segs === 1 ? float(0.85) : pow(max(u, 1e-5), mix(float(MEADOW.fanTip[0]), float(MEADOW.fanTip[1]), b3)).mul(t.mul(0.5).add(0.85));
     const wpos = spine.add(ax3.mul(side.mul(halfW).mul(prof)));
     m.positionNode = wpos;
 
     // rounded cross-section: the two halves' normals turned +-bladeRound about the spine
-    const tan3 = normalize(bd3.mul(dz.x).add(vec3(0, dz.y, 0)).add(vec3(0, 1e-4, 0)));
-    let nf: N = normalize(cross(ax3, tan3));
-    const toEye = far ? camToRoot.div(max(camD, 0.001)) : normalize(cameraPosition.sub(wpos));
+    // Guard cross(ax3, tan3) for blades laid flat into XZ by tyre furrow/wake (avoids normalize(0)=NaN on Metal).
+    const tanRaw = bd3.mul(dz.x).add(vec3(0, dz.y, 0)).add(vec3(0, 1e-4, 0));
+    const tan3 = tanRaw.div(max(length(tanRaw), 1e-4));
+    const nfRaw = cross(ax3, tan3);
+    const nfLen = length(nfRaw);
+    let nf: N = select(nfLen.greaterThan(1e-4), nfRaw.div(max(nfLen, 1e-4)), vec3(0, 1, 0));
+    const camToW = cameraPosition.sub(wpos);
+    const toEye = far ? camToRoot.div(max(camD, 0.001)) : camToW.div(max(length(camToW), 1e-4));
     nf = nf.mul(sign(dot(nf, toEye)).add(0.001));
     const rr = (MEADOW.bladeRound * Math.PI) / 180;
     const cosRR = Math.cos(rr), sinRR = Math.sin(rr);
@@ -731,11 +739,11 @@ export class Meadow {
         const tuftLit = mix(float(MEADOW.tuftShade[0]), float(MEADOW.tuftShade[1]), smoothstep(-0.25, 0.75, dot(tuftN, sunDirNode)));
         const tone: N = D.xyz;
         const clump = vec4(F.x, 0, F.y, 0);
-        let c: N = canopyAt(s.mul(MEADOW.leafTop), tone).mul(D.w).mul(mix(float(lv[0]), float(lv[1]), pow(b3, 1.3)));
+        let c: N = canopyAt(s.mul(MEADOW.leafTop), tone).mul(D.w).mul(mix(float(lv[0]), float(lv[1]), pow(max(b3, 1e-5), 1.3)));
         if (!far) c = c.mul(mix(float(MEADOW.tuftFlank[0]), float(MEADOW.tuftFlank[1]), smoothstep(-0.7, 0.7, dot(bd, SUN_XZ_N))));
         if (!far) c = mix(c, col(MEADOW.glint), step(float(1 - MEADOW.glintShare), hash(fi.mul(7).add(bid).add(L.salt + 99013))).mul(smoothstep(0.3, 0.9, t)).mul(MEADOW.glintAmt));
         if (ridge) c = mix(c.mul(MEADOW.ridgeBody), col(MEADOW.ridgeTip), smoothstep(0.5, 0.95, t).mul(MEADOW.ridgeTipAmt));
-        c = c.mul(domeLight(clump, pow(s, 1.3))).mul(face).mul(tuftLit);
+        c = c.mul(domeLight(clump, pow(max(s, 1e-5), 1.3))).mul(face).mul(tuftLit);
         if (!ridge) c = c.mul(mix(mix(vec3(...MEADOW.nearBodyTint).mul(mix(float(MEADOW.nearBodyClose), float(nearBodyVal), smoothstep(MEADOW.nearBodyCloseAt[0], MEADOW.nearBodyCloseAt[1], camD))), mix(vec3(1, 1, 1), vec3(...MEADOW.nearBodyTint), 0.6).mul(nearTipVal), smoothstep(MEADOW.nearBodyTip[0], MEADOW.nearBodyTip[1], s)), vec3(1, 1, 1), smoothstep(nb0, nb1, camD)));
         const up = smoothstep(0.5, 1.0, s);
         c = mix(c, col(MEADOW.driftGlow), D.z.mul(up).mul(far ? MEADOW.leafGlow * 0.6 : MEADOW.leafGlow));
@@ -796,17 +804,22 @@ export class Meadow {
     const dc: N = C.xy;
     // head tilted 55% toward the camera
     const up = vec3(0, 1, 0);
-    const toC = normalize(vec3(dc.x, 0.0, dc.y));
+    const toCRaw = vec3(dc.x, 0.0, dc.y);
+    const toC = toCRaw.div(max(length(toCRaw), 1e-4));
     // heads face mostly up, some tipped toward the lens: broad low marks, not a field of discs
     // a single head lies mostly face-up; a knot is a clump of heads on stems of different heights,
     // so from the side it has height: it turns to the lens (laid flat on the canopy, the knots and
     // patches of a skimmed slope squashed into parallel streaks)
     // (each tipped its own way, not all toward the lens: the same flat oval repeated at one angle read as stamped discs)
     const ta = hash(fiF.add(523)).mul(6.283);
-    const tiltDir = normalize(toC.add(vec3(cos(ta), 0, sin(ta)).mul(MEADOW.flowerTiltSpread)));
-    const nrm = normalize(mix(up, tiltDir, mix(mix(float(MEADOW.flowerTiltMin), float(MEADOW.flowerTilt), pow(hash(fiF.add(911)), MEADOW.flowerTiltSkew)), mix(float(0.3), float(1.9), hash(fiF.add(733))).mul(MEADOW.cushionTilt), cushion)));
-    const ax1 = normalize(vec3(dc.y.negate(), 0, dc.x));
-    const ax2 = normalize(nrm.cross(ax1));
+    const tiltRaw = toC.add(vec3(cos(ta), 0, sin(ta)).mul(MEADOW.flowerTiltSpread));
+    const tiltDir = tiltRaw.div(max(length(tiltRaw), 1e-4));
+    const nrmRaw = mix(up, tiltDir, mix(mix(float(MEADOW.flowerTiltMin), float(MEADOW.flowerTilt), pow(max(hash(fiF.add(911)), 1e-5), MEADOW.flowerTiltSkew)), mix(float(0.3), float(1.9), hash(fiF.add(733))).mul(MEADOW.cushionTilt), cushion));
+    const nrm = nrmRaw.div(max(length(nrmRaw), 1e-4));
+    const ax1Raw = vec3(dc.y.negate(), 0, dc.x);
+    const ax1 = ax1Raw.div(max(length(ax1Raw), 1e-4));
+    const ax2Raw = nrm.cross(ax1);
+    const ax2 = ax2Raw.div(max(length(ax2Raw), 1e-4));
     const wpos = head.add(ax1.mul(uvA.x).add(ax2.mul(uvA.y)).mul(width));
     m.positionNode = wpos;
     // a soft golden eye near the lens, petals paling to the rim (resolved per pixel)
