@@ -2,6 +2,8 @@
 import './hud.css';
 import type { GameEvent } from '../core/events';
 import { InputViz } from './InputViz';
+import { TouchControls } from './TouchControls';
+import type { Input } from '../input/Input';
 
 export type ModeId = 'timeAttack' | 'flowScore' | 'endless';
 const MODE_LABELS: [ModeId, string][] = [
@@ -30,15 +32,17 @@ const caps = (list: Cap[]) => list.map(cap).join('');
 /** Title card rows: keyboard caps, pad caps, what it does, and the small print. */
 // Two hands: the left rides (W A S D, Shift, Space), the right throws the tricks (the mouse
 // buttons, no pointer lock, or J / K). E / F still work, unlisted.
-const CONTROLS: { k: Cap[]; p: Cap[]; what: string; sub?: string }[] = [
-  { k: ['k:W', '/', 'k:S'], p: ['t:RT', '/', 't:LT'], what: 'pedal / brake', sub: 'on grass and stone · air: tilt nose down / up' },
-  { k: ['k:A', 'k:D'], p: ['t:LS', 't:RS'], what: 'steer, carve & whip', sub: 'steer & carve · air whip · rail: carve across & slide, let go to snap boost<br>hold one side to ride off the edge · hold a whip to land crooked into a slide' },
-  { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], what: 'power-slide', sub: 'let go of S for a boost · S in the air: refuse a rail' },
-  { k: ['k:Space'], p: ['p:A'], what: 'hop & tyre tap', sub: 'hop · tap over stone to bounce · rail + A/D: transfer across twin walls<br>tap pops · hold charges' },
-  { k: ['k:Shift'], p: ['t:LB'], what: 'crouch, pump & scrub', sub: 'pump: hold going down bumps, let go going up<br>hold + A/D over a lip to scrub low · dive in air' },
-  { k: ['k:LMB', '/', 'k:J'], p: ['p:X'], what: 'bike trick', sub: 'air + A/D barspin · W tailwhip · S tabletop · alone x-up<br>ground and rail: manual' },
-  { k: ['k:RMB', '/', 'k:K'], p: ['p:Y'], what: 'spin, flip & transfer', sub: 'air + A/D tap 180 revert, hold 360+ · S backflip · W frontflip<br>rail + A/D: transfer across twin walls' },
+const CONTROLS: { k: Cap[]; p: Cap[]; t: Cap[]; what: string; sub?: string }[] = [
+  { k: ['k:W', '/', 'k:S'], p: ['t:RT', '/', 't:LT'], t: ['k:Stick ↑ ↓'], what: 'pedal / brake', sub: 'on grass and stone · air: tilt nose down / up' },
+  { k: ['k:A', 'k:D'], p: ['t:LS', 't:RS'], t: ['k:Stick ← →'], what: 'steer, carve & whip', sub: 'steer & carve · air whip · rail: carve across & slide, let go to snap boost<br>hold one side to ride off the edge · hold a whip to land crooked into a slide' },
+  { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], t: ['k:Stick ↙ ↘'], what: 'power-slide', sub: 'let go of S for a boost · S in the air: refuse a rail' },
+  { k: ['k:Space'], p: ['p:A'], t: ['k:Hop'], what: 'hop & tyre tap', sub: 'hop · tap over stone to bounce · rail + A/D: transfer across twin walls<br>tap pops · hold charges' },
+  { k: ['k:Shift'], p: ['t:LB'], t: ['k:Pump'], what: 'crouch, pump & scrub', sub: 'pump: hold going down bumps, let go going up<br>hold + A/D over a lip to scrub low · dive in air' },
+  { k: ['k:LMB', '/', 'k:J'], p: ['p:X'], t: ['k:Trick'], what: 'bike trick', sub: 'air + A/D barspin · W tailwhip · S tabletop · alone x-up<br>ground and rail: manual' },
+  { k: ['k:RMB', '/', 'k:K'], p: ['p:Y'], t: ['k:Spin'], what: 'spin, flip & transfer', sub: 'air + A/D tap 180 revert, hold 360+ · S backflip · W frontflip<br>rail + A/D: transfer across twin walls' },
 ];
+/** The small print names keys; on a touch screen the same directions are the stick's. */
+const touchSub = (s: string) => s.replace(/A\/D/g, '← →').replace(/\bW\b/g, '↑').replace(/\bS\b/g, '↓');
 const UTILITY: [Cap, string][] = [['k:C', 'camera'], ['k:R', 'restart'], ['k:H', 'hide hud'], ['k:Tab', 'controls']];
 
 /** The run-start strip: the eight things a new rider needs, one line. */
@@ -53,12 +57,15 @@ const STRIP_PAD: [Cap[], string][] = [
 
 /** Prompts that, while the strip is up, light the strip's own key instead. */
 const PROMPT_CUE: Record<string, string> = { 'hold w to pedal': 'pedal', 'hold shift': 'pump' };
+/** The same nudges for a rider on the touch controls. */
+const PROMPT_TOUCH: Record<string, string> = { 'hold w to pedal': 'push the stick up to pedal', 'hold shift': 'hold pump down the dips' };
 
 /** Seconds the run-start strip stays up at the least, and how long the rider must be moving. */
 const KEYS_MIN = 7;
 
 /** What a rail is for: shown under the rail chip on the first few grinds. */
-const RAIL_HINT: Record<'k' | 'p', [Cap[], string][]> = {
+const RAIL_HINT: Record<'k' | 'p' | 't', [Cap[], string][]> = {
+  t: [[['k:Stick ← →'], 'carve & slide'], [['k:Hop'], 'hop'], [['k:Spin'], 'transfer']],
   k: [[['k:A', 'k:D'], 'carve & slide'], [['k:Space'], 'hop'], [['k:RMB'], 'transfer']],
   p: [[['t:LS'], 'carve & slide'], [['p:A'], 'hop'], [['p:Y'], 'transfer']],
 };
@@ -160,22 +167,27 @@ export class Hud {
   private barEl: HTMLElement | null = null;
   // the rail
   private grinds = 0;
-  private railPad = false;
+  private railKind = '';
   /** The rail hint is on screen: the one-line nudge keeps out of its way. */
   private railUp = false;
   selected = 0;
   /** Where moment callouts sit (screen fraction), set each frame from the rider's projected position. */
   readonly anchor = { x: 0.5, y: 0.72 };
   onStart: ((m: ModeId) => void) | null = null;
+  /** The results card's buttons: ride again, or back to the modes. */
+  onResult: ((a: 'again' | 'modes') => void) | null = null;
   visible = true;
+  /** Thumb stick and buttons, for a rider with no keys. */
+  readonly touch: TouchControls;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, input: Input) {
     this.root = root;
     const rows = CONTROLS.map((c) => `
       <div class="cc-row">
         <span class="cc-k">${caps(c.k)}</span>
         <span class="cc-p">${caps(c.p)}</span>
-        <span class="cc-what">${c.what}${c.sub ? `<small>${c.sub}</small>` : ''}</span>
+        <span class="cc-t">${caps(c.t)}</span>
+        <span class="cc-what">${c.what}${c.sub ? `<small class="cc-keys">${c.sub}</small><small class="cc-touch">${touchSub(c.sub)}</small>` : ''}</span>
       </div>`).join('');
     root.innerHTML = `
       <div class="hud-run">
@@ -195,14 +207,14 @@ export class Hud {
           <div class="modes"></div>
         </div>
         <div class="title-hint">
-          <span><kbd>↑ ↓</kbd> Choose</span>
+          <span class="th-choose"><kbd>↑ ↓</kbd> Choose</span>
           <button class="start"><kbd>Enter</kbd> Ride</button>
           <button class="help"><kbd>Tab</kbd> Controls</button>
         </div>
         <div class="guide" hidden>
           <div class="controls-card">
             <div class="cc-head"><span>Controls</span><button class="close" aria-label="Close controls">×</button></div>
-            <div class="cc-row cc-legend"><span>Keyboard</span><span class="cc-p">Pad</span><span>Action</span></div>
+            <div class="cc-row cc-legend"><span class="cc-k">Keyboard</span><span class="cc-p">Pad</span><span class="cc-t">Touch</span><span>Action</span></div>
             ${rows}
             <div class="cc-util">${UTILITY.map(([k, w]) => `<span>${cap(k)}${w}</span>`).join('')}</div>
           </div>
@@ -227,9 +239,16 @@ export class Hud {
     this.railHint = q('.tk-rail');
     this.wipe = q('.hud-wipe');
     this.inputViz = new InputViz(q('.hud-inputviz'));
+    this.touch = new TouchControls(this.run, input);
+    this.touch.onMode = () => this.touchChanged();
+
     this.title = q('.screen.title');
     this.results = q('.screen.results');
     this.loading = q('.loading');
+    this.results.addEventListener('click', (e) => {
+      const a = (e.target as Element).closest<HTMLElement>('[data-res]')?.dataset.res;
+      if (a) this.onResult?.(a as 'again' | 'modes');
+    });
     q('.help').onclick = q('.close').onclick = () => this.toggleGuide();
     q('.start').onclick = () => this.onStart?.(this.selectedMode);
     const modes = q('.modes');
@@ -246,13 +265,24 @@ export class Hud {
     });
     this.refreshModes();
     this.renderStrip(false);
-    this.renderRailHint(false);
+    this.renderRailHint();
+    this.root.classList.toggle('touch', this.touch.on);
     this.run.style.opacity = '0';
   }
 
-  private renderRailHint(pad: boolean) {
-    this.railPad = pad;
-    this.railHint.innerHTML = RAIL_HINT[pad ? 'p' : 'k'].map(([k, w]) => `${caps(k)}<span>${w}</span>`).join('<i class="tk-dot"></i>');
+  /** What the rider is holding: the touch controls, a pad, or keys. */
+  private kind(): 'k' | 'p' | 't' { return this.touch.on ? 't' : this.padConnected() ? 'p' : 'k'; }
+
+  /** The rider picked up or put down the touch controls: the glyphs and the layout follow. */
+  private touchChanged() {
+    this.root.classList.toggle('touch', this.touch.on);
+    this.renderStrip(this.keysPad);
+    this.renderRailHint();
+  }
+
+  private renderRailHint() {
+    const kind = this.railKind = this.kind();
+    this.railHint.innerHTML = RAIL_HINT[kind].map(([k, w]) => `${caps(k)}<span>${w}</span>`).join('<i class="tk-dot"></i>');
   }
 
   private refreshModes() { this.modeBtns.forEach((b, i) => b.classList.toggle('sel', i === this.selected)); }
@@ -278,7 +308,10 @@ export class Hud {
   }
   showResults(html: string | null) {
     this.results.classList.toggle('off', !html);
-    if (html) (this.results.firstElementChild as HTMLElement).innerHTML = html;
+    if (html) {
+      (this.results.firstElementChild as HTMLElement).innerHTML = `${html}
+        <div class="res-actions"><button data-res="again"><kbd>Enter</kbd> Ride again</button><button data-res="modes"><kbd>Esc</kbd> Modes</button></div>`;
+    }
   }
   toggle() { this.visible = !this.visible; this.root.classList.toggle('hidden', !this.visible); }
   flashWipe() { this.wipe.classList.remove('go'); void this.wipe.offsetWidth; this.wipe.classList.add('go'); }
@@ -296,13 +329,13 @@ export class Hud {
 
   private applyPrompt() {
     const text = this.promptText;
-    const stripUp = this.keys.classList.contains('show');
+    const stripUp = this.keys.classList.contains('show') && !this.touch.on;
     const cue = text && stripUp ? PROMPT_CUE[text] : undefined;
     const el = cue ? (this.keys.querySelector(`.ks[data-w="${cue}"]`) as HTMLElement | null) : null;
     if (el !== this.cueEl) { this.cueEl?.classList.remove('cue'); el?.classList.add('cue'); this.cueEl = el; }
     const show = !!text && !el && !this.railUp;
     this.prompt.classList.toggle('show', show);
-    if (text && show) this.prompt.textContent = text;
+    if (text && show) this.prompt.textContent = (this.touch.on && PROMPT_TOUCH[text]) || text;
   }
 
   // ---------------------------------------------------------------- run-start controls strip
@@ -310,7 +343,9 @@ export class Hud {
   private renderStrip(pad: boolean) {
     this.keysPad = pad;
     const [trick, style] = AIR_HINT[pad ? 'p' : 'k'];
-    this.airHint.innerHTML = `${cap(trick)}<span>trick</span><i class="tk-dot"></i>${cap(style)}<span>spin / flip</span><i class="tk-dot"></i><span class="tk-dir">+ a direction</span>`;
+    this.airHint.innerHTML = this.touch.on
+      ? `${cap('k:Trick')}<span>or</span>${cap('k:Spin')}<i class="tk-dot"></i><span class="tk-dir">+ a stick direction</span>`
+      : `${cap(trick)}<span>trick</span><i class="tk-dot"></i>${cap(style)}<span>spin / flip</span><i class="tk-dot"></i><span class="tk-dir">+ a direction</span>`;
     const list = pad ? STRIP_PAD : STRIP_KEYS;
     this.keys.innerHTML = list.map(([k, w]) => `<span class="ks" data-w="${w}">${caps(k)}<span>${w}</span></span>`).join('');
     this.cueEl = null;
@@ -421,8 +456,7 @@ export class Hud {
         break;
       case 'latch': {
         this.grinds++;
-        const pad = this.padConnected();
-        if (pad !== this.railPad) this.renderRailHint(pad);
+        if (this.kind() !== this.railKind) this.renderRailHint();
         break;
       }
       case 'restart':

@@ -10,6 +10,9 @@ html, body {
   height: 100%;
   overflow: hidden;
   background: #2548e5;
+  /* a phone: no rubber-band scroll, no pull-to-refresh, no tap flash */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #game {
@@ -17,7 +20,9 @@ html, body {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   display: block;
+  touch-action: none;
 }
 
 #hud {
@@ -31,6 +36,8 @@ html, body {
   font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 0 var(--hud-shadow), 0 0 12px rgba(46, 59, 145, 0.55);
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #hud.hidden .hud-run { opacity: 0; }
@@ -190,6 +197,7 @@ html, body {
   background: #071338c9;
   overflow: auto;
   align-content: center;
+  touch-action: pan-y;
 }
 .controls-card {
   margin: 20px auto;
@@ -580,6 +588,20 @@ html, body {
 .results h2 { margin: 0 0 8px; font-weight: 500; font-size: 30px; letter-spacing: 0.18em; }
 .results .row { font-size: 19px; margin: 4px 0; }
 .results .medal { color: var(--hud-lilac); }
+.res-actions { display: flex; gap: 22px; margin-top: 16px; font-size: 14px; letter-spacing: .06em; }
+.res-actions button { all: unset; cursor: pointer; }
+.res-actions button:hover { color: #ffe39e; }
+.res-actions kbd {
+  font: 600 .84em/1.3 'Segoe UI',system-ui;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  display: inline-block;
+  margin-right: .36em;
+  padding: .2em .45em;
+  background: #0b1c4444;
+  border: 1px solid #fff9deab;
+  border-radius: 4px;
+}
 
 .loading {
   position: absolute;
@@ -654,4 +676,176 @@ html, body {
   .title-card { width: max(245px, 30vw); top: 4%; }
   .title-card h1 { width: min(100%, 54vh); margin: 0 auto 2vh; }
   .modes button { height: 32px; }
+}
+
+/* ---------------------------------------------------------------- touch controls
+   The HUD's own language under two thumbs: hairline rings with the ink drop, tracked uppercase
+   labels, and the pad visualizer's warm gold for whatever is held. `#hud.touch` is set while the
+   rider is on them (ui/TouchControls). */
+
+.cc-t, .cc-what .cc-touch { display: none; }
+.touch .cc-k, .touch .cc-p, .touch .cc-what .cc-keys, .touch .cc-util, .touch .th-choose, .touch .hud-keys, .touch .hud-inputviz,
+.touch .title-hint kbd, .touch .res-actions kbd { display: none; }
+.touch .cc-t { display: flex; align-items: baseline; white-space: nowrap; }
+.touch .cc-what .cc-touch { display: block; }
+.touch .title-hint { margin-bottom: env(safe-area-inset-bottom); margin-left: env(safe-area-inset-left); }
+.touch .title-card { margin-left: env(safe-area-inset-left); }
+.touch .cc-row { grid-template-columns: 82px auto; }
+/* a thumb needs more to aim at than a cursor does */
+.touch .title-hint button, .touch .res-actions button {
+  padding: 9px 18px;
+  border: 1px solid #fff9de8c;
+  border-radius: 999px;
+  background: #0b1c4455;
+}
+.touch .cc-head .close { padding: 6px 14px; margin: -6px -14px; }
+.touch .modes button { height: clamp(42px, 5.6vh, 68px); }
+
+/* the bottom corners belong to the thumbs: the clock and the line move up out of their way */
+.touch .hud-clock { left: calc(18px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); bottom: auto; font-size: 21px; }
+.touch .hud-flow { left: calc(18px + env(safe-area-inset-left)); top: calc(46px + env(safe-area-inset-top)); bottom: auto; }
+.touch .hud-line { right: calc(18px + env(safe-area-inset-right)); top: calc(54px + env(safe-area-inset-top)); bottom: auto; font-size: 22px; }
+.touch .hud-line small { font-size: 12px; }
+.touch .hud-trick { bottom: 64px; }
+.touch .hud-prompt { bottom: 28px; }
+.touch .results { left: calc(24px + env(safe-area-inset-left)); bottom: calc(28px + env(safe-area-inset-bottom)); }
+
+.tc {
+  position: absolute;
+  inset: 0;
+  display: none;
+  touch-action: none;
+  text-shadow: none;
+}
+.tc.show { display: block; }
+.tc-pad { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+
+.tc-stick {
+  position: absolute;
+  left: calc(env(safe-area-inset-left) + 42px * var(--tc-u));
+  bottom: calc(env(safe-area-inset-bottom) + 38px * var(--tc-u));
+  width: calc(112px * var(--tc-u));
+  height: calc(112px * var(--tc-u));
+  pointer-events: none;
+  transition: transform 0.18s ease-out;
+}
+.tc-stick.on { transition: none; }
+.tc-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: radial-gradient(circle, rgba(9, 22, 66, 0.12) 40%, rgba(9, 22, 66, 0.34));
+  box-shadow: 0 1px 0 rgba(46, 59, 145, 0.6), inset 0 0 14px rgba(8, 20, 53, 0.25);
+  transition: border-color 0.15s;
+}
+.tc-stick.on .tc-ring { border-color: rgba(255, 255, 255, 0.85); }
+/* what the stick's up and down are, on the ring itself; they fade under a thumb */
+.tc-ring em {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -19px;
+  text-align: center;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  padding-left: 0.18em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 0 var(--hud-shadow), 0 0 6px rgba(46, 59, 145, 0.9);
+  opacity: 0.85;
+  transition: opacity 0.2s;
+}
+.tc-ring em + em { top: auto; bottom: -19px; }
+.tc-stick.on .tc-ring em { opacity: 0; }
+.tc-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(50px * var(--tc-u));
+  height: calc(50px * var(--tc-u));
+  margin: calc(-25px * var(--tc-u)) 0 0 calc(-25px * var(--tc-u));
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 2px 8px rgba(8, 20, 53, 0.4);
+  transition: transform 0.18s ease-out, background 0.12s;
+}
+.tc-stick.on .tc-knob { transition: background 0.12s; background: rgba(255, 217, 138, 0.9); border-color: #ffd98a; box-shadow: 0 0 12px rgba(255, 200, 100, 0.6); }
+
+.tc-btn {
+  --d: 64px;
+  position: absolute;
+  right: calc(env(safe-area-inset-right) + (var(--x) - var(--d) / 2) * var(--tc-u));
+  bottom: calc(env(safe-area-inset-bottom) + (var(--y) - var(--d) / 2) * var(--tc-u));
+  width: calc(var(--d) * var(--tc-u));
+  height: calc(var(--d) * var(--tc-u));
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  background: rgba(9, 22, 66, 0.3);
+  box-shadow: 0 1px 0 rgba(46, 59, 145, 0.6);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  padding-left: 0.16em;
+  text-transform: uppercase;
+  color: #fff;
+  text-shadow: 0 1px 0 var(--hud-shadow);
+  pointer-events: none;
+  transition: transform 0.08s ease, background 0.08s ease, color 0.08s ease, border-color 0.08s ease;
+}
+/* centres, css px in from the right and up from the bottom: an arc round the thumb's joint */
+.tc-hop { --d: 80px; --x: 78px; --y: 78px; font-size: 12px; }
+.tc-pump { --x: 172px; --y: 56px; }
+.tc-trick { --x: 156px; --y: 144px; }
+.tc-spin { --x: 64px; --y: 172px; }
+.tc-btn.on {
+  transform: scale(0.93);
+  background: #ffd98a;
+  border-color: #ffd98a;
+  color: var(--hud-shadow);
+  text-shadow: none;
+  box-shadow: 0 0 14px rgba(255, 200, 100, 0.7);
+}
+
+.tc-utils {
+  position: absolute;
+  right: calc(12px + env(safe-area-inset-right));
+  top: calc(8px + env(safe-area-inset-top));
+  display: flex;
+  gap: 6px;
+}
+.tc-util {
+  all: unset;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  pointer-events: auto;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.tc-util:active { opacity: 1; background: rgba(9, 22, 66, 0.35); }
+.tc-util svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 0 var(--hud-shadow)) drop-shadow(0 0 3px rgba(46, 59, 145, 0.7));
+}
+
+/* held upright, the thumbs meet in the middle: the trick line and the nudge ride above them */
+@media (orientation: portrait) {
+  .touch .hud-trick { bottom: calc(env(safe-area-inset-bottom) + 236px * var(--tc-u, 1)); }
+  .touch .hud-prompt { bottom: calc(env(safe-area-inset-bottom) + 226px * var(--tc-u, 1)); }
+  .touch .tk-rail { transform: translateY(-34px); }
 }
