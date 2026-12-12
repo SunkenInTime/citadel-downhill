@@ -1,7 +1,8 @@
-import { DoubleSide, DynamicDrawUsage, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, type Vector3 } from 'three/webgpu';
-import { attribute, cameraPosition, dot, float, length, max, mix, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl';
+import { DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, type Vector3 } from 'three/webgpu';
+import { attribute, cameraPosition, dot, float, length, max, mix, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, uniform, uv, varying, vec3 } from 'three/tsl';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { REGALIA } from '../../config/look';
+import { hash2 } from '../../core/rng';
 import type { Course } from '../../world/Course';
 import { sunDirNode } from '../tsl/sunVisibility';
 import { applyAerial } from '../tsl/aerial';
@@ -23,10 +24,16 @@ const ports: readonly [number, number, number, number, number, number][] = [
   [-393, 154, -2985, 131, 0.62, 0.21],
 ];
 
+// Only the blue canvas takes dye. Keep the foil, rigging and ivory silk.
+const pigments = [
+  [0.09, 0.24, 1], [0.025, 0.65, 0.62], [0.08, 0.43, 0.95], [0.47, 0.14, 0.93], [1, 0.095, 0.075],
+];
+
 export class Skyships {
   readonly mesh: InstancedMesh | undefined;
   private pose = new Object3D();
   private clock = uniform(0);
+  private readonly dye = new InstancedBufferAttribute(new Float32Array(ports.length * 3), 3).setUsage(DynamicDrawUsage);
 
   constructor(model?: GLTF) {
     const hull = model?.scene.children.find((o): o is Mesh => o instanceof Mesh);
@@ -46,10 +53,14 @@ export class Skyships {
     const light = mix(fill, col(REGALIA.sailSun).mul(1.24), wrap);
     const eye = positionWorld.sub(cameraPosition);
     const rim = smoothstep(0.68, 1, float(1).sub(dot(N, normalize(eye)).abs()));
-    const silk = attribute('color', 'vec4').rgb.mul(light);
+    const paint = attribute('color', 'vec4').rgb;
+    const canvas = smoothstep(0.036, 0.21, paint.b.sub(paint.r)).mul(float(1).sub(smoothstep(0.16, 0.44, paint.r)));
+    const coloured = attribute('fleetDye', 'vec3').mul(paint.b).add(paint.r.mul(0.37));
+    const silk = varying(mix(paint, coloured, canvas)).mul(light);
     m.colorNode = applyAerial(silk.add(rim.mul(max(sun, 0)).mul(0.33)), positionWorld, float(0.36));
     m.alphaToCoverage = true;
     m.opacityNode = float(1).sub(smoothstep(770, 1200, length(eye)));
+    hull.geometry.setAttribute('fleetDye', this.dye);
     this.mesh = new InstancedMesh(hull.geometry, m, ports.length);
     this.mesh.name = 'Vesper';
     this.mesh.frustumCulled = false;
@@ -61,15 +72,23 @@ export class Skyships {
     if (!mesh) return;
     this.clock.value = time;
     const pose = this.pose;
+    const seed = course.spine?.recipe.seed ?? course.seed;
     let count = 0;
     const flight = (x: number, y: number, z: number, radius: number, scale: number, phase: number) => {
       if (Math.abs(z - eye.z) > 1330) return;
-      const a = phase + time * 4.4 / radius;
+      // Identity follows the home port, never the visible instance index.
+      const key = Math.round(z);
+      const hull = hash2(key, 52, seed);
+      const cruise = 3.4 + 1.86 * hull;
+      const a = phase + time * cruise / radius;
       const u = Math.sin(a), v = Math.cos(a);
       pose.position.set(x + radius * u, y + 3 * Math.sin(time * 0.2 + phase * 4), z - radius * 0.42 * v);
       if (pose.position.distanceToSquared(eye) > 1260 ** 2) return;
       pose.rotation.set(-0.054 * u, Math.atan2(-0.42 * u, v), 0.023 * Math.cos(time * 0.2 + phase * 4), 'YXZ');
-      pose.scale.setScalar(scale);
+      const long = 0.91 + hull * 0.2;
+      pose.scale.set(scale * long, scale * (1.1 - 0.19 * hull), scale);
+      const dye = pigments[Math.floor(hash2(key, 87, seed) * pigments.length)];
+      this.dye.setXYZ(count, dye[0], dye[1], dye[2]);
       pose.updateMatrix();
       mesh.setMatrixAt(count++, pose.matrix);
     };
@@ -78,11 +97,14 @@ export class Skyships {
       const station = Math.floor(-eye.z / 690);
       for (let i = station - 2; i <= station + 2; i++) {
         const z = -325 - 690 * i;
-        flight(course.wallX(z) - 225, course.wallBase(z) + 108, z, 119, 1.03, 0.55 + 1.93 * i);
+        flight(course.wallX(z) - 169 - 138 * hash2(i, 1, seed),
+          course.wallBase(z) + 78 + 86 * hash2(i, 2, seed), z,
+          85 + 61 * hash2(i, 3, seed), 0.7 + 0.49 * hash2(i, 4, seed), 6.28 * hash2(i, 5, seed));
       }
     } else {
       for (const p of ports) flight(...p);
     }
+    this.dye.needsUpdate = true;
     mesh.count = count;
     mesh.instanceMatrix.needsUpdate = true;
   }

@@ -10,10 +10,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { Course } from '../../world/Course';
+import { cliffCell, formation } from '../../world/geology';
 import { type AssetId, type Placement, ASSET_FALLBACK, CLIFF_KIT } from '../../world/types';
 import { stoneMaterialFor, type StoneCtx, type StoneTex } from '../materials/StoneMaterial';
 import { LAYER_CASTER, LAYER_KIT } from '../tsl/sunVisibility';
-import { gateStandards, standardMaterial } from './GateStandards';
+import { gateStandards, livery, standardMaterial } from './GateStandards';
+import { RampartSignals } from './RampartSignals';
 import { HangingValley } from './HangingValley';
 import { WallMoss, reshapeBank, type MossItem } from './WallMoss';
 
@@ -252,7 +254,7 @@ function chunkGeometry(base: BufferGeometry, instIds: Float32Array): BufferGeome
 function disposeChunkGeometry(g: BufferGeometry) {
   g.setIndex(null);
   for (const k of Object.keys(g.attributes)) {
-    if (k !== 'kitInstId') g.deleteAttribute(k);
+    if (k !== 'kitInstId' && k !== 'formation') g.deleteAttribute(k);
   }
   g.dispose();
 }
@@ -277,6 +279,7 @@ export class Fortress {
   /** The rampart's living cover: volumetric instanced moss, curtains and sedge (three draws). */
   readonly moss: WallMoss;
   private readonly valley = new HangingValley();
+  private readonly signals = new RampartSignals();
 
   constructor(models: Partial<Record<AssetId, GLTF>>, ctx: StoneCtx) {
     this.ctx = ctx;
@@ -319,7 +322,7 @@ export class Fortress {
       const prims = this.prims.get(id);
       if (prims) this.prims.set(id, prims.filter((x) => x.mat !== 'Fortress_Moss'));
     }
-    this.group.add(this.moss.group, this.valley.group);
+    this.group.add(this.moss.group, this.valley.group, this.signals.group);
   }
 
   async prepareDistanceMeshes() {
@@ -393,6 +396,7 @@ export class Fortress {
     this.version = course.version;
     this.builds++;
     this.valley.sync(course);
+    this.signals.sync(course);
     this.changedMinZ = resetCourse ? -Infinity : Infinity;
     this.changedMaxZ = resetCourse ? Infinity : -Infinity;
     if (resetCourse) {
@@ -427,7 +431,7 @@ export class Fortress {
       const m = placementMatrix(p, new Matrix4());
       if (r.fix) m.multiply(r.fix);
       b.mats.push(m);
-      b.ids.push(id);
+      b.ids.push(p.asset === 'gate' ? livery(p.z, course.spine?.recipe.seed ?? course.seed) : id);
       b.sigParts.push(`${id}:${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${p.rotY.toFixed(3)},${p.sx.toFixed(3)},${p.sy.toFixed(3)},${p.sz.toFixed(3)},${p.shear.toFixed(4)}`);
       if (RAMPART[r.asset]) mossItems.push({ asset: r.asset, p, m });
     }
@@ -444,8 +448,23 @@ export class Fortress {
         const arr = idAttr.array as Float32Array;
         for (let i = 0; i < count; i++) arr[i] = b.ids[i];
         idAttr.needsUpdate = true;
+        const shape = mesh.geometry.getAttribute('formation') as InstancedBufferAttribute | undefined;
+        if (shape) {
+          const seed = course.spine?.recipe.seed ?? course.seed;
+          for (let i = 0; i < count; i++) {
+            const matrix = b.mats[i].elements;
+            const f = formation(seed, cliffCell(matrix[14]));
+            shape.setXYZW(i, f.bedding, f.lean, f.rubble, matrix[5]);
+          }
+          shape.needsUpdate = true;
+        }
         mesh.computeBoundingSphere();
         mesh.computeBoundingBox();
+        // Upper rock can lean along the skyline or step back into the range.
+        if (shape) {
+          mesh.boundingSphere!.radius += 65;
+          mesh.boundingBox!.expandByScalar(65);
+        }
         if (b.cast && pr.casts) { mesh.layers.enable(LAYER_CASTER); mesh.layers.enable(LAYER_KIT); }
         else { mesh.layers.disable(LAYER_CASTER); mesh.layers.disable(LAYER_KIT); }
       }
@@ -518,6 +537,9 @@ export class Fortress {
       const created: InstancedMesh[] = [];
       for (const pr of prims) {
         const geo = chunkGeometry(pr.geo, idsArr);
+        if (pr.mat === 'Cliff_Basalt') {
+          geo.setAttribute('formation', new InstancedBufferAttribute(new Float32Array(cap * 4), 4));
+        }
         const mesh = new InstancedMesh(geo, this.material(pr, b.alabaster), cap);
         mesh.name = `${b.asset}:${pr.mat}${b.alabaster ? ':alabaster' : ''}`;
         // Draw after FrontSide WallMoss (renderOrder=0) so hardware Early-Z rejects wall stone hidden behind thick moss!
@@ -533,5 +555,5 @@ export class Fortress {
     void m4; void disposeChunkGeometry;
   }
 
-  get drawables() { return this.meshes.length + this.moss.drawables + this.valley.group.children.length; }
+  get drawables() { return this.meshes.length + this.moss.drawables + this.valley.group.children.length + this.signals.group.children.length; }
 }

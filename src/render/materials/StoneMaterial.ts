@@ -643,6 +643,17 @@ export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: Stone
     let c: N = mix(shade, lit.mul(sunCol), D);
     c = c.add(sunCol.mul(specOut).mul(float(1).sub(moss.mul(0.8))).mul(face).mul(L.spec));
     c = c.add(col(Sh.ramp[Sh.ramp.length - 2][1]).mul(rimOut).mul(aoS).mul(face).mul(float(1).sub(D)).mul(Sh.rim));
+    if (opts.rampart) {
+      // Older, cool foundations, pale repair courses and quarry colour drift
+      // across whole stretches of masonry, regardless of mesh boundaries.
+      const flanks = vnoise2(vec2(p.z.mul(0.0075), 4.6));
+      const lime = smoothstep(0.27, 0.74, flanks.add(big.sub(0.5).mul(0.41)));
+      const stone = mix(vec3(0.81, 0.93, 0.91), vec3(1.43, 1.28, 1.06), lime);
+      const level = h.mul(1.18).add(r1.mul(0.71));
+      const course = smoothstep(0.63, 0.88, vnoise2(vec2(p.z.mul(0.024), level)));
+      const repair = course.mul(smoothstep(3, 7, h)).mul(float(1).sub(smoothstep(11.2, 12.5, h)));
+      c = c.mul(stone).add(vec3(0.115, 0.145, 0.19).mul(repair).mul(aoS).mul(face).mul(float(1).sub(moss)));
+    }
     return applyWorldAerial(c, positionWorld, mix(float(tweak('skyConverge', Sh.skyConverge)), float(0.08), D));
   })();
   return m;
@@ -906,12 +917,25 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
   const top = opts.crown ?? 260;
   /** Height above the piece's own foot: where rock meets the terrace the sky is cut off. */
   const vH: N = varying(positionGeometry.y, 'vCliffY');
-  // Several cliff bays share a saddle. Shape only the high crags so the playable
-  // face and its collision samples stay fixed, even on the shorter buttresses.
-  const z = positionLocal.z;
-  const saddle = sin(z.mul(0.018)).mul(0.15).add(sin(z.mul(0.047)).mul(0.062)).add(0.23);
-  const cut = smoothstep(42, 228, positionGeometry.y).mul(saddle);
-  m.positionNode = positionLocal.add(vec3(cut.mul(40), cut.mul(-278), 0));
+  // The foot remains the measured GLB through the highest collision band
+  // (30 local metres). Above it, lift and tilt vary along the same rock bed.
+  const strata = attribute('formation', 'vec4');
+  const shelf = strata.x, dip = strata.y, fracture = strata.z;
+  const along = positionLocal.z.add(positionGeometry.x.mul(0.27));
+  const seam = sin(along.mul(0.043).add(dip.mul(3))).mul(0.5).add(0.5);
+  const joint = abs(sin(along.mul(0.082).add(fracture.mul(7))));
+  const height = max(positionGeometry.y.sub(34), 0);
+  const rise = height.div(top - 34);
+  const worn = smoothstep(0.28, 0.84, shelf);
+  const bench = smoothstep(0.15, 0.36, rise).add(smoothstep(0.58, 0.74, rise));
+  const setback = mix(rise.mul(10), bench.mul(12), worn);
+  const cut = seam.mul(0.115).add(joint.mul(0.055)).mul(float(1).sub(worn.mul(0.68)));
+  // Flat-topped ridges lose relief at their crown, broken teeth keep it.
+  const bevel = max(rise.sub(0.67), 0).mul(top - 34).mul(worn).mul(0.53);
+  const retreat = setback.add(seam.mul(13).sub(6).mul(rise)).add(dip.mul(12).mul(rise));
+  const shear = dip.mul(25).add(joint.mul(4).sub(2)).mul(rise);
+  m.positionNode = positionLocal.add(vec3(retreat, height.mul(cut).add(bevel).mul(strata.w).negate(), shear));
+  const vShelf: N = varying(worn, 'vRockShelf');
   const kl = 1 / Math.hypot(C.key[0], C.key[1], C.key[2]);
   const key = vec3(C.key[0] * kl, C.key[1] * kl, C.key[2] * kl);
   m.colorNode = Fn(() => {
@@ -1051,8 +1075,9 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
     });
     // Trace tilted beds across neighbouring columns, broken up by the fracture map.
     const beds = p.y.mul(0.19).add(p.z.mul(0.034)).add(province.mul(3)).add(bend);
-    const strata = sin(beds).mul(0.065).add(smoothstep(0.8, 1, sin(beds.mul(2.17))).mul(0.07));
-    c = cOut.mul(strata.add(1));
+    const layers = sin(beds).mul(0.075).add(smoothstep(0.8, 1, sin(beds.mul(2.17))).mul(0.11));
+    const mineral = mix(vec3(0.8, 1.03, 1.02), vec3(1.21, 1.08, 0.96), vShelf);
+    c = cOut.mul(layers.mul(vShelf.add(0.45)).add(1)).mul(mineral);
 
     // where the rock meets the terrace the sky is cut off
     c = c.mul(float(1).sub(exp(max(vH, 0).negate().div(C.footH)).mul(C.foot)));
