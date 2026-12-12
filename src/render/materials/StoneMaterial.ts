@@ -674,9 +674,12 @@ export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: Stone
       const flanks = vnoise2(vec2(p.z.mul(0.0075), 4.6));
       const lime = smoothstep(0.27, 0.74, flanks.add(big.sub(0.5).mul(0.41)));
       const stone = mix(vec3(0.81, 0.93, 0.91), vec3(1.43, 1.28, 1.06), lime);
-      const level = h.mul(1.18).add(r1.mul(0.71));
-      const course = smoothstep(0.63, 0.88, vnoise2(vec2(p.z.mul(0.024), level)));
-      const repair = course.mul(smoothstep(3, 7, h)).mul(float(1).sub(smoothstep(11.2, 12.5, h)));
+      const repair = float(0).toVar();
+      If(h.greaterThan(3).and(h.lessThan(12.5)), () => {
+        const level = h.mul(1.18).add(r1.mul(0.71));
+        const course = smoothstep(0.63, 0.88, vnoise2(vec2(p.z.mul(0.024), level)));
+        repair.assign(course.mul(smoothstep(3, 7, h)).mul(float(1).sub(smoothstep(11.2, 12.5, h))));
+      });
       c = c.mul(stone).add(vec3(0.115, 0.145, 0.19).mul(repair).mul(aoS).mul(face).mul(float(1).sub(moss)));
     }
     return applyWorldAerial(c, positionWorld, mix(float(tweak('skyConverge', Sh.skyConverge)), float(0.08), D));
@@ -1084,10 +1087,15 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
     });
     const mossW = cover.mul(mossScale);
     const hM: N = cover.mul(float(0.3).add(pillow.mul(0.7))).mul(C.thick).add(cover.mul(nap.sub(0.5)).mul(C.thick * C.nap).mul(napFade));
-    // Materialize heightBump in outer uniform control flow via .toVar() so its dFdx/dFdy never sink into If(mossW > 0.001).
-    const Nm: N = heightBump(Ng, p, hM, float(tweak('cliffMossRelief', 1))).toVar();
+    // Materialize screen derivatives in outer uniform control flow (WGSL uniformity), then run Mikkelsen normal math only on moss pixels (~15%).
+    const dpxM: N = dFdx(p).toVar(), dpyM: N = dFdy(p).toVar();
+    const dhxM: N = dFdx(hM).toVar(), dhyM: N = dFdy(hM).toVar();
     const cOut = c.mul(float(1).sub(halo.mul(C.mossContact))).toVar();
     If(mossW.greaterThan(0.001), () => {
+      const r1M: N = cross(dpyM, Ng), r2M: N = cross(Ng, dpxM);
+      const detM: N = dot(dpxM, r1M);
+      const gradM: N = r1M.mul(dhxM).add(r2M.mul(dhyM)).mul(select(detM.lessThan(0), float(-1), float(1)));
+      const Nm: N = normalize(Ng.mul(abs(detM)).sub(gradM.mul(float(tweak('cliffMossRelief', 1)))).add(Ng.mul(1e-9)));
       const mk = dot(Nm, key);
       const body = mix(col(C.moss[0]), col(C.moss[1]), smoothstep(-0.05, 0.75, mk));
       const crownM = smoothstep(0.2, 0.75, Nm.y).mul(smoothstep(0.2, 0.7, mk));

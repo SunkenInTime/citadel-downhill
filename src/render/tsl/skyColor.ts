@@ -47,12 +47,12 @@ const RAD2DEG = 180 / Math.PI;
 /** Elevation in degrees of a unit direction. */
 export const elevDeg = Fn(([dir]: [N]) => asin(clamp(dir.y, -1, 1)).mul(RAD2DEG));
 
-/** Pure gradient sky colour (linear). */
+/** Pure gradient sky colour (linear). skyLut has no mipmaps, so explicit level(0) is exact and safe inside branches. */
 export const skyColor = Fn(([dir]: [N]) => {
   const e = elevDeg(dir);
   const t = sqrt(saturate(e.div(90)));
   const u = t.mul((SKY.lutSize - 1) / SKY.lutSize).add(0.5 / SKY.lutSize);
-  return texture(skyLut, vec2(u, 0.5)).rgb;
+  return texture(skyLut, vec2(u, 0.5)).level(float(0)).rgb;
 });
 
 /** Sky colour with the elevation clamped to a window (stone shadow fill). */
@@ -60,7 +60,7 @@ export const skyColorClamped = Fn(([dir, lo, hi]: [N, N, N]) => {
   const e = clamp(elevDeg(dir), lo, hi);
   const t = sqrt(saturate(e.div(90)));
   const u = t.mul((SKY.lutSize - 1) / SKY.lutSize).add(0.5 / SKY.lutSize);
-  return texture(skyLut, vec2(u, 0.5)).rgb;
+  return texture(skyLut, vec2(u, 0.5)).level(float(0)).rgb;
 });
 
 /**

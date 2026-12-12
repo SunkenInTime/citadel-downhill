@@ -8,7 +8,7 @@
 // opacity rather than popping, and is never drawn smaller than a few pixels: a sub-pixel triangle
 // flickers on and off as it flaps, which read in play as bright specks jumping about the sky.
 import {
-  BufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, MeshBasicNodeMaterial, DoubleSide, DynamicDrawUsage, Object3D, Vector3,
+  BufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, MeshBasicNodeMaterial, DoubleSide, Vector3,
 } from 'three/webgpu';
 import { Fn, positionLocal, float, vec3, mix, attribute, normalWorld, faceDirection, dot, normalize, smoothstep, min, positionWorld, select, normalLocal } from 'three/tsl';
 import { col } from '../tsl/palette';
@@ -155,7 +155,6 @@ function swallowGeometry() {
 export class Birds {
   readonly mesh: InstancedMesh;
   private inst: InstancedBufferAttribute;
-  private dummy = new Object3D();
   private flocks: BirdFlock[] = [];
   private roosts: RoostSource | null = null;
   private ground: GroundFn | null = null;
@@ -178,7 +177,6 @@ export class Birds {
     const g = swallowGeometry();
     // per instance: wing elevation (+ up), opacity, scale (the flap is applied in metres)
     this.inst = new InstancedBufferAttribute(new Float32Array(max * 3), 3);
-    this.inst.setUsage(DynamicDrawUsage);
     g.setAttribute('bird', this.inst);
     const m = new MeshBasicNodeMaterial();
     m.side = DoubleSide;
@@ -246,8 +244,14 @@ export class Birds {
     i = this.flyBys(i, cap, dt, near, speed);
     this.mesh.count = i;
     this.mesh.visible = i > 0;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.inst.needsUpdate = true;
+    if (i > 0) {
+      this.mesh.instanceMatrix.clearUpdateRanges();
+      this.mesh.instanceMatrix.addUpdateRange(0, i * 16);
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.inst.clearUpdateRanges();
+      this.inst.addUpdateRange(0, i * 3);
+      this.inst.needsUpdate = true;
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -259,17 +263,41 @@ export class Birds {
 
   /** Write one bird: `p` its position, `v` its velocity, `turn` its yaw rate (rad/s). */
   private put(i: number, p: V3, v: V3, turn: number, scale: number, wing: number, fade: number) {
-    const d = this.dummy;
     const e = this.hasEye ? this.eye : this.near;
-    const dist = Math.hypot(p.x - e.x, p.y - e.y, p.z - e.z);
-    const s = Math.max(scale, dist * LOOK.pxAngle * LOOK.minPx);
-    const hs = Math.hypot(v.x, v.z);
-    d.position.set(p.x, p.y, p.z);
-    d.rotation.set(Math.atan2(v.y, Math.max(hs, 1e-3)) * 0.8, Math.atan2(-v.x, -v.z), Math.max(-0.6, Math.min(0.6, turn * 0.3)), 'YXZ');
-    d.scale.setScalar(s);
-    d.updateMatrix();
-    this.mesh.setMatrixAt(i, d.matrix);
-    this.inst.setXYZ(i, wing, fade, s);
+    const dx = p.x - e.x, dy = p.y - e.y, dz = p.z - e.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const minS = dist * (LOOK.pxAngle * LOOK.minPx);
+    const s = scale > minS ? scale : minS;
+    const hs = Math.sqrt(v.x * v.x + v.z * v.z);
+    // Exact YXZ Euler rotation * uniform scale s + translation (matches Object3D.rotation.set(rx, ry, rz, 'YXZ'))
+    const rx = Math.atan2(v.y, hs > 1e-3 ? hs : 1e-3) * 0.8;
+    const ry = Math.atan2(-v.x, -v.z);
+    const rzRaw = turn * 0.3;
+    const rz = rzRaw < -0.6 ? -0.6 : rzRaw > 0.6 ? 0.6 : rzRaw;
+    const cx = Math.cos(rx), sx = Math.sin(rx);
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    const cz = Math.cos(rz), sz = Math.sin(rz);
+    const out = this.mesh.instanceMatrix.array as Float32Array;
+    const o = i * 16;
+    out[o] = (cy * cz + sy * sx * sz) * s;
+    out[o + 1] = (cx * sz) * s;
+    out[o + 2] = (-sy * cz + cy * sx * sz) * s;
+    out[o + 3] = 0;
+    out[o + 4] = (-cy * sz + sy * sx * cz) * s;
+    out[o + 5] = (cx * cz) * s;
+    out[o + 6] = (sy * sz + cy * sx * cz) * s;
+    out[o + 7] = 0;
+    out[o + 8] = (sy * cx) * s;
+    out[o + 9] = (-sx) * s;
+    out[o + 10] = (cy * cx) * s;
+    out[o + 11] = 0;
+    out[o + 12] = p.x;
+    out[o + 13] = p.y;
+    out[o + 14] = p.z;
+    out[o + 15] = 1;
+    const ia = this.inst.array as Float32Array;
+    const io = i * 3;
+    ia[io] = wing; ia[io + 1] = fade; ia[io + 2] = s;
   }
 
   /**

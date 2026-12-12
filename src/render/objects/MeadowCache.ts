@@ -198,27 +198,34 @@ export class MeadowCache {
     }
     const dx = nx - lv.ox;
     const dz = nz - lv.oz;
-    if (dx === 0 && dz === 0) return;
+    // Step in 8-texel workgroup multiples (l0: 1.25 m << 8 m margin; lt: 0.44 m << 2 m; lh: 0.75 m << 4 m; l1: 6.8 m << 16 m).
+    // Cuts per-frame compute passes by 4-25x and fills 100% of every 8x8 workgroup with zero stale-edge risk.
+    const adx = Math.abs(dx), adz = Math.abs(dz);
+    if (adx < 8 && adz < 8) return;
+    const stepX = adx >= 8 ? (dx > 0 ? (adx & ~7) : -(adx & ~7)) : 0;
+    const stepZ = adz >= 8 ? (dz > 0 ? (adz & ~7) : -(adz & ~7)) : 0;
+    const tx = lv.ox + stepX;
+    const tz = lv.oz + stepZ;
 
-    const w = Math.abs(dx);
-    if (dx !== 0) {
-      const sx = dx > 0 ? lv.ox + HALF : nx - HALF;
-      (lv.uRectX.value as Vector4).set(sx, nz - HALF, w, SIZE);
-      renderer.compute(lv.kernelX, [Math.ceil(w / 8), SIZE / 8, 1]);
+    const w = Math.abs(stepX);
+    if (stepX !== 0) {
+      const sx = stepX > 0 ? lv.ox + HALF : tx - HALF;
+      (lv.uRectX.value as Vector4).set(sx, tz - HALF, w, SIZE);
+      renderer.compute(lv.kernelX, [w >> 3, SIZE >> 3, 1]);
     }
-    if (dz !== 0) {
-      const h = Math.abs(dz);
-      const sz = dz > 0 ? lv.oz + HALF : nz - HALF;
+    if (stepZ !== 0) {
+      const h = Math.abs(stepZ);
+      const sz = stepZ > 0 ? lv.oz + HALF : tz - HALF;
       // Exclude the X strip's width so the diagonal corner overlap is never baked twice
-      const zx = dx < 0 ? nx - HALF + w : nx - HALF;
+      const zx = stepX < 0 ? tx - HALF + w : tx - HALF;
       const zw = SIZE - w;
       if (zw > 0) {
         (lv.uRectZ.value as Vector4).set(zx, sz, zw, h);
-        renderer.compute(lv.kernelZ, [Math.ceil(zw / 8), Math.ceil(h / 8), 1]);
+        renderer.compute(lv.kernelZ, [Math.ceil(zw / 8), h >> 3, 1]);
       }
     }
-    lv.ox = nx;
-    lv.oz = nz;
+    lv.ox = tx;
+    lv.oz = tz;
   }
 
   private sampleTex(xz: N, t0: StorageTexture, t1: StorageTexture): N {
@@ -248,6 +255,10 @@ export class MeadowCache {
   sampleA0 = (xz: N): N => texture(this.l0.texA, xz.div(L0_EXTENT)).level(float(0));
   sampleB0 = (xz: N): N => texture(this.l0.texB, xz.div(L0_EXTENT)).level(float(0));
   sampleC0 = (xz: N): N => texture(this.l0.texC, xz.div(L0_EXTENT)).level(float(0));
+  /** Direct L1 fetch for layers guaranteed strictly outside 72m of camera (e.g. outer GrassShells ring >= 106m). */
+  sampleA1 = (xz: N): N => texture(this.l1.texA, xz.div(L1_EXTENT)).level(float(0));
+  sampleB1 = (xz: N): N => texture(this.l1.texB, xz.div(L1_EXTENT)).level(float(0));
+  sampleC1 = (xz: N): N => texture(this.l1.texC, xz.div(L1_EXTENT)).level(float(0));
 
   dispose() {
     for (const lv of [this.l0, this.l1, this.lt, this.lh]) {

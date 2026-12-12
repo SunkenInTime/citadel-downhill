@@ -160,8 +160,8 @@ export class EndlessGenerator {
    * the rhythm (a large turret every fourth bay, watch turrets between); the head bays buried in
    * the hillside carry none.
    */
-  private planWall(zTarget: number) {
-    if (this.wallPlanned <= zTarget) return;
+  private planWall(zTarget: number): boolean {
+    if (this.wallPlanned <= zTarget) return false;
     const c = this.course;
     while (this.wallPlanned > zTarget) {
       const zTop = this.wallPlanned;
@@ -177,6 +177,7 @@ export class EndlessGenerator {
     }
     c.walls = merged;
     c.reindex();
+    return true;
   }
 
   private generateRows(upTo: number) {
@@ -190,7 +191,7 @@ export class EndlessGenerator {
     const prevRowHi = hf.rowHi;
     const recipe = this.spine.recipe;
     const horizonInset = 8;
-    this.planWall(hf.rowZ(r1) - horizonInset);
+    const wallAdded = this.planWall(hf.rowZ(r1) - horizonInset);
     const horizon = new TrackSpine({
       ...recipe,
       wall: { ...recipe.wall, spans: [[WALL_START, hf.rowZ(r1) - horizonInset]], approach: 16, inset: horizonInset, growIn: 0 },
@@ -208,7 +209,8 @@ export class EndlessGenerator {
     hf.rowHi = r2;
     hf.rowLo = Math.max(0, r2 - hf.nz + 2);
     paintMap(this.course, r0, r1, { stone: () => 0, lineX: this.spine.x, meanGrade: GRADE });
-    const ceilStart = Math.max(hf.rowLo, r0 - 32);
+    // Only back up 32 rows when planWall actually added new casters (once per 96 m); otherwise rows < r0 are already exact!
+    const ceilStart = wallAdded || r0 === 0 ? Math.max(hf.rowLo, r0 - 32) : r0;
     bakeSunCeiling(this.course, this.course.casters, ceilStart, r1);
     // Lightweight plain-grass fill for the provisional horizon rows
     const map = hf.map, ceil = hf.ceil, nx = hf.nx;

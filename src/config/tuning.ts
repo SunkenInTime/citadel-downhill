@@ -943,6 +943,6 @@ export const CAPE_SIM = {
 
 export const ENDLESS = {
   windowRows: 1280,
-  chunk: 8,
+  chunk: 4,
   aheadRows: 640,
 };

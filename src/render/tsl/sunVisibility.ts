@@ -132,7 +132,6 @@ export class SunMap {
     const up = this.tmpUp.setFromMatrixColumn(cam.matrixWorld, 1);
     cam.position.addScaledVector(right, -sx).addScaledVector(up, -sy);
     cam.updateMatrixWorld(true);
-    cam.updateProjectionMatrix();
     this.matrix.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.camPos.value.copy(cam.position);
     this.center.value.copy(target);
@@ -147,7 +146,6 @@ export class SunMap {
     scene.overrideMaterial = mat;
     renderer.setRenderTarget(this.rt);
     renderer.setClearColor(0x000000, 0);
-    renderer.clear();
     renderer.render(scene, this.cam);
     renderer.setRenderTarget(prevTarget);
     scene.overrideMaterial = prevOverride;

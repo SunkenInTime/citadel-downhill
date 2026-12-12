@@ -270,7 +270,13 @@ export class ClothSim {
   private nc = 0;
   private ci!: Uint16Array;
   private cj!: Uint16Array;
+  private ci3!: Uint16Array;
+  private cj3!: Uint16Array;
+  private cWi!: Float32Array;
+  private cWj!: Float32Array;
   private ck!: Uint8Array;
+  /** Indices of BendWeft / BendWarp constraints for the end-of-step fold pass. */
+  private bendIdx!: Uint16Array;
   /** Rest length in the flat pattern, split across / along the cloth so the glide can widen it. */
   private cu!: Float32Array;
   private cv!: Float32Array;
@@ -279,11 +285,25 @@ export class ClothSim {
   private cs!: Float32Array;
   /** Tethers only: the collar half-width under the pin, which the glide does not widen. */
   private cx!: Float32Array;
-  /** Rest length this tick. */
+  /** Rest length and squared rest length this tick. */
   private cl!: Float32Array;
+  private cl2!: Float32Array;
+  private cL0!: Float32Array;
   /** Per-iteration stiffness against stretch and against compression (0 = that side is free). */
   private kS!: Float32Array;
   private kC!: Float32Array;
+
+  /** Per-tick precomputed collider caches (avoid recomputing capsule/ellipsoid/back invariants 2000x per tick). */
+  private capCache = new Float32Array(8 * 10); // ax,ay,az, bx,by,bz, invL2, r, r2, pad
+  private capN = 0;
+  private elCache = new Float32Array(4 * 18); // cx,cy,cz, ax(3), ay(3), az(3), r0,r1,r2, invR0,invR1,invR2
+  private elN = 0;
+  private backZ: Float32Array[] = [];
+  private backFlat = new Float32Array(4 * 16); // o(3), ax(3), ay(3), az(3), x0, y0, cell, invCell
+  private backDim = new Int32Array(4 * 2);     // nx, ny
+  private backN = 0;
+  private nearFlow = [0, 0, 0];
+  private farFlow = [0, 0, 0];
 
   /** Rest offsets in the rider frame (right, up, back): the hanging pattern and the glide wing. */
   private wing: Float32Array;
@@ -406,8 +426,25 @@ export class ClothSim {
     }
     this.nc = I.length;
     this.ci = Uint16Array.from(I); this.cj = Uint16Array.from(J); this.ck = Uint8Array.from(Kd);
+    this.ci3 = new Uint16Array(this.nc);
+    this.cj3 = new Uint16Array(this.nc);
+    this.cWi = new Float32Array(this.nc);
+    this.cWj = new Float32Array(this.nc);
+    const bends: number[] = [];
+    for (let k = 0; k < this.nc; k++) {
+      this.ci3[k] = this.ci[k] * 3;
+      this.cj3[k] = this.cj[k] * 3;
+      const wi = this.invMass[this.ci[k]], wj = this.invMass[this.cj[k]];
+      const w = wi + wj;
+      if (w > 0) { this.cWi[k] = wi / w; this.cWj[k] = wj / w; }
+      if (this.ck[k] === Kind.BendWeft || this.ck[k] === Kind.BendWarp) bends.push(k);
+    }
+    this.bendIdx = Uint16Array.from(bends);
     this.cu = Float32Array.from(U); this.cv = Float32Array.from(V); this.cr = Uint8Array.from(R); this.cs = Float32Array.from(S); this.cx = Float32Array.from(X);
     this.cl = new Float32Array(this.nc);
+    this.cl2 = new Float32Array(this.nc);
+    this.cL0 = new Float32Array(this.nc);
+    for (let k = 0; k < this.nc; k++) this.cL0[k] = Math.sqrt(U[k] * U[k] + V[k] * V[k]);
     this.kS = new Float32Array(this.nc);
     this.kC = new Float32Array(this.nc);
     for (let k = 0; k < this.nc; k++) {
@@ -468,87 +505,157 @@ export class ClothSim {
     }
   }
 
-  /** Push particle i out of the rider and bike, then enforce the dorsal fields and the ground. */
-  private collide(i: number, d: CapeDrive) {
-    const pos = this.pos;
+  /** Precompute per-tick capsule, ellipsoid, and back-field invariants once instead of per-particle per-iteration. */
+  private prepColliders(d: CapeDrive) {
     const m = K.skin;
-    // the colliders stand where the rider will be at the end of the frame: meet them there
-    const lg = this.lag;
-    const x0 = pos[i * 3] + lg[0], y0 = pos[i * 3 + 1] + lg[1], z0 = pos[i * 3 + 2] + lg[2];
-    let px = x0, py = y0, pz = z0;
     const cp = d.capsules;
-    for (let k = 0; k < d.capsuleCount; k++) {
-      const o = k * 7;
+    const cn = d.capsuleCount;
+    if (cn * 10 > this.capCache.length) this.capCache = new Float32Array(cn * 10);
+    const cc = this.capCache;
+    const acY = d.ac[1];
+    for (let k = 0; k < cn; k++) {
+      const o = k * 7, c = k * 10;
       const ax = cp[o], ay = cp[o + 1], az = cp[o + 2];
       const bx = cp[o + 3] - ax, by = cp[o + 4] - ay, bz = cp[o + 5] - az;
       const l2 = bx * bx + by * by + bz * bz;
-      // extra clearance only for what sits well below the collar (the saddle, which the cloth tents
-      // over). The head and the shoulders are right at the collar: padding them balls the cloth up
-      // into a knot behind the neck.
-      const drop = d.ac[1] - (ay > cp[o + 4] ? ay : cp[o + 4]);
+      const drop = acY - (ay > cp[o + 4] ? ay : cp[o + 4]);
       const r = cp[o + 6] + m + K.capsulePad * smooth(0.2, 0.42, drop);
-      let t = l2 > 1e-9 ? ((px - ax) * bx + (py - ay) * by + (pz - az) * bz) / l2 : 0;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const qx = px - (ax + bx * t), qy = py - (ay + by * t), qz = pz - (az + bz * t);
-      const ql = Math.sqrt(qx * qx + qy * qy + qz * qz);
-      if (ql < r && ql > 1e-6) { const k2 = (r - ql) / ql; px += qx * k2; py += qy * k2; pz += qz * k2; }
+      cc[c] = ax; cc[c + 1] = ay; cc[c + 2] = az;
+      cc[c + 3] = bx; cc[c + 4] = by; cc[c + 5] = bz;
+      cc[c + 6] = l2 > 1e-9 ? 1 / l2 : 0;
+      cc[c + 7] = r; cc[c + 8] = r * r;
     }
+    this.capN = cn;
+
     const el = d.ellipsoids;
-    for (let k = 0; k < d.ellipsoidCount; k++) {
-      const o = k * 15;
-      const dx = px - el[o], dy = py - el[o + 1], dz = pz - el[o + 2];
+    const en = d.ellipsoidCount;
+    if (en * 18 > this.elCache.length) this.elCache = new Float32Array(en * 18);
+    const ec = this.elCache;
+    for (let k = 0; k < en; k++) {
+      const o = k * 15, c = k * 18;
+      for (let j = 0; j < 12; j++) ec[c + j] = el[o + j];
       const r0 = el[o + 12] + m + K.capsulePad, r1 = el[o + 13] + m, r2 = el[o + 14] + m;
-      const u = (dx * el[o + 3] + dy * el[o + 4] + dz * el[o + 5]) / r0;
-      const v = (dx * el[o + 6] + dy * el[o + 7] + dz * el[o + 8]) / r1;
-      const w = (dx * el[o + 9] + dy * el[o + 10] + dz * el[o + 11]) / r2;
-      const l = Math.sqrt(u * u + v * v + w * w);
-      if (l < 1 && l > 1e-6) {
-        const g = (1 - l) / l;
-        const du = u * g * r0, dv = v * g * r1, dw = w * g * r2;
-        px += du * el[o + 3] + dv * el[o + 6] + dw * el[o + 9];
-        py += du * el[o + 4] + dv * el[o + 7] + dw * el[o + 10];
-        pz += du * el[o + 5] + dv * el[o + 8] + dw * el[o + 11];
-      }
+      ec[c + 12] = r0; ec[c + 13] = r1; ec[c + 14] = r2;
+      ec[c + 15] = 1 / r0; ec[c + 16] = 1 / r1; ec[c + 17] = 1 / r2;
     }
-    // the collar's set: close under the neck the cloth lies down the back, it does not stand up it
-    const row = (i / this.cols) | 0;
-    if (row <= K.neckRows) {
-      const pin = (i - row * this.cols) * 3, sp = this.spine;
-      const hgt = (px - lg[0] - pos[pin]) * sp[0] + (py - lg[1] - pos[pin + 1]) * sp[1] + (pz - lg[2] - pos[pin + 2]) * sp[2];
-      const over = hgt - (K.neckRise[0] + K.neckRise[1] * row);
-      if (over > 0) { px -= sp[0] * over; py -= sp[1] * over; pz -= sp[2] * over; }
-    } else {
-      // the ceiling: the cape floats, it does not stand up over the rider's head
-      const pin = (i - row * this.cols) * 3;
-      const dx = px - lg[0] - pos[pin], dz = pz - lg[2] - pos[pin + 2];
-      const over = py - lg[1] - pos[pin + 1] - (K.ceil[0] + this.ceilSlope * Math.sqrt(dx * dx + dz * dz));
-      if (over > 0) py -= over * K.ceilK;
-    }
-    for (let k = 0; k < d.backs.length; k++) {
+    this.elN = en;
+
+    const bn = d.backs.length;
+    this.backZ.length = bn;
+    if (bn * 16 > this.backFlat.length) this.backFlat = new Float32Array(bn * 16);
+    if (bn * 2 > this.backDim.length) this.backDim = new Int32Array(bn * 2);
+    const bf = this.backFlat, bd = this.backDim;
+    for (let k = 0; k < bn; k++) {
       const f = d.backs[k];
-      const rx = px - f.o[0], ry = py - f.o[1], rz = pz - f.o[2];
-      const lx = rx * f.ax[0] + ry * f.ax[1] + rz * f.ax[2];
-      const ly = rx * f.ay[0] + ry * f.ay[1] + rz * f.ay[2];
-      const lz = rx * f.az[0] + ry * f.az[1] + rz * f.az[2];
-      let gy = (ly - f.y0) / f.cell;
-      if (gy < -1.5 || gy > f.ny + 0.5) continue;
-      gy = gy < 0 ? 0 : gy > f.ny - 1.001 ? f.ny - 1.001 : gy;
-      const gxRaw = (lx - f.x0) / f.cell;
-      // beyond the shoulders the surface wraps forward around the flank
-      const over = gxRaw < 0 ? -gxRaw : gxRaw > f.nx - 1 ? gxRaw - (f.nx - 1) : 0;
-      if (over * f.cell > 0.22) continue;
-      const gx = gxRaw < 0 ? 0 : gxRaw > f.nx - 1.001 ? f.nx - 1.001 : gxRaw;
-      const ix = gx | 0, iy = gy | 0;
-      const fx = gx - ix, fy = gy - iy;
-      const zf = smoothBack(f);
-      const z00 = zf[iy * f.nx + ix], z10 = zf[iy * f.nx + ix + 1], z01 = zf[(iy + 1) * f.nx + ix], z11 = zf[(iy + 1) * f.nx + ix + 1];
-      const need = (z00 * (1 - fx) + z10 * fx) * (1 - fy) + (z01 * (1 - fx) + z11 * fx) * fy + m - over * f.cell * 1.6;
-      if (lz < need) { const k2 = need - lz; px += f.az[0] * k2; py += f.az[1] * k2; pz += f.az[2] * k2; }
+      this.backZ[k] = smoothBack(f);
+      const b = k * 16;
+      bf[b] = f.o[0]; bf[b + 1] = f.o[1]; bf[b + 2] = f.o[2];
+      bf[b + 3] = f.ax[0]; bf[b + 4] = f.ax[1]; bf[b + 5] = f.ax[2];
+      bf[b + 6] = f.ay[0]; bf[b + 7] = f.ay[1]; bf[b + 8] = f.ay[2];
+      bf[b + 9] = f.az[0]; bf[b + 10] = f.az[1]; bf[b + 11] = f.az[2];
+      bf[b + 12] = f.x0; bf[b + 13] = f.y0; bf[b + 14] = f.cell; bf[b + 15] = 1 / f.cell;
+      bd[k * 2] = f.nx; bd[k * 2 + 1] = f.ny;
     }
-    if (py < d.groundY + 0.03) py = d.groundY + 0.03;
-    if (px !== x0 || py !== y0 || pz !== z0) {
-      pos[i * 3] = px - lg[0]; pos[i * 3 + 1] = py - lg[1]; pos[i * 3 + 2] = pz - lg[2];
-      this.touch[i] = 1;
+    this.backN = bn;
+  }
+
+  /** Push all free particles out of the rider and bike, then enforce the dorsal fields and the ground. */
+  private collideAll(d: CapeDrive) {
+    const pos = this.pos, touch = this.touch;
+    const cols = this.cols, rows = this.rows;
+    const m = K.skin;
+    const lg = this.lag;
+    const lg0 = lg[0], lg1 = lg[1], lg2 = lg[2];
+    const cc = this.capCache, cn = this.capN;
+    const ec = this.elCache, en = this.elN;
+    const bf = this.backFlat, bd = this.backDim, bn = this.backN, backZ = this.backZ;
+    const sp = this.spine;
+    const sp0 = sp[0], sp1 = sp[1], sp2 = sp[2];
+    const neckRows = K.neckRows, neckRise0 = K.neckRise[0], neckRise1 = K.neckRise[1];
+    const ceil0 = K.ceil[0], ceilSlope = this.ceilSlope, ceilK = K.ceilK;
+    const groundMin = d.groundY + 0.03;
+
+    for (let row = 1; row < rows; row++) {
+      const rowBase = row * cols;
+      const isNeck = row <= neckRows;
+      const neckLimit = neckRise0 + neckRise1 * row;
+      for (let col = 0; col < cols; col++) {
+        const i = rowBase + col;
+        const i3 = i * 3;
+        const x0 = pos[i3] + lg0, y0 = pos[i3 + 1] + lg1, z0 = pos[i3 + 2] + lg2;
+        let px = x0, py = y0, pz = z0;
+        for (let k = 0; k < cn; k++) {
+          const c = k * 10;
+          const ax = cc[c], ay = cc[c + 1], az = cc[c + 2];
+          const bx = cc[c + 3], by = cc[c + 4], bz = cc[c + 5];
+          const invL2 = cc[c + 6];
+          let t = invL2 > 0 ? ((px - ax) * bx + (py - ay) * by + (pz - az) * bz) * invL2 : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const qx = px - (ax + bx * t), qy = py - (ay + by * t), qz = pz - (az + bz * t);
+          const q2 = qx * qx + qy * qy + qz * qz;
+          if (q2 < cc[c + 8] && q2 > 1e-12) {
+            const ql = Math.sqrt(q2);
+            const k2 = (cc[c + 7] - ql) / ql;
+            px += qx * k2; py += qy * k2; pz += qz * k2;
+          }
+        }
+        for (let k = 0; k < en; k++) {
+          const c = k * 18;
+          const dx = px - ec[c], dy = py - ec[c + 1], dz = pz - ec[c + 2];
+          const u = (dx * ec[c + 3] + dy * ec[c + 4] + dz * ec[c + 5]) * ec[c + 15];
+          const v = (dx * ec[c + 6] + dy * ec[c + 7] + dz * ec[c + 8]) * ec[c + 16];
+          const w = (dx * ec[c + 9] + dy * ec[c + 10] + dz * ec[c + 11]) * ec[c + 17];
+          const l2 = u * u + v * v + w * w;
+          if (l2 < 1 && l2 > 1e-12) {
+            const l = Math.sqrt(l2);
+            const g = (1 - l) / l;
+            const du = u * g * ec[c + 12], dv = v * g * ec[c + 13], dw = w * g * ec[c + 14];
+            px += du * ec[c + 3] + dv * ec[c + 6] + dw * ec[c + 9];
+            py += du * ec[c + 4] + dv * ec[c + 7] + dw * ec[c + 10];
+            pz += du * ec[c + 5] + dv * ec[c + 8] + dw * ec[c + 11];
+          }
+        }
+        const pin = col * 3;
+        if (isNeck) {
+          const hgt = (px - lg0 - pos[pin]) * sp0 + (py - lg1 - pos[pin + 1]) * sp1 + (pz - lg2 - pos[pin + 2]) * sp2;
+          const over = hgt - neckLimit;
+          if (over > 0) { px -= sp0 * over; py -= sp1 * over; pz -= sp2 * over; }
+        } else {
+          const dx = px - lg0 - pos[pin], dz = pz - lg2 - pos[pin + 2];
+          const over = py - lg1 - pos[pin + 1] - (ceil0 + ceilSlope * Math.sqrt(dx * dx + dz * dz));
+          if (over > 0) py -= over * ceilK;
+        }
+        for (let k = 0; k < bn; k++) {
+          const b = k * 16;
+          const rx = px - bf[b], ry = py - bf[b + 1], rz = pz - bf[b + 2];
+          const invCell = bf[b + 15];
+          const ly = rx * bf[b + 6] + ry * bf[b + 7] + rz * bf[b + 8];
+          const ny = bd[k * 2 + 1];
+          let gy = (ly - bf[b + 13]) * invCell;
+          if (gy < -1.5 || gy > ny + 0.5) continue;
+          const lx = rx * bf[b + 3] + ry * bf[b + 4] + rz * bf[b + 5];
+          const nx = bd[k * 2];
+          const gxRaw = (lx - bf[b + 12]) * invCell;
+          const over = gxRaw < 0 ? -gxRaw : gxRaw > nx - 1 ? gxRaw - (nx - 1) : 0;
+          const cell = bf[b + 14];
+          if (over * cell > 0.22) continue;
+          const lz = rx * bf[b + 9] + ry * bf[b + 10] + rz * bf[b + 11];
+          gy = gy < 0 ? 0 : gy > ny - 1.001 ? ny - 1.001 : gy;
+          const gx = gxRaw < 0 ? 0 : gxRaw > nx - 1.001 ? nx - 1.001 : gxRaw;
+          const ix = gx | 0, iy = gy | 0;
+          const fx = gx - ix, fy = gy - iy;
+          const zf = backZ[k];
+          const base = iy * nx + ix;
+          const z00 = zf[base], z10 = zf[base + 1], z01 = zf[base + nx], z11 = zf[base + nx + 1];
+          const need = (z00 * (1 - fx) + z10 * fx) * (1 - fy) + (z01 * (1 - fx) + z11 * fx) * fy + m - over * cell * 1.6;
+          if (lz < need) { const k2 = need - lz; px += bf[b + 9] * k2; py += bf[b + 10] * k2; pz += bf[b + 11] * k2; }
+        }
+        if (py < groundMin) py = groundMin;
+        if (px !== x0 || py !== y0 || pz !== z0) {
+          pos[i3] = px - lg0; pos[i3 + 1] = py - lg1; pos[i3 + 2] = pz - lg2;
+          touch[i] = 1;
+        }
+      }
     }
   }
 
@@ -609,9 +716,10 @@ export class ClothSim {
         this.vel[i * 3 + a] = d.vel[a] - d.frameVel[a];
       }
     }
+    this.prepColliders(d);
+    this.collideAll(d);
     for (let i = this.cols; i < this.n; i++) {
-      this.collide(i, d);
-      for (let a = 0; a < 3; a++) this.prev[i * 3 + a] = this.pos[i * 3 + a];
+      this.prev[i * 3] = this.pos[i * 3]; this.prev[i * 3 + 1] = this.pos[i * 3 + 1]; this.prev[i * 3 + 2] = this.pos[i * 3 + 2];
     }
     for (let a = 0; a < 3; a++) {
       this.anchorPrev[a] = d.al[a]; this.anchorPrev[3 + a] = d.ac[a]; this.anchorPrev[6 + a] = d.ar[a];
@@ -628,12 +736,14 @@ export class ClothSim {
 
   /** This tick's rest lengths: the glide widens the cut, the collar gathers the first rows. */
   private restLengths(d: CapeDrive) {
-    const { rows, rowS, rowK, cl, cu, cv, cs, cx, cr, ck } = this;
+    const { rows, rowS, rowK, cl, cl2, cL0, cu, cv, cs, cx, cr, ck } = this;
     const pinned = Math.hypot(d.ar[0] - d.al[0], d.ar[1] - d.al[1], d.ar[2] - d.al[2]) / K.widthTop;
     const gather = pinned < 1 ? pinned : 1;
+    const spread = this.spread;
+    const flatSpread = spread < 1e-6;
     for (let r = 0; r < rows; r++) {
       const v = r / (rows - 1);
-      rowS[r] = 1 + this.spread * K.glideSpread * v;
+      rowS[r] = 1 + spread * K.glideSpread * v;
       // a batten asks for no more width than the collar lets the cloth have this close to it
       rowK[r] = gather + (1 - gather) * smooth(0, 0.3, v);
     }
@@ -641,14 +751,27 @@ export class ClothSim {
     // in still air the weft gives way under compression, and the cape hangs in pleats
     const weftC = K.weftSlack + (K.weft[1] - K.weftSlack) * o;
     for (let a = 0; a < 3; a++) bat[a] = K.battenRest[a] + (K.batten[a] - K.battenRest[a]) * o;
-    for (let k = 0; k < this.nc; k++) {
-      const r = cr[k];
-      const kind = ck[k];
-      const s = kind === Kind.Warp || kind === Kind.BendWarp || kind === Kind.Shear ? 0.5 * (rowS[r] + rowS[r - (kind === Kind.BendWarp ? 2 : 1)]) : rowS[r];
-      const u = cu[k] * s + cx[k] * (s - 1), v = cv[k];
-      const L = Math.sqrt(u * u + v * v);
-      cl[k] = kind === Kind.Batten ? L * rowK[r] * bat[cs[k]] : L * cs[k];
-      if (kind === Kind.Weft) kC[k] = weftC;
+    if (flatSpread) {
+      for (let k = 0; k < this.nc; k++) {
+        const kind = ck[k];
+        const L = cL0[k];
+        const target = kind === Kind.Batten ? L * rowK[cr[k]] * bat[cs[k]] : L * cs[k];
+        cl[k] = target;
+        cl2[k] = target * target;
+        if (kind === Kind.Weft) kC[k] = weftC;
+      }
+    } else {
+      for (let k = 0; k < this.nc; k++) {
+        const r = cr[k];
+        const kind = ck[k];
+        const s = kind === Kind.Warp || kind === Kind.BendWarp || kind === Kind.Shear ? 0.5 * (rowS[r] + rowS[r - (kind === Kind.BendWarp ? 2 : 1)]) : rowS[r];
+        const u = cu[k] * s + cx[k] * (s - 1), v = cv[k];
+        const L = Math.sqrt(u * u + v * v);
+        const target = kind === Kind.Batten ? L * rowK[r] * bat[cs[k]] : L * cs[k];
+        cl[k] = target;
+        cl2[k] = target * target;
+        if (kind === Kind.Weft) kC[k] = weftC;
+      }
     }
   }
 
@@ -744,7 +867,7 @@ export class ClothSim {
       out[0] = x * s; out[1] = y * s; out[2] = z * s;
       return Ue;
     };
-    const near = [0, 0, 0], far = [0, 0, 0];
+    const near = this.nearFlow, far = this.farFlow;
     const UeNear = flowOf(K.wake, near);
     const UeFar = flowOf(1, far);
     // cornering sweep, capped against the flow it bends
@@ -796,7 +919,8 @@ export class ClothSim {
     const damp = 1 - K.damping;
     const matchW = d.glide > 0 ? K.glideMatch * this.spread : 0;
     const matchMax = K.matchSpeed * h;
-    const { ci, cj, ck, cl, kS, kC, nc, qArea, qWave, triW } = this;
+    this.prepColliders(d);
+    const { ci, cj, ci3, cj3, cWi, cWj, cl, cl2, kS, kC, nc, qArea, qWave, triW } = this;
     const nearX = near[0], nearY = near[1], nearZ = near[2];
     const dfx = far[0] - nearX, dfy = far[1] - nearY, dfz = far[2] - nearZ;
     const dUe = UeFar - UeNear;
@@ -879,25 +1003,25 @@ export class ClothSim {
       // --- constraints
       for (let it = 0; it < K.iterations; it++) {
         for (let k = 0; k < nc; k++) {
-          const i3 = ci[k] * 3, j3 = cj[k] * 3;
-          const wi = invMass[ci[k]], wj = invMass[cj[k]];
-          const w = wi + wj;
-          if (w === 0) continue;
+          const wi = cWi[k], wj = cWj[k];
+          if (wi === 0 && wj === 0) continue;
+          const i3 = ci3[k], j3 = cj3[k];
           const dx = pos[i3] - pos[j3], dy = pos[i3 + 1] - pos[j3 + 1], dz = pos[i3 + 2] - pos[j3 + 2];
-          const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (len < 1e-7) continue;
-          const C = len - cl[k];
-          const stiff = C > 0 ? kS[k] : kC[k];
+          const len2 = dx * dx + dy * dy + dz * dz;
+          if (len2 < 1e-14) continue;
+          const stiff = len2 > cl2[k] ? kS[k] : kC[k];
           if (stiff === 0) continue;
-          const s = (stiff * C) / (len * w);
-          pos[i3] -= dx * s * wi; pos[i3 + 1] -= dy * s * wi; pos[i3 + 2] -= dz * s * wi;
-          pos[j3] += dx * s * wj; pos[j3 + 1] += dy * s * wj; pos[j3 + 2] += dz * s * wj;
+          const len = Math.sqrt(len2);
+          const s = stiff * (1 - cl[k] / len);
+          const si = s * wi, sj = s * wj;
+          pos[i3] -= dx * si; pos[i3 + 1] -= dy * si; pos[i3 + 2] -= dz * si;
+          pos[j3] += dx * sj; pos[j3 + 1] += dy * sj; pos[j3 + 2] += dz * sj;
         }
         // last iteration: relax cell-scale buckles out of the cloth's plane before the colliders
         if (it === K.iterations - 1) this.unDimple(K.dimple[0] + (K.dimple[1] - K.dimple[0]) * this.open);
         // colliders on every iteration of every substep: body volumes first, the dorsal fields last
         // so that nothing a capsule does can leave cloth forward of the rider's back
-        for (let i = cols; i < n; i++) this.collide(i, d);
+        this.collideAll(d);
       }
       // --- velocities
       const vMax = 45;
@@ -918,10 +1042,10 @@ export class ClothSim {
     // --- fold: how far the cloth is doubled over two cells, either way
     const fold = this.fold;
     fold.fill(0);
-    for (let k = 0; k < nc; k++) {
-      const kind = ck[k];
-      if (kind !== Kind.BendWeft && kind !== Kind.BendWarp) continue;
-      const i3 = ci[k] * 3, j3 = cj[k] * 3;
+    const bendIdx = this.bendIdx;
+    for (let bi = 0; bi < bendIdx.length; bi++) {
+      const k = bendIdx[bi];
+      const i3 = ci3[k], j3 = cj3[k];
       const dx = pos[i3] - pos[j3], dy = pos[i3 + 1] - pos[j3 + 1], dz = pos[i3 + 2] - pos[j3 + 2];
       const comp = (1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / cl[k]) * 3;
       const mid = (ci[k] + cj[k]) >> 1;

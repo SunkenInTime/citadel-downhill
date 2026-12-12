@@ -308,22 +308,27 @@ export class GameView {
     // collar anchors and this frame's body colliders, straight from the posed rig
     this.rider.capeColliders(d);
     const h = snap.heading;
-    d.back = [Math.sin(h), 0, Math.cos(h)];
-    d.right = [Math.cos(h), 0, -Math.sin(h)];
-    d.up = [0, 1, 0];
-    d.vel = [snap.vx, snap.vy, snap.vz];
+    const sh = Math.sin(h), ch = Math.cos(h);
+    d.back[0] = sh; d.back[1] = 0; d.back[2] = ch;
+    d.right[0] = ch; d.right[1] = 0; d.right[2] = -sh;
+    d.up[0] = 0; d.up[1] = 1; d.up[2] = 0;
+    d.vel[0] = snap.vx; d.vel[1] = snap.vy; d.vel[2] = snap.vz;
     // the oblique alpine breeze: up-slope toward the cliff with a little lift, stronger at speed
     const gust = (1 + 0.22 * Math.sin(time * 0.7) + 0.12 * Math.sin(time * 1.9 + 1.3)) * (info.still > 0 ? CAPE_SIM.breezeStill : 1);
     const B = CAPE_SIM.breeze, K = CAPE_SIM.breezePerSpeed;
-    d.wind = [(B[0] + K[0] * snap.speed) * gust, (B[1] + K[1] * snap.speed) * gust, (B[2] + K[2] * snap.speed) * gust];
-    if (info.air) d.wind = [snap.vx + info.air[0] * gust, snap.vy + info.air[1] * gust, snap.vz + info.air[2] * gust];
+    if (info.air) {
+      d.wind[0] = snap.vx + info.air[0] * gust; d.wind[1] = snap.vy + info.air[1] * gust; d.wind[2] = snap.vz + info.air[2] * gust;
+    } else {
+      d.wind[0] = (B[0] + K[0] * snap.speed) * gust; d.wind[1] = (B[1] + K[1] * snap.speed) * gust; d.wind[2] = (B[2] + K[2] * snap.speed) * gust;
+    }
     const ta = this.tmpTa, tb = this.tmpTb;
     this.rider.torso(ta, tb);
     d.torsoA[0] = ta.x; d.torsoA[1] = ta.y; d.torsoA[2] = ta.z;
     d.torsoB[0] = tb.x; d.torsoB[1] = tb.y; d.torsoB[2] = tb.z;
     d.speed = snap.speed; d.glide = info.glide; d.tuck = snap.tuck; d.grind = info.grind; d.updraft = info.updraft;
     d.still = info.still; d.chargeLeft = info.chargeLeft; d.groundY = info.groundY; d.time = time;
-    d.frameVel = info.frozen ? [snap.vx, snap.vy, snap.vz] : [0, 0, 0];
+    if (info.frozen) { d.frameVel[0] = snap.vx; d.frameVel[1] = snap.vy; d.frameVel[2] = snap.vz; }
+    else { d.frameVel[0] = 0; d.frameVel[1] = 0; d.frameVel[2] = 0; }
     if (reset) { this.cape.reset(d); this.capeAcc = 0; }
     this.capeAcc += Math.min(dt, 0.05);
     const step = 1 / 120;
