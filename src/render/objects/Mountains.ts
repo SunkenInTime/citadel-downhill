@@ -15,7 +15,7 @@
 //     sunlit snow of the front massif stay clear (frames 11 and 14).
 import { Group, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, DoubleSide, type BufferGeometry, type Material, type Texture } from 'three/webgpu';
 import {
-  Fn, attribute, normalWorld, positionWorld, positionGeometry, normalGeometry, cameraPosition, normalize, saturate, mix, float, dot, max,
+  Fn, attribute, normalWorld, positionLocal, positionWorld, positionGeometry, normalGeometry, cameraPosition, normalize, saturate, mix, float, dot, max,
   smoothstep, pow, exp, texture, uv, dFdx, dFdy, fwidth, cross, inverseSqrt, varying, length, vec3, vec2, select, instanceIndex, abs, sign, fract,
 } from 'three/tsl';
 import { vnoise2 } from '../tsl/noise';
@@ -66,7 +66,20 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
   m.name = 'Alpine_Mountain';
   m.side = DoubleSide;
   /** Height above the range foot in the massif's own frame: the haze is laid in from this. */
-  const vH: N = varying(positionGeometry.y, 'vAlpineY');
+  // Fold each copy along its own ridge line. Anchor the low foothills
+  // and let the high rock break into horns and long asymmetric shoulders.
+  const phase = float(instanceIndex).mul(37.21);
+  const strike = positionGeometry.z.add(positionGeometry.x.mul(0.31));
+  const rock = vec2(strike, positionGeometry.x);
+  const uplift = vnoise2(rock.div(vec2(760, 1060)).add(phase));
+  const bend = vnoise2(rock.div(vec2(213, 524)).add(phase).add(31.76));
+  const fold = abs(fract(strike.div(1080).add(bend.mul(0.21)).add(phase)).sub(0.42));
+  const peak = float(1).sub(smoothstep(0.01, 0.43, fold));
+  const gully = vnoise2(rock.div(vec2(83, 164)).sub(phase));
+  const weight = smoothstep(108, 510, positionGeometry.y);
+  const offset = uplift.mul(222).add(peak.mul(252)).add(bend.mul(78)).add(gully.mul(48)).sub(204).mul(weight);
+  m.positionNode = positionLocal.add(vec3(0, offset, 0));
+  const vH: N = varying(positionGeometry.y.add(offset.mul(0.62)), 'vAlpineY');
   /** Which massif this is: 0 near, 1 its mirrored far end, 2.. the ranges standing behind. */
   const vInst: N = varying(float(instanceIndex), 'vAlpineInst');
   const vLocal: N = varying(positionGeometry.xz, 'vAlpineXZ');
@@ -76,10 +89,14 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
     const cav = smoothstep(0.2, 0.9, color.x);
     const tier = color.z;
     // no faceDirection: the second massif is a mirrored instance (reversed winding, correct normals)
-    const Ng = normalize(normalWorld);
-    let Nn: N = Ng;
     const st = uv();
     const dpx = dFdx(positionWorld), dpy = dFdy(positionWorld);
+    // Geometric facets follow the displaced silhouette. Correct the sign
+    // from the viewing ray, including on the two mirrored massifs.
+    const facetN = normalize(cross(dpx, dpy));
+    const outward = facetN.mul(sign(dot(facetN, cameraPosition.sub(positionWorld))));
+    const Ng = normalize(mix(normalize(normalWorld), outward, 0.76));
+    let Nn: N = Ng;
     if (normalMap) {
       const n = texture(normalMap, st).xyz.mul(2).sub(1);
       const dux = dFdx(st), duy = dFdy(st);
@@ -98,7 +115,7 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
     const low = exp(max(vH, 0).negate().div(ALPINE.hazeH));
     const tierAir = select(tier.lessThan(0.25), float(ALPINE.tierAir[0]), select(tier.lessThan(0.75), float(ALPINE.tierAir[1]), float(ALPINE.tierAir[2])));
     const B = ALPINE.back;
-    const behind = select(vInst.lessThan(0.5), float(ALPINE.nearAir), select(vInst.lessThan(1.5), float(ALPINE.farEndAir), select(vInst.lessThan(2.5), float(B[0].air), float(B[1].air))));
+    const behind = select(vInst.lessThan(0.5), float(ALPINE.nearAir), select(vInst.lessThan(1.5), float(ALPINE.farEndAir), select(vInst.lessThan(2.5), float(B[0].air), select(vInst.lessThan(3.5), float(B[1].air), float(B[2].air)))));
     const recede = saturate(behind.add(tierAir.mul(0.4)).add(far.mul(0.08)));
     // every massif is the same mesh: shift its noise phase so no two carry the same snow
     const instShift: N = vInst.mul(977.3);
@@ -120,8 +137,11 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
 
     const alb: N = map ? texture(map, st).rgb : col(ALPINE.rockLit);
     const albLum = dot(alb, LUMA);
-    const ndl = dot(Nn, sunDirNode);
-    const hN = saturate(vH.div(531));
+    // The range faces the valley sun almost squarely. Raking light from
+    // the same side of the sky separates the ribs from their lee slopes.
+    const key = normalize(sunDirNode.mul(vec3(0.39, 0.91, 1.88)));
+    const ndl = dot(Nn, key);
+    const hN = saturate(vH.div(590));
 
     // ---- snow: one continuous field, cut with a pixel-wide step ----
     const albSoft = map ? dot((texture(map, st) as N).bias(2.5).rgb, LUMA) : albLum;
@@ -136,16 +156,21 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
     const gully = smoothstep(0.48, 0.66, fall.add(float(1).sub(cav).mul(0.18))).mul(line);
     // ledges and gentler slopes hold snow, sheer walls shed it
     const flat = smoothstep(0.25, 0.75, Ng.y);
-    const F: N = baked.mul(0.74)
-      .add(gully.mul(0.36))
-      .add(smoothstep(0.7, 1.0, hN).mul(0.18))
-      .add(flat.mul(line).mul(0.2))
+    const shoulder = smoothstep(0.49, 0.91, hN);
+    const ledgeSnow = smoothstep(0.12, 0.74, Nn.y.add(edge.mul(0.36)));
+    const F: N = baked.mul(0.32)
+      .add(ledgeSnow.mul(0.34).mul(line))
+      .add(shoulder.mul(0.31))
+      .sub(float(1).sub(smoothstep(0.04, 0.45, Ng.y)).mul(0.31))
+      .add(gully.mul(0.26))
+      .add(smoothstep(0.74, 1.0, hN).mul(0.12))
+      .add(flat.mul(line).mul(0.1))
       .sub(float(1).sub(cav).mul(0.1))
-      .add(edge.mul(0.3))
+      .add(edge.mul(0.5))
       .add(load.sub(0.5).mul(ALPINE.snowLoad))
       .add(smoothstep(0.1, 0.75, dot(normalize(vec2(Ng.x, Ng.z).add(vec2(1e-4, 0))), vec2(ALPINE.leeDir[0], ALPINE.leeDir[1]))).mul(line).mul(ALPINE.leeSnow))
       // a rear tier keeps only its big snowfields: the small patches go first with depth
-      .sub(recede.mul(0.4))
+      .sub(recede.mul(0.21))
       .sub(0.04);
     // (never tighter than `snowSoft`: the snowline is a feathered brush edge, not a cut-out)
     const aw = max(fwidth(F).mul(0.75), ALPINE.snowSoft);
@@ -153,7 +178,7 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
 
     // ---- light: hard painterly terminator, gullies hold their shadow a little longer ----
     const [t0, t1] = ALPINE.terminator;
-    const ndlBroad = dot(Ng, sunDirNode);
+    const ndlBroad = dot(Ng, key);
     const D = smoothstep(t0, t1, mix(ndl, ndlBroad, ALPINE.planeBias)).mul(mix(float(0.8), float(1), cav));
     const streak = saturate(albLum.div(0.34));
     const rockLit = mix(col(ALPINE.rockShade), col(ALPINE.rockLit), streak.mul(0.55).add(0.45)).mul(mix(float(0.82), float(1.08), cav)).mul(mix(float(0.88), float(1.1), smoothstep(0.1, 0.8, hN)));
@@ -163,12 +188,18 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
     const shade = mix(rockShade, col(ALPINE.snowShade), snowK.mul(0.95));
     // past the terminator the lit planes keep turning: facets catch more or less sun, so the relief reads
     const facet = mix(float(0.74), float(1.12), smoothstep(0.1, 0.9, ndl));
-    const broad = smoothstep(-0.25, 0.95, dot(Ng, sunDirNode));
+    const broad = smoothstep(-0.25, 0.95, ndlBroad);
     const model = mix(float(0.8), float(1.1), broad);
     // a snowfield is modelled too: planes off the sun fall toward its own blue shade
     const snowBody = mix(float(ALPINE.snowBody[0]), float(ALPINE.snowBody[1]), smoothstep(0.15, 0.85, mix(ndl, ndlBroad, 0.5)));
     const litM = mix(lit.mul(facet.mul(model)), mix(col(ALPINE.snowShade), lit, snowBody.sub(ALPINE.snowBody[0]).div(ALPINE.snowBody[1] - ALPINE.snowBody[0]).mul(0.55).add(0.45)).mul(snowBody), snow);
     let c: N = mix(shade.mul(mix(model, float(1), snow.mul(0.5))), litM.mul(col(SUN_COLOR)), D);
+
+    const rib = saturate(ledgeSnow.mul(0.6).add(edge.mul(0.52)).add(0.22));
+    const mineral = mix(float(0.66), float(1.17), rib);
+    c = c.mul(mix(mineral, float(1), snow));
+    const glint = shoulder.mul(smoothstep(0.4, 0.89, ndl)).mul(snow);
+    c = mix(c, col(ALPINE.alpenglow), glint.mul(0.34));
 
     // ---- air: mist pooled in the troughs, thicker per tier; crests stay clear ----
     // depth flattens value before it hides it: a rear tier's snow and rock close toward one mid value
@@ -184,7 +215,14 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
     // shadow planes converge toward the sky behind them before the whole mass goes to haze
     c = mix(c, mix(c, skyColor(normalize(toP)), 0.35), saturate(far.mul(0.3).add(behind)).mul(float(1).sub(D)).mul(0.35));
     const airCol = mix(col(ALPINE.haze), col(ALPINE.hazeHigh), smoothstep(0.05, 0.6, hN));
-    return mix(c, airCol, air);
+    // Wisps hug a common elevation across the hollows. Noise runs
+    // along the contours so the banks sit within the range in parallax.
+    const mistP = vec2(vLocal.y.add(instShift).add(vLocal.x.mul(0.47)), vH);
+    const plume = vnoise2(mistP.div(vec2(378, 43))).mul(0.68)
+      .add(vnoise2(mistP.div(vec2(116, 17))).mul(0.32));
+    const cloud = smoothstep(0.48, 0.79, plume).mul(smoothstep(0.12, 0.36, hN))
+      .mul(float(1).sub(smoothstep(0.34, 0.59, hN))).mul(float(1).sub(recede.mul(0.7)));
+    return mix(mix(c, airCol, air), col(ALPINE.spindrift), cloud.mul(0.48));
   })();
   return m;
 }

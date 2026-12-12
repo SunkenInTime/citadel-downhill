@@ -92,7 +92,14 @@ export class Pipeline {
     const targets: Record<string, N> = this.giOn
       ? { output, gbuf: vec4(rel, select(length(positionWorld).lessThan(1.01), float(-1), float(0))), nrm: vec4(geoN.mul(0.5).add(0.5), 1) }
       : { output, gbuf: vec4(rel, 0) };
-    scenePass.setMRT(mrt(targets));
+    // The waterfall spray and particle puffs output zero alpha on the
+    // auxiliary targets. With the default NoBlending that replaced rock
+    // positions with zero, so the GI pass shaded entire mist rectangles.
+    const sceneMrt = mrt(targets);
+    const materialBlend = sceneMrt.getBlendMode('output');
+    sceneMrt.setBlendMode('gbuf', materialBlend);
+    if (this.giOn) sceneMrt.setBlendMode('nrm', materialBlend);
+    scenePass.setMRT(sceneMrt);
     this.scenePass = scenePass;
     const colorTex = scenePass.getTextureNode('output');
     const gbufTex = scenePass.getTextureNode('gbuf');

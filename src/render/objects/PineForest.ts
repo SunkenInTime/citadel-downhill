@@ -1,5 +1,5 @@
-// Spruce forest along the western meadow rim and out across the valley floor: ~600 four-tree copses
-// (2,400 trees) in ONE instanced draw call, each an octahedral depth-parallax impostor.
+// The inner belt uses solid spruces. The distant valley forest shares
+// one instanced draw of octahedral depth-parallax impostors.
 //
 // The atlas (blender/mountains/bake_tree_impostors.py) holds an 8 x 8 upper-hemisphere octahedral
 // grid of orthographic captures of one copse: albedo + coverage, and world normal + axial depth.
@@ -19,6 +19,7 @@ import {
   Fn, attribute, cameraPosition, normalize, saturate, mix, float, vec2, vec3, vec4, dot, max, min, abs, floor, cross, cos, sin, length, clamp,
   smoothstep, texture, textureLoad, ivec2, varying, select, log2, screenSize, positionWorld, fwidth, fract, exp2,
 } from 'three/tsl';
+import { SpruceLine } from './SpruceLine';
 import { SUN_COLOR } from '../../config/look';
 import { PINES } from '../../config/horizonLook';
 import { col } from '../tsl/palette';
@@ -158,16 +159,25 @@ export class PineForest {
   readonly group = new Group();
   readonly mesh: Mesh | null = null;
   readonly copses: number = 0;
+  readonly rim?: SpruceLine;
 
   constructor(assets: PineAssets | null, terrain: TerrainGPU) {
     this.group.name = 'PineForest';
     if (!assets) return;
     const { data } = assets;
-    const inst = scatter(PINES.count);
-    this.copses = inst.length / 4;
+    const sites = scatter(PINES.count);
+    this.copses = sites.length / 4;
+    const rim: number[] = [], far: number[] = [];
+    for (let i = 0; i < sites.length; i += 4) {
+      const group = sites[i] > PINES.xNear - PINES.rimDepth ? rim : far;
+      group.push(sites[i], sites[i + 1], sites[i + 2], sites[i + 3]);
+    }
+    this.rim = new SpruceLine(rim);
+    this.group.add(this.rim.mesh);
+    const inst = new Float32Array(far);
     const geo = stripGeometry(data);
     geo.setAttribute('copse', new InstancedBufferAttribute(inst, 4));
-    geo.instanceCount = this.copses;
+    geo.instanceCount = inst.length / 4;
     const mesh = new Mesh(geo as unknown as BufferGeometry, this.material(assets, terrain));
     mesh.frustumCulled = false;
     mesh.renderOrder = 3;
@@ -313,7 +323,7 @@ export class PineForest {
       const nBake: N = normalize(nrm.add(vec3(0, 1e-4, 0)));
       // far away the crown carries the light (the baked needles average to nothing); near, the
       // needles break it up
-      const farK: N = smoothstep(260, 40, cardPx);
+      const farK: N = float(1).sub(smoothstep(40, 260, cardPx));
       const crownW: N = mix(float(0.55), float(0.85), farK);
       const nl: N = normalize((nBake as N).mul(0.6).mul(float(1).sub(crownW)).add(normalize(crown).mul(crownW)));
       const nw: N = vec3(nl.x.mul(cyf).add(nl.z.mul(syf)), nl.y, nl.z.mul(cyf).sub(nl.x.mul(syf)));

@@ -433,9 +433,9 @@ export const CLIFF_LOOK = {
    *   grow      : what each source adds: ledge tops, joints, the colonies' own spread, the tongues
    *   dampAt    : how much of the face the damp bays cover at all
    */
-  mossAt: 0.45,
+  mossAt: 0.565,
   mossEdge: 0.09,
-  grow: { ledge: 0.95, joint: 0.75, colony: 2.0, tongue: 0.7 },
+  grow: { ledge: 0.98, joint: 0.58, colony: 1.6, tongue: 0.54 },
   jointAo: [0.5, 0.86] as const,
   dampAt: [0.34, 0.56] as const,
   /** Colony sizes (m): the damp bays, the colonies in them, their lobes; a tongue is `tongue` m wide and tall. */
@@ -452,9 +452,9 @@ export const CLIFF_LOOK = {
   mossTop: 0x459450,
   mossSun: 0x74ac38,
   /** Contact shadow the cover lays on the rock round its edge. */
-  mossContact: 0.4,
+  mossContact: 0.23,
   /** How much of the lilac air the moss takes (rock takes all of it): keeps the green green at distance. */
-  mossAir: 0.5,
+  mossAir: 0.71,
   /** Where rock meets the terrace the sky is cut off: e-fold height (m) and depth. */
   footH: 4,
   foot: 0.38,
@@ -467,3 +467,11 @@ export const CLIFF_LOOK = {
   skyConverge: 0.1,
   roughness: 0.85,
 };
+
+export const INLAY = {
+  enamel: [0x1d3066, 0x284f94],
+  gold: [0x998381, 0xf2bf58],
+  mortar: [0x424e93, 0xbda982],
+} as const;
+
+export const GRILLE = { interior: 0x090d1f, iron: 0x383f6d, bronze: 0x8c724e, gold: 0xe0bc72 };

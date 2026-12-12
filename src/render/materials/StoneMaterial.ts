@@ -10,18 +10,18 @@ import { MeshBasicNodeMaterial, DoubleSide, FrontSide, type Texture } from 'thre
 import {
   Fn, attribute, normalWorld, positionWorld, positionGeometry, cameraPosition, normalize, saturate, mix, vec3, vec2, float, dot,
   abs, max, min, faceDirection, smoothstep, pow, exp, floor, fract, sin, texture, uv, dFdx, dFdy, cross, inverseSqrt, varying,
-  instanceIndex, clamp, length, positionLocal, select, normalLocal, step, reflect, sqrt, If,
+  instanceIndex, clamp, length, positionLocal, select, normalLocal, step, reflect, sqrt, If, fwidth,
 } from 'three/tsl';
 import { CITADEL, SKY_KEY, SUN_COLOR, AERIAL, SHADOW, SUN_DIR, CITADEL_PLACEMENT } from '../../config/look';
 import {
   FORTRESS_SUN, FORTRESS_LIT, FORTRESS_SHADE, FORTRESS_GEOM, FORTRESS_MOSS, MOSS_PROVINCE, WALL_MOSS, WALL_MOSS_LOOK, WALL_TURF,
-  FORTRESS_FAR, CITADEL_KIT, CLIFF_LOOK,
+  FORTRESS_FAR, CITADEL_KIT, CLIFF_LOOK, INLAY,
 } from '../../config/fortressLook';
 import { col } from '../tsl/palette';
 import { skyColorClamped } from '../tsl/skyColor';
 import { applyAerial, applyWorldAerial, applyCliffAerial, aerialUniforms } from '../tsl/aerial';
 import { sunDirNode, type SunMap } from '../tsl/sunVisibility';
-import { vnoise2, fbm2, fbm2lo, cell2, hash11 } from '../tsl/noise';
+import { vnoise2, fbm2, fbm2lo, cell2, hash11, detailNoise } from '../tsl/noise';
 import {
   meadowUniforms, WIND_DIR,
 } from '../tsl/wind';
@@ -57,6 +57,7 @@ export interface StoneOpts {
   citadel?: boolean;
   /** The piece's UVs index the props' palette-swatch map (stone, dome cream, bell brass). */
   swatch?: boolean;
+  ramp?: boolean;
   /** Cliff pieces: height of the piece's crest in its own frame (m), where the sun reaches it. */
   crown?: number;
 }
@@ -399,6 +400,30 @@ export function makeCitadelKit(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpt
       g = g.add(f0.mul(env).mul(fres).mul(K.goldEnv).mul(open));
       g = g.add(f0.mul(sunCol).mul(gs.spec).mul(K.goldSpec));
       c = mix(c, g, gold);
+    }
+    if (opts.ramp) {
+      // Work in the deck frame so the stone courses and brass fillets
+      // follow the curved launch surface without any coplanar decals.
+      const deck: N = varying(positionGeometry.xz, 'vDeck');
+      const x = abs(deck.x), z = deck.y.negate();
+      const aa = max(max(fwidth(x), fwidth(z)).mul(0.63), 0.006);
+      const band = (d: N, w: number) => float(1).sub(smoothstep(float(w).sub(aa), aa.add(w), abs(d)));
+      const pigment = (pair: readonly [number, number]) => mix(col(pair[0]), col(pair[1]), vis);
+      const blue = pigment(INLAY.enamel), brass = pigment(INLAY.gold);
+      const y = abs(z.sub(10.8));
+      const r = length(vec2(x, y.mul(0.7)));
+      const star = min(x.mul(4.3).add(y.mul(0.51)), x.add(y.mul(3.7)));
+      const panel = abs(x.sub(3.38));
+      const t = abs(fract(z.div(2)).sub(0.5)).mul(2);
+      const tile = fract(vec2(deck.x.div(1.8).add(0.5), z.div(2.25))).sub(0.5);
+      const joint = band(float(0.5).sub(max(abs(tile.x), abs(tile.y))).mul(2), 0.014);
+      const grain = detailNoise(deck.mul(vec2(3.3, 1.7))).mul(0.09).add(0.9);
+      let marble = mix(c.mul(grain), pigment(INLAY.mortar), joint.mul(0.45));
+      const gem = band(panel.add(t.mul(0.48)), 0.14);
+      const fillet = max(band(panel.sub(0.2), 0.036), band(panel.sub(0.31), 0.017));
+      marble = mix(marble, blue, max(band(panel, 0.215), band(r, 1.14)));
+      marble = mix(marble, brass, max(max(fillet, gem), max(band(r.sub(1.15), 0.052), band(star, 1.1))));
+      c = mix(c, marble, smoothstep(0.58, 0.89, Ng.y).mul(float(1).sub(smoothstep(80, 205, dist))));
     }
     // shade converges on the sky with distance exactly as the Citadel's does; lit stone holds its value
     const aerialK = mix(wC.add(wB.mul(0.3)).add(wA.mul(0.02)), float(0.08), gold);

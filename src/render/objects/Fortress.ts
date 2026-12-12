@@ -15,6 +15,7 @@ import { type AssetId, type Placement, ASSET_FALLBACK, CLIFF_KIT } from '../../w
 import { stoneMaterialFor, type StoneCtx, type StoneTex } from '../materials/StoneMaterial';
 import { LAYER_CASTER, LAYER_KIT } from '../tsl/sunVisibility';
 import { gateStandards, livery, standardMaterial } from './GateStandards';
+import { culvertGrilles } from './Culvert';
 import { RampartSignals } from './RampartSignals';
 import { HangingValley } from './HangingValley';
 import { WallMoss, reshapeBank, type MossItem } from './WallMoss';
@@ -23,6 +24,7 @@ interface Prim {
   geo: BufferGeometry; mat: string; tex: StoneTex; casts: boolean; foot?: boolean; rampart?: 'wall' | 'turretL' | 'turretS';
   /** Lit as the Citadel (CITADEL_LIT pieces); its UVs index the props' palette-swatch map. */
   citadel?: boolean;
+  ramp?: boolean;
   /** Cliff pieces: the crest's height in the piece's own frame (m). */
   crown?: number;
 }
@@ -280,6 +282,7 @@ export class Fortress {
   readonly moss: WallMoss;
   private readonly valley = new HangingValley();
   private readonly signals = new RampartSignals();
+  private readonly grilles = culvertGrilles();
 
   constructor(models: Partial<Record<AssetId, GLTF>>, ctx: StoneCtx) {
     this.ctx = ctx;
@@ -292,6 +295,7 @@ export class Fortress {
       if (FOOTED.has(id)) for (const pr of prims) pr.foot = true;
       if (RAMPART[id]) for (const pr of prims) pr.rampart = RAMPART[id];
       if (citadel) for (const pr of prims) pr.citadel = true;
+      if (id === 'ramp') for (const pr of prims) pr.ramp = true;
       if (id.startsWith('cliff')) {
         for (const pr of prims) {
           pr.geo.computeBoundingBox();
@@ -322,7 +326,7 @@ export class Fortress {
       const prims = this.prims.get(id);
       if (prims) this.prims.set(id, prims.filter((x) => x.mat !== 'Fortress_Moss'));
     }
-    this.group.add(this.moss.group, this.valley.group, this.signals.group);
+    this.group.add(this.moss.group, this.valley.group, this.signals.group, this.grilles);
   }
 
   async prepareDistanceMeshes() {
@@ -358,10 +362,10 @@ export class Fortress {
   /** Kit pieces carry copies of the same few maps; one material per distinct set, not per GLB. */
   private material(pr: Prim, alabaster: boolean) {
     const id = (x?: Texture | null) => (x ? `${x.name}:${(x.image as { width?: number } | null)?.width ?? 0}` : '-');
-    const key = [pr.mat, alabaster ? 'a' : '', pr.foot ? 'f' : '', pr.rampart ?? '', pr.citadel ? 'c' : '', pr.crown ? Math.round(pr.crown) : '', id(pr.tex.map), id(pr.tex.normalMap), id(pr.tex.mapB)].join('|');
+    const key = [pr.mat, alabaster ? 'a' : '', pr.foot ? 'f' : '', pr.rampart ?? '', pr.ramp ? 'r' : pr.citadel ? 'c' : '', pr.crown ? Math.round(pr.crown) : '', id(pr.tex.map), id(pr.tex.normalMap), id(pr.tex.mapB)].join('|');
     let m = this.mats.get(key);
     if (!m) {
-      m = pr.mat === 'Standard' ? standardMaterial() : stoneMaterialFor(pr.mat, this.ctx, alabaster, pr.tex, { foot: !!pr.foot, rampart: pr.rampart, citadel: pr.citadel, swatch: pr.citadel, crown: pr.crown });
+      m = pr.mat === 'Standard' ? standardMaterial() : stoneMaterialFor(pr.mat, this.ctx, alabaster, pr.tex, { foot: !!pr.foot, rampart: pr.rampart, citadel: pr.citadel, swatch: pr.citadel, ramp: pr.ramp, crown: pr.crown });
       this.mats.set(key, m);
     }
     return m;
@@ -409,6 +413,7 @@ export class Fortress {
       }
       this.chunkCache.clear();
     }
+    this.grilles.count = 0;
     const mossItems: MossItem[] = [];
     const globalIdx = new Map<string, number>();
     const isEndless = course.kind === 'endless';
@@ -430,11 +435,15 @@ export class Fortress {
       if (!b) buckets.set(key, (b = { baseKey, asset: r.asset, alabaster, cast: p.castShadow, chunk, mats: [], ids: [], sigParts: [] }));
       const m = placementMatrix(p, new Matrix4());
       if (r.fix) m.multiply(r.fix);
+      if (r.asset === 'wallC') this.grilles.setMatrixAt(this.grilles.count++, m);
       b.mats.push(m);
       b.ids.push(p.asset === 'gate' ? livery(p.z, course.spine?.recipe.seed ?? course.seed) : id);
       b.sigParts.push(`${id}:${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${p.rotY.toFixed(3)},${p.sx.toFixed(3)},${p.sy.toFixed(3)},${p.sz.toFixed(3)},${p.shear.toFixed(4)}`);
       if (RAMPART[r.asset]) mossItems.push({ asset: r.asset, p, m });
     }
+    this.grilles.visible = this.grilles.count > 0;
+    this.grilles.instanceMatrix.needsUpdate = true;
+    this.grilles.computeBoundingSphere();
     const writeChunk = (meshes: InstancedMesh[], prims: Prim[], b: { mats: Matrix4[]; ids: number[]; cast: boolean }) => {
       const count = b.mats.length;
       for (let pi = 0; pi < meshes.length; pi++) {
@@ -555,5 +564,5 @@ export class Fortress {
     void m4; void disposeChunkGeometry;
   }
 
-  get drawables() { return this.meshes.length + this.moss.drawables + this.valley.group.children.length + this.signals.group.children.length; }
+  get drawables() { return this.meshes.length + this.moss.drawables + this.valley.group.children.length + this.signals.group.children.length + 1; }
 }
