@@ -13,6 +13,7 @@ import {
   instanceIndex, clamp, length, positionLocal, select, normalLocal, step, reflect, sqrt, If, fwidth,
 } from 'three/tsl';
 import { CITADEL, SKY_KEY, SUN_COLOR, AERIAL, SHADOW, SUN_DIR, CITADEL_PLACEMENT } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import {
   FORTRESS_SUN, FORTRESS_LIT, FORTRESS_SHADE, FORTRESS_GEOM, FORTRESS_MOSS, MOSS_PROVINCE, WALL_MOSS, WALL_MOSS_LOOK, WALL_TURF,
   FORTRESS_FAR, CITADEL_KIT, CLIFF_LOOK, INLAY,
@@ -199,7 +200,7 @@ const kitVis = (ctx: StoneCtx, n?: N) => {
     const far = smoothstep(SHADOW.wideFade[0], SHADOW.wideFade[1], length(p.sub(cameraPosition)));
     const wide = float(1).toVar();
     If(far.lessThan(0.999), () => {
-      wide.assign(mix(ctx.wide.visibility(p, n, SHADOW.wideTaps), float(1), far));
+      wide.assign(mix(ctx.wide.visibility(p, n, QUALITY.shadow.wideTaps), float(1), far));
     });
     If(near.greaterThan(0.001), () => {
       vis.assign(mix(wide, ctx.dyn.visibility(p, n), near));
@@ -223,16 +224,17 @@ const kitVisSmooth = (ctx: StoneCtx, n: N) => {
   const at = (m: SunMap): N => p.add(n.mul(m.normalBias.mul(1.5))).add(sunDirNode.mul(tilt.mul(m.penumbra).mul(0.85)));
   const near = ctx.dyn.coverage(p);
   const vis = float(1).toVar();
+  const kitSmoothTaps = QUALITY.mobile ? 4 : 7;
   If(near.greaterThanEqual(0.999), () => {
-    vis.assign(ctx.dyn.visibilitySmooth(at(ctx.dyn), 7));
+    vis.assign(ctx.dyn.visibilitySmooth(at(ctx.dyn), kitSmoothTaps));
   }).Else(() => {
     const far = smoothstep(SHADOW.wideFade[0], SHADOW.wideFade[1], length(p.sub(cameraPosition)));
     const wide = float(1).toVar();
     If(far.lessThan(0.999), () => {
-      wide.assign(mix(ctx.wide.visibilitySmooth(at(ctx.wide), SHADOW.wideTaps), float(1), far));
+      wide.assign(mix(ctx.wide.visibilitySmooth(at(ctx.wide), QUALITY.shadow.wideTaps), float(1), far));
     });
     If(near.greaterThan(0.001), () => {
-      vis.assign(mix(wide, ctx.dyn.visibilitySmooth(at(ctx.dyn), 7), near));
+      vis.assign(mix(wide, ctx.dyn.visibilitySmooth(at(ctx.dyn), kitSmoothTaps), near));
     }).Else(() => {
       vis.assign(wide);
     });

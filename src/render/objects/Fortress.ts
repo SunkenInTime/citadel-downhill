@@ -12,6 +12,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { Course } from '../../world/Course';
 import { cliffCell, formation } from '../../world/geology';
 import { type AssetId, type Placement, ASSET_FALLBACK, CLIFF_KIT, COPING_WIDTH } from '../../world/types';
+import { QUALITY } from '../../config/quality';
 import { stoneMaterialFor, type StoneCtx, type StoneTex } from '../materials/StoneMaterial';
 import { LAYER_CASTER, LAYER_KIT } from '../tsl/sunVisibility';
 import { gateStandards, livery, standardMaterial } from './GateStandards';
@@ -291,6 +292,11 @@ const SPARSE_ASSETS: ReadonlySet<AssetId> = new Set<AssetId>(['turretL', 'turret
 // when looking down the valley from the top, while keeping near/far LOD switches strictly conservative.
 // Endless streams dynamically (~640 m window), so it uses finer chunks for tight streaming & shadow invalidation.
 const chunkStepFor = (asset: AssetId, isEndless: boolean) => {
+  if (QUALITY.mobile) {
+    if (asset.startsWith('cliff')) return 320;
+    if (SPARSE_ASSETS.has(asset)) return 320;
+    return 160;
+  }
   if (asset.startsWith('cliff')) return isEndless ? 480 : 560;
   if (SPARSE_ASSETS.has(asset)) return isEndless ? 640 : 1200;
   return isEndless ? 240 : 400;
@@ -302,13 +308,13 @@ const chunkStepForBaseKey = (baseKey: string, isEndless: boolean) => {
 
 // The near and far draw ranges share one vertex buffer and one shader. Append
 // the simplified index stream only after the moss sampler has read the masonry.
-function addDistantRange(g: BufferGeometry) {
+function addDistantRange(g: BufferGeometry, targetRatio = 0.06, maxError = 0.13) {
   if (!g.index || g.index.count < 3000) return;
   const src = g.index.array;
   const count = src.length;
   const [far] = MeshoptSimplifier.simplify(
     new Uint32Array(src), g.getAttribute('position').array as Float32Array,
-    3, 3 * Math.floor(count * 0.06), 0.13, ['Permissive', 'Prune', 'ErrorAbsolute'],
+    3, 3 * Math.floor(count * targetRatio), maxError, ['Permissive', 'Prune', 'ErrorAbsolute'],
   );
   if (!far.length || far.length >= count * 0.85) return;
   const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
@@ -416,15 +422,18 @@ export class Fortress {
     if (!MeshoptSimplifier.supported) return;
     await MeshoptSimplifier.ready;
     for (const [id, prims] of this.prims) {
-      if (!RAMPART[id] && !CITADEL_LIT.has(id)) continue;
-      for (const p of prims) if (p.casts) addDistantRange(p.geo);
+      if (RAMPART[id] || CITADEL_LIT.has(id)) {
+        for (const p of prims) if (p.casts) addDistantRange(p.geo);
+      } else if (QUALITY.mobile && id.startsWith('cliff')) {
+        for (const p of prims) addDistantRange(p.geo, 0.18, 1.5);
+      }
     }
   }
 
   // Keep the nearest corner of each chunk inside the full-detail area until
   // a 13 cm feature is comfortably subpixel. The long opening lens sees farther.
   updateDetail(eye: Vector3, focalPx: number) {
-    const far = Math.max(420, focalPx * 0.35);
+    const far = Math.max(QUALITY.mobile ? 120 : 420, focalPx * 0.35);
     for (const mesh of this.meshes) {
       const g = mesh.geometry;
       if (!g.index || !mesh.boundingBox) continue;

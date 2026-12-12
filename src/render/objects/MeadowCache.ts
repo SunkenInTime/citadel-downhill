@@ -11,6 +11,7 @@ import {
   Fn, uniform, vec2, vec4, float, int, ivec2, abs, max, If, globalId, texture, textureStore, normalize, clamp,
 } from 'three/tsl';
 import { MEADOW } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import {
   patchNoise, heartGate, bloomRaw, farMassRaw, farStroke, farBloomBase, palePatch, nearMottleRaw,
   swardGrainParts, clumpWarpRaw, flowerDrift, tuftFieldRaw, hollowRaw,
@@ -21,7 +22,7 @@ import { sunDirNode } from '../tsl/sunVisibility';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type N = any;
 
-const SIZE = 1024;
+const SIZE = QUALITY.meadow.cacheSize;
 const HALF = SIZE / 2;
 const L0_EXTENT = 160;   // 0.15625 m/texel -> covers [-80m, +80m] around camera
 // Keep every skyline sample and its bilinear footprint inside the outer clipmap.

@@ -20,6 +20,7 @@ import type { Course } from '../../world/Course';
 import { type AssetId, type Placement, WALL_X } from '../../world/types';
 import { mulberry32, vnoise, hash2 } from '../../core/rng';
 import { SUN_DIR } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { WALL_MOSS as W, MOSS_PROVINCE } from '../../config/fortressLook';
 import { makeWallMoss, type StoneCtx } from '../materials/StoneMaterial';
 import { tweak } from '../../debug/tweak';
@@ -270,7 +271,7 @@ function cushionGeometry(RINGS: number, SEGS: number, radii?: readonly number[])
  */
 function drapeGeometry(): Built {
   const rnd = mulberry32(4242);
-  const K = 7, M = 12;
+  const K = QUALITY.mobile ? 5 : 7, M = QUALITY.mobile ? 6 : 12;
   const pos: number[] = [], col: number[] = [], wind: number[] = [], idx: number[] = [];
   for (let k = 0; k < K; k++) {
     const x0 = -0.44 + (0.88 * k) / (K - 1) + (rnd() - 0.5) * 0.08;
@@ -309,7 +310,7 @@ function drapeGeometry(): Built {
  */
 function tuftGeometry(): Built {
   const rnd = mulberry32(777);
-  const B = 13, S = 4;
+  const B = QUALITY.mobile ? 8 : 13, S = QUALITY.mobile ? 2 : 4;
   const pos: number[] = [], col: number[] = [], wind: number[] = [], idx: number[] = [];
   for (let b = 0; b < B; b++) {
     const phi = (b / B) * Math.PI * 2 + (rnd() - 0.5) * 0.5;
@@ -412,7 +413,7 @@ function sampleMasonry(geo: BufferGeometry, spec: Spec): Samples {
   }
   let total = 0;
   for (const x of area) total += x;
-  const n = Math.max(0, Math.round(total * W.sampleDensity));
+  const n = Math.max(0, Math.round(total * W.sampleDensity * QUALITY.wallMoss.densityScale));
   const cum = new Float64Array(area.length);
   let acc = 0;
   for (let i = 0; i < area.length; i++) { acc += area[i]; cum[i] = acc; }
@@ -470,7 +471,7 @@ function sampleTurf(geo: BufferGeometry, spec: Spec): Samples {
   }
   let total = 0;
   for (const x of area) total += x;
-  const n = Math.round(total * W.turfDensity);
+  const n = Math.round(total * W.turfDensity * QUALITY.wallMoss.densityScale);
   const cum = new Float64Array(area.length);
   let acc = 0;
   for (let i = 0; i < area.length; i++) { acc += area[i]; cum[i] = acc; }
@@ -577,7 +578,7 @@ function cushionOutlineLod(RINGS: number, SEGS: number): Built {
 }
 
 /** Four cushion tessellation tiers: 112 tris (<38m), 50 tris w/ matched 0.83 rim (38..82m), 24 tris (82..145m), 7 tris (>145m). */
-const CUSHION_LOD_DIST = [38, 82, 145] as const;
+const CUSHION_LOD_DIST = QUALITY.wallMoss.lodDist;
 // Measured from nearest point of the piece's bounding sphere -> every vertex is strictly beyond bumpFade[1]=48m / speck=70m!
 const CUSHION_NOBUMP_MAT_DIST = 50;
 const CUSHION_FAR_MAT_DIST = 72;
@@ -865,9 +866,9 @@ export class WallMoss {
       drape: makeWallMoss(ctx, 'drape', 'near'),
       tuft: makeWallMoss(ctx, 'tuft', 'near'),
     };
-    this.drapePool = new MossPool(this.group, this.drapeGeo.geo, this.mats.drape, 'WallMoss:drape', 200, 1536, 6, 1.8, false, 'drape');
-    this.tuftPool = new MossPool(this.group, this.tuftGeo.geo, this.mats.tuft, 'WallMoss:tuft', 160, 4096, 6, 0.8, false, 'tuft');
-    this.lod3Pool = new MossPool(this.group, this.cushionGeos[3].geo, this.mats.cushion[2], 'WallMoss:cushion:lod3', 120, 49152, 8, 0.8, true, 'cushion');
+    this.drapePool = new MossPool(this.group, this.drapeGeo.geo, this.mats.drape, 'WallMoss:drape', 200, QUALITY.wallMoss.drapeCap, 6, 1.8, false, 'drape');
+    this.tuftPool = new MossPool(this.group, this.tuftGeo.geo, this.mats.tuft, 'WallMoss:tuft', 160, QUALITY.wallMoss.tuftCap, 6, 0.8, false, 'tuft');
+    this.lod3Pool = new MossPool(this.group, this.cushionGeos[3].geo, this.mats.cushion[2], 'WallMoss:cushion:lod3', 120, QUALITY.wallMoss.lod3Cap, QUALITY.wallMoss.lod3Slots, 0.8, true, 'cushion');
     void sprigGeometry;
   }
 
@@ -935,7 +936,7 @@ export class WallMoss {
       this.drapePool.add(e);
     }
     const tN = g.tuft.inst.length / 4;
-    if (tN > 0 && e.dist < W.window.tuft) {
+    if (tN > 0 && e.dist < QUALITY.wallMoss.windowTuft) {
       e.hasTuft = true;
       e.count.tuft = tN;
       this.tuftPool.add(e);
@@ -1039,7 +1040,9 @@ export class WallMoss {
     if (!env || !this.entries.length) { this.flushPools(); return; }
     let e = this.eye;
     if (!Number.isFinite(e.x)) e = new Vector3(this.entries[0].p.x, 0, this.course!.start.z);
-    const R = W.window.cushion, keep = R + W.windowKeep;
+    const R = QUALITY.wallMoss.windowCushion, keep = R + W.windowKeep;
+    const nearLod = QUALITY.wallMoss.nearLod;
+    const tuftWin = QUALITY.wallMoss.windowTuft;
     const first = this.stats.grown === 0 || !Number.isFinite(this.lastEye.x) || this.lastEye.distanceTo(e) > 50;
     if (!first && !force && !this.pendingWork && this.lastEye.distanceToSquared(e) < 1.0) return;
     const t0 = performance.now();
@@ -1050,7 +1053,7 @@ export class WallMoss {
     for (const en of this.entries) {
       const d = Math.hypot(en.p.x - e.x, en.p.z - e.z);
       en.dist = d;
-      const near = d < W.nearLod;
+      const near = d < nearLod;
       if (en.live) {
         if (d > R + 30) {
           this.evict(en);
@@ -1089,7 +1092,7 @@ export class WallMoss {
               }
               changed = true;
             }
-            if (near !== en.uploadedNear && Math.abs(d - W.nearLod) > 8) {
+            if (near !== en.uploadedNear && Math.abs(d - nearLod) > 8) {
               if (near) {
                 if (!en.kidMesh) {
                   if (first || attachedThisFrame === 0) {
@@ -1115,7 +1118,7 @@ export class WallMoss {
                 en.count.cushion = cMain;
                 changed = true;
               }
-            } else if (!near && en.kidMesh && d > W.nearLod + 35) {
+            } else if (!near && en.kidMesh && d > nearLod + 35) {
               this.evictKids(en);
               changed = true;
             }
@@ -1130,12 +1133,12 @@ export class WallMoss {
               }
             }
           }
-          if (!en.hasTuft && d < W.window.tuft && en.grown.tuft.inst.length > 0) {
+          if (!en.hasTuft && d < tuftWin && en.grown.tuft.inst.length > 0) {
             en.hasTuft = true;
             en.count.tuft = en.grown.tuft.inst.length / 4;
             this.tuftPool.add(en);
             changed = true;
-          } else if (en.hasTuft && d > W.window.tuft + 25) {
+          } else if (en.hasTuft && d > tuftWin + 25) {
             en.hasTuft = false;
             en.count.tuft = 0;
             this.tuftPool.remove(en);
@@ -1500,7 +1503,7 @@ function* grow(spec: Spec, S: Samples, B: Samples | null, it: MossItem, env: Env
     // core of a colony: big pillows; its margin: small scattered ones
     const core = smooth(W.colonyEdge[0] + 0.05, W.colonyEdge[1] + 0.3, e);
     const high = smooth(3, 11, hg);
-    const r = (W.cushionR[0] * (0.55 + 0.45 * core) + (W.cushionR[1] - W.cushionR[0]) * core ** 1.3 * (0.55 + 0.6 * rnd())) * (1 - 0.3 * high);
+    const r = (W.cushionR[0] * (0.55 + 0.45 * core) + (W.cushionR[1] - W.cushionR[0]) * core ** 1.3 * (0.55 + 0.6 * rnd())) * (1 - 0.3 * high) * QUALITY.wallMoss.radiusScale;
     let sx = r * (0.8 + rnd() * 0.45), sy = r, roll = rnd() * 6.28;
     let ratio = 0.3 + rnd() * 0.2;
     if (core > 0.7 && rnd() < 0.35 * core) {
@@ -1524,7 +1527,7 @@ function* grow(spec: Spec, S: Samples, B: Samples | null, it: MossItem, env: Env
     }
     // toward a colony's heart each rooting point is a clump of overlapping lobes, so the heart reads
     // as one continuous mat (thickest in the middle) that opens into single lobes and flecks at its edge
-    const kids = Math.round(core ** 1.5 * (4 + 5 * rnd()));
+    const kids = Math.round(core ** 1.5 * (4 + 5 * rnd()) * QUALITY.wallMoss.densityScale);
     if (kids) {
       tmpTU.copy(UP).addScaledVector(Nw, -UP.dot(Nw));
       if (tmpTU.lengthSq() < 1e-4) tmpTU.set(1, 0, 0);

@@ -20,8 +20,10 @@ import {
 import {
   Fn, attribute, instanceIndex, hash, float, vec2, vec3, vec4, floor, mix, smoothstep, max, abs, normalize, cos, sin, clamp,
   varying, cameraPosition, mrt, length, dot, select, step, min, pow, sqrt, saturate, instancedArray, If, cross, sign, storage, atomicAdd, atomicStore, uint,
+  Discard,
 } from 'three/tsl';
-import { MEADOW, SHADOW, SUN_DIR } from '../../config/look';
+import { MEADOW, SUN_DIR } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { col } from '../tsl/palette';
 import {
   fieldShadow, windBand, WIND_DIR, meadowUniforms, meadowFrame, meadowTone, fieldLight, riderCapsule, clumpAt, clumpFromWarp, domeLight, canopyAt,
@@ -124,11 +126,11 @@ export class Meadow {
   constructor(sh: GroundShading, hasFirstInstance = true) {
     const specs: LayerSpec[] = [
       // Two overlapping distributions of simple blades share this draw.
-      { kind: 'ridge', count: MEADOW.ridgeCount, patch: MEADOW.ridgePatch, ahead: MEADOW.ridgeAhead, leaves: MEADOW.ridgeBlades, segs: 1, salt: 503 },
-      { kind: 'far', count: MEADOW.tuftCount, patch: MEADOW.tuftPatch, ahead: MEADOW.tuftAhead, leaves: MEADOW.farBlades, segs: 2, salt: 101 },
-      { kind: 'blade', count: MEADOW.bladeCount, patch: MEADOW.bladePatch, ahead: MEADOW.bladeAhead, leaves: MEADOW.tuftBlades, segs: 3, lodDist: 10, farSegs: 2, salt: 0 },
-      { kind: 'hero', count: MEADOW.heroCount, patch: MEADOW.heroPatch, ahead: MEADOW.heroAhead, leaves: MEADOW.heroBlades, segs: 5, lodDist: 9, farSegs: 3, salt: 307 },
-      { kind: 'flower', count: MEADOW.flowerCount, patch: MEADOW.flowerPatch, ahead: MEADOW.flowerAhead, leaves: 1, segs: 1, salt: 211 },
+      { kind: 'ridge', count: Math.round(MEADOW.ridgeCount * QUALITY.meadow.ridgeScale), patch: MEADOW.ridgePatch, ahead: MEADOW.ridgeAhead, leaves: MEADOW.ridgeBlades, segs: 1, salt: 503 },
+      { kind: 'far', count: Math.round(MEADOW.tuftCount * QUALITY.meadow.farScale), patch: MEADOW.tuftPatch, ahead: MEADOW.tuftAhead, leaves: MEADOW.farBlades, segs: QUALITY.meadow.farSegs, salt: 101 },
+      { kind: 'blade', count: Math.round(MEADOW.bladeCount * QUALITY.meadow.bladeScale), patch: MEADOW.bladePatch, ahead: MEADOW.bladeAhead, leaves: MEADOW.tuftBlades, segs: QUALITY.meadow.bladeSegs, lodDist: 10, farSegs: QUALITY.meadow.bladeFarSegs, salt: 0 },
+      { kind: 'hero', count: Math.round(MEADOW.heroCount * QUALITY.meadow.heroScale), patch: MEADOW.heroPatch, ahead: MEADOW.heroAhead, leaves: MEADOW.heroBlades, segs: QUALITY.meadow.heroSegs, lodDist: 9, farSegs: QUALITY.meadow.heroFarSegs, salt: 307 },
+      { kind: 'flower', count: Math.round(MEADOW.flowerCount * QUALITY.meadow.flowerScale), patch: MEADOW.flowerPatch, ahead: MEADOW.flowerAhead, leaves: 1, segs: 1, salt: 211 },
     ];
     this.group.matrixAutoUpdate = false;
     for (const L of specs) {
@@ -515,14 +517,15 @@ export class Meadow {
                 const heightFade = L.kind === 'far' || L.kind === 'blade' ? sqrt(fade) : fade;
                 const height: N = mix(hRange.x, hRange.y, h3).mul(stand).mul(heightFade).mul(grass).mul(float(1).sub(flat.mul(0.3))).mul(trenchH).mul(stalk.mul(MEADOW.stalkTall - 1).add(1));
                 If(height.greaterThan(0.003), () => {
-                  const halfW: N = ridge ? mix(float(MEADOW.ridgeW[0]), float(MEADOW.ridgeW[1]), h5) : far ? mix(float(0.05), float(0.085), h5) : mix(float(MEADOW.bladeW[0]), float(MEADOW.bladeW[1]), h4).mul(mix(float(1), float(MEADOW.stalkW), stalk));
+                  const halfWBase: N = ridge ? mix(float(MEADOW.ridgeW[0]), float(MEADOW.ridgeW[1]), h5) : far ? mix(float(0.05), float(0.085), h5) : mix(float(MEADOW.bladeW[0]), float(MEADOW.bladeW[1]), h4).mul(mix(float(1), float(MEADOW.stalkW), stalk));
+                  const halfW: N = QUALITY.meadow.widthScale === 1 ? halfWBase : halfWBase.mul(QUALITY.meadow.widthScale);
                   const la: N = clump.w.sub(0.5).mul(2.4).add(h2.sub(0.5).mul(0.8));
                   const groupLean: N = far ? float(0.5) : smoothstep(0.22, 0.78, vnoise2(pxz.div(MEADOW.leanGroup).add(vec2(13.9, 44.2))).mul(0.7).add(vnoise2(pxz.div(MEADOW.leanGroup * 0.4).add(vec2(2.1, 8.8))).mul(0.3)));
                   const lean: N = mix(float(MEADOW.leanRange[0]), float(MEADOW.leanRange[1]), groupLean).mul(mix(float(0.82), float(1.18), h1)).add(gust.mul(0.42)).add(flutter).mul(mix(float(1), float(MEADOW.stalkLean), stalk));
                   const tipOff: N = WIND_DIR.mul(lean.mul(0.5)).add(pushVec.mul(0.6)).mul(height);
                   // Sub-pixel fans take a single visibility sample halfway up the canopy.
-                  const visRoot: N = groundVis(sh, rootP.add(vec3(0, ridge ? 0.18 : 0.03, 0)), float(ridge ? 0.2 : 0.05), SHADOW.bladeTaps);
-                  const visTip: N = ridge ? visRoot : groundVis(sh, rootP.add(vec3(tipOff.x, height.mul(0.85), tipOff.y)), height.mul(0.85).add(0.02), SHADOW.bladeTaps);
+                  const visRoot: N = groundVis(sh, rootP.add(vec3(0, ridge ? 0.18 : 0.03, 0)), float(ridge ? 0.2 : 0.05), QUALITY.shadow.bladeTaps);
+                  const visTip: N = ridge ? visRoot : groundVis(sh, rootP.add(vec3(tipOff.x, height.mul(0.85), tipOff.y)), height.mul(0.85).add(0.02), QUALITY.shadow.bladeTaps);
                   const standN = (q: N): N => vnoise2(q.div(MEADOW.ridgeStandSize).add(vec2(18.4, 7.7))).mul(0.62).add(vnoise2(q.div(MEADOW.ridgeStandSize * 0.34).add(vec2(3.3, 22.1))).mul(0.38));
                   const standSun: N = ridge ? smoothstep(-0.05, 0.05, ridgeStand0.sub(standN(pxz.add(SUN_XZ_N.mul(MEADOW.ridgeStandSize * 0.22))))) : float(0.5);
                   // Compute flowerDrift + cached static fields; skip lit-only work and unused texB fetches on shadowed tufts!
@@ -767,17 +770,23 @@ export class Meadow {
       return hill;
     })();
     const vCol: N = varying(leafCol, 'vLeafCol');
-    const vRel: N = varying(wpos.sub(cameraPosition), 'vLeafRel');
     m.colorNode = vCol;
-    m.mrtNode = mrt({ gbuf: vec4(vRel, 1), nrm: vec4(0.5, 1, 0.5, 1) });
+    if (QUALITY.useMrt) {
+      const vRel: N = varying(wpos.sub(cameraPosition), 'vLeafRel');
+      m.mrtNode = mrt({ gbuf: vec4(vRel, 1), nrm: vec4(0.5, 1, 0.5, 1) });
+    }
     return m;
   }
 
   private flowerMaterial(_L: LayerSpec, bufs: N[]) {
     const m = new MeshBasicNodeMaterial();
     m.side = DoubleSide;
-    // soft petal rims, resolved by the MSAA samples: a blossom, not a cut-out star
-    m.alphaToCoverage = true;
+    // soft petal rims, resolved by the MSAA samples on desktop and smooth alpha blending on mobile
+    m.alphaToCoverage = QUALITY.msaa > 1;
+    if (QUALITY.msaa <= 1) {
+      m.transparent = true;
+      m.depthWrite = false;
+    }
     const [A, B, C, D] = bufs.map((b) => b.toAttribute()) as N[];
     const fiF: N = D.w;
     const cushion: N = C.z;
@@ -845,9 +854,14 @@ export class Meadow {
         });
         outA.assign(aBase);
       });
+      if (QUALITY.msaa <= 1) {
+        If(outA.lessThan(0.02), () => { Discard(); });
+      }
       return vec4(outCol, outA);
     })();
-    m.mrtNode = mrt({ gbuf: vec4(vWorld.sub(cameraPosition), 1) });
+    if (QUALITY.useMrt) {
+      m.mrtNode = mrt({ gbuf: vec4(vWorld.sub(cameraPosition), 1) });
+    }
     return m;
   }
 

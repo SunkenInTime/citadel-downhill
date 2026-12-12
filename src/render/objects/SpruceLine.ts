@@ -11,6 +11,7 @@ import {
 } from 'three/tsl';
 import { mulberry32 } from '../../core/rng';
 import { PINES } from '../../config/horizonLook';
+import { QUALITY } from '../../config/quality';
 import type { Heightfield } from '../../world/Heightfield';
 import { col } from '../tsl/palette';
 import { endlessVeil, hazeColor, hazeTransmit } from '../tsl/aerial';
@@ -34,11 +35,13 @@ function spruce() {
     vert(a, 0.086, 13, 0, 0.82, 1);
     indices.push(k, k + 1, next, next, k + 1, next + 1);
   }
-  for (let level = 0; level < 11; level++) {
-    const u = level / 11, top = level === 10;
+  const levels = QUALITY.mobile ? 6 : 11;
+  const maxBranches = QUALITY.mobile ? 6 : 9;
+  for (let level = 0; level < levels; level++) {
+    const u = level / levels, top = level === levels - 1;
     const h = 2.35 + 14 * u + (rng() - 0.5) * 0.72;
     const span = (1 - u) ** 0.76 * (3.95 + rng() * 0.88);
-    const n = 9 - Math.floor(u * 4);
+    const n = maxBranches - Math.floor(u * (QUALITY.mobile ? 2 : 4));
     const phase = level * 2.39996;
     const core = vert(phase, 0.035, top ? 18.3 : h + 4.35 - u, 1.6, 0.89 + u * 0.24);
     const first = core + 1;
@@ -118,7 +121,7 @@ export class SpruceLine {
     this.cachedBaseY = new Float32Array(this.treeCount);
     this.cachedCos = new Float32Array(this.treeCount);
     this.cachedSin = new Float32Array(this.treeCount);
-    this.mesh = new InstancedMesh(spruce(), needles(), this.treeCount);
+    this.mesh = new InstancedMesh(spruce(), needles(), Math.ceil(this.treeCount / QUALITY.spruceStep));
     this.mesh.name = 'Rim spruces';
     this.mesh.frustumCulled = false;
   }
@@ -151,8 +154,10 @@ export class SpruceLine {
     const p4x = p[4].normal.x, p4y = p[4].normal.y, p4z = p[4].normal.z, p4d = p[4].constant;
     const p5x = p[5].normal.x, p5y = p[5].normal.y, p5z = p[5].normal.z, p5d = p[5].constant;
     const out = mesh.instanceMatrix.array as Float32Array;
+    const step = QUALITY.spruceStep;
+    const widthScale = QUALITY.spruceWidthScale;
     let count = 0;
-    for (let t = 0; t < treeCount; t++) {
+    for (let t = 0; t < treeCount; t += step) {
       const i = t * 5;
       const tz = trees[i + 1];
       const turn = Math.round((center - tz) * invLen);
@@ -184,7 +189,7 @@ export class SpruceLine {
       if (p3x * x + p3y * cy + p3z * z + p3d < negR) continue;
       if (p4x * x + p4y * cy + p4z * z + p4d < negR) continue;
       if (p5x * x + p5y * cy + p5z * z + p5d < negR) continue;
-      const w = trees[i + 4] * fade;
+      const w = trees[i + 4] * fade * widthScale;
       const co = cachedCos[t] * w, si = cachedSin[t] * w;
       const o = count * 16;
       out[o] = co; out[o + 1] = 0; out[o + 2] = -si; out[o + 3] = 0;

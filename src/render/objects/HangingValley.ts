@@ -9,9 +9,8 @@ import {
   smoothstep, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { LEDGES as L } from '../../config/fortressLook';
-import { GI } from '../../config/giLook';
+import { QUALITY } from '../../config/quality';
 import { mulberry32 } from '../../core/rng';
-import { tweak } from '../../debug/tweak';
 import type { Course } from '../../world/Course';
 import { cliffCell, formation, springAt } from '../../world/geology';
 import { applyCliffAerial } from '../tsl/aerial';
@@ -151,8 +150,10 @@ function waterfall() {
   mat.alphaTest = 0.003;
   mat.opacityNode = select(mist, spray, sheet);
   mat.colorNode = applyCliffAerial(mix(tint(L.water), tint(L.foam), foam), positionWorld, float(0.2), float(90));
-  const none = vec4(0, 0, 0, 0);
-  mat.mrtNode = tweak('gi', GI.enabled) > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+  if (QUALITY.useMrt) {
+    const none = vec4(0, 0, 0, 0);
+    mat.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+  }
   return { geo, mat };
 }
 

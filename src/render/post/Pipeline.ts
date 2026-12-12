@@ -12,6 +12,7 @@ import {
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { POST, AERIAL } from '../../config/look';
 import { GI, MOTION_BLUR } from '../../config/giLook';
+import { QUALITY } from '../../config/quality';
 import { tweak } from '../../debug/tweak';
 import { aerialUniforms } from '../tsl/aerial';
 import { ign } from '../tsl/noise';
@@ -68,6 +69,7 @@ export class Pipeline {
   };
   readonly scenePass: N;
   private readonly giOn: boolean;
+  private readonly mbOn: boolean;
   private readonly renderer: WebGPURenderer;
   private readonly camera: Camera;
   private readonly size = new Vector2();
@@ -83,32 +85,38 @@ export class Pipeline {
     const u = this.u;
     this.renderer = renderer;
     this.camera = camera;
-    this.giOn = tweak('gi', GI.enabled) > 0.5;
-    const scenePass = pass(scene, camera, { samples: POST.msaa });
-    const rel = positionWorld.sub(cameraPosition);
-    // The AO/GI normal is the triangle's own facet normal, from the screen derivatives of the
-    // fragment's position at full float precision: no normal map, no smoothing across a bumpy
-    // brick or a moss leaf, so it cannot shimmer as the stone slides under the pixels. (The gbuffer's
-    // half-float positions are too coarse to difference: at 20 m their step is ~0.8 of a pixel.)
-    const geoN: N = normalize(cross(dFdx(rel), dFdy(rel)));
-    const targets: Record<string, N> = this.giOn
-      ? { output, gbuf: vec4(rel, select(length(positionWorld).lessThan(1.01), float(-1), float(0))), nrm: vec4(geoN.mul(0.5).add(0.5), 1) }
-      : { output, gbuf: vec4(rel, 0) };
-    // The waterfall spray and particle puffs output zero alpha on the
-    // auxiliary targets. With the default NoBlending that replaced rock
-    // positions with zero, so the GI pass shaded entire mist rectangles.
-    const sceneMrt = mrt(targets);
-    const materialBlend = sceneMrt.getBlendMode('output');
-    sceneMrt.setBlendMode('gbuf', materialBlend);
-    if (this.giOn) sceneMrt.setBlendMode('nrm', materialBlend);
-    scenePass.setMRT(sceneMrt);
+    this.giOn = QUALITY.gi > 0.5;
+    this.mbOn = QUALITY.motionBlur > 0.5;
+    const scenePass = pass(scene, camera, { samples: QUALITY.msaa });
+    let gbufTex: N = null;
+    if (QUALITY.useMrt) {
+      const rel = positionWorld.sub(cameraPosition);
+      // The AO/GI normal is the triangle's own facet normal, from the screen derivatives of the
+      // fragment's position at full float precision: no normal map, no smoothing across a bumpy
+      // brick or a moss leaf, so it cannot shimmer as the stone slides under the pixels. (The gbuffer's
+      // half-float positions are too coarse to difference: at 20 m their step is ~0.8 of a pixel.)
+      const geoN: N = normalize(cross(dFdx(rel), dFdy(rel)));
+      const targets: Record<string, N> = this.giOn
+        ? { output, gbuf: vec4(rel, select(length(positionWorld).lessThan(1.01), float(-1), float(0))), nrm: vec4(geoN.mul(0.5).add(0.5), 1) }
+        : { output, gbuf: vec4(rel, 0) };
+      // The waterfall spray and particle puffs output zero alpha on the
+      // auxiliary targets. With the default NoBlending that replaced rock
+      // positions with zero, so the GI pass shaded entire mist rectangles.
+      const sceneMrt = mrt(targets);
+      const materialBlend = sceneMrt.getBlendMode('output');
+      sceneMrt.setBlendMode('gbuf', materialBlend);
+      if (this.giOn) sceneMrt.setBlendMode('nrm', materialBlend);
+      scenePass.setMRT(sceneMrt);
+    }
     this.scenePass = scenePass;
     const colorTex = scenePass.getTextureNode('output');
-    const gbufTex = scenePass.getTextureNode('gbuf');
-    // a world normal needs no more than 8 bits a channel; half the bandwidth of the half-float default
-    if (this.giOn) scenePass.getTexture('nrm').type = UnsignedByteType;
+    if (QUALITY.useMrt) {
+      gbufTex = scenePass.getTextureNode('gbuf');
+      // a world normal needs no more than 8 bits a channel; half the bandwidth of the half-float default
+      if (this.giOn) scenePass.getTexture('nrm').type = UnsignedByteType;
+    }
 
-    const blurred = this.speedBlur(colorTex, gbufTex);
+    const blurred = this.mbOn ? this.speedBlur(colorTex, gbufTex) : colorTex;
 
     let lit: N = blurred;
     if (this.giOn) {
@@ -118,7 +126,7 @@ export class Pipeline {
     }
 
     const bloomPass = bloom(lit, POST.bloomStrength, POST.bloomRadius, POST.bloomThreshold);
-    const litRGB: N = this.giOn ? lit.sample(screenUV).rgb : (lit as N).rgb;
+    const litRGB: N = (this.giOn || !this.mbOn) ? lit.sample(screenUV).rgb : (lit as N).rgb;
     const hdr = litRGB.add((bloomPass as N).rgb.mul(u.bloomOn));
 
     const display = Fn(() => {
@@ -587,7 +595,7 @@ export class Pipeline {
 
   render() {
     this.u.frame.value = (this.u.frame.value + 1) % 4096;
-    this.updateBlur();
+    if (this.mbOn) this.updateBlur();
     if (this.giOn) {
       const cam = this.camera as PerspectiveCamera;
       cam.updateMatrixWorld();

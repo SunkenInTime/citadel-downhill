@@ -19,6 +19,8 @@
 //  - Paced pins. The renderer poses the rider once a frame and then runs every tick that frame
 //    owes. The collar covers that distance at the rider's pace, tick by tick, instead of all of it
 //    in the first tick (which used to yank the top rows taut and then crumple them, every frame).
+import { QUALITY } from '../../config/quality';
+
 /** Cloth, wind and wave constants of the cape (the sim and CapeView read these, nothing else does). */
 export const CAPE_CLOTH = {
   cols: 13,
@@ -778,7 +780,8 @@ export class ClothSim {
   /** One 120 Hz tick. */
   step(d: CapeDrive, dt: number) {
     if (!this.initialised) this.reset(d);
-    const subs = K.substeps;
+    const subs = QUALITY.cape.substeps;
+    const iters = QUALITY.cape.iterations;
     const h = dt / subs;
     const { pos, prev, vel, invMass, n, cols, rows, acc, shelter, touch } = this;
     const tmp = this.tmp;
@@ -1001,7 +1004,7 @@ export class ClothSim {
         }
       }
       // --- constraints
-      for (let it = 0; it < K.iterations; it++) {
+      for (let it = 0; it < iters; it++) {
         for (let k = 0; k < nc; k++) {
           const wi = cWi[k], wj = cWj[k];
           if (wi === 0 && wj === 0) continue;
@@ -1018,7 +1021,7 @@ export class ClothSim {
           pos[j3] += dx * sj; pos[j3 + 1] += dy * sj; pos[j3 + 2] += dz * sj;
         }
         // last iteration: relax cell-scale buckles out of the cloth's plane before the colliders
-        if (it === K.iterations - 1) this.unDimple(K.dimple[0] + (K.dimple[1] - K.dimple[0]) * this.open);
+        if (it === iters - 1) this.unDimple(K.dimple[0] + (K.dimple[1] - K.dimple[0]) * this.open);
         // colliders on every iteration of every substep: body volumes first, the dorsal fields last
         // so that nothing a capsule does can leave cloth forward of the rider's back
         this.collideAll(d);

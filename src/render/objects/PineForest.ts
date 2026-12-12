@@ -21,6 +21,7 @@ import {
 } from 'three/tsl';
 import { SpruceLine } from './SpruceLine';
 import { SUN_COLOR } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { PINES } from '../../config/horizonLook';
 import { col } from '../tsl/palette';
 import { sunDirNode } from '../tsl/sunVisibility';
@@ -199,7 +200,7 @@ export class PineForest {
     const m = new MeshBasicNodeMaterial();
     m.name = 'Alpine_Pine';
     m.side = DoubleSide;
-    m.alphaToCoverage = true;
+    m.alphaToCoverage = QUALITY.msaa > 1;
     m.alphaTest = 0.34;
 
     // ---------------- vertex: place the copse, pick the three captures, build the card ----------------

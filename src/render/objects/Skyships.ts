@@ -2,6 +2,7 @@ import { DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, 
 import { attribute, cameraPosition, dot, float, length, max, mix, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, uniform, uv, varying, vec3 } from 'three/tsl';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { REGALIA } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { hash2 } from '../../core/rng';
 import type { Course } from '../../world/Course';
 import { sunDirNode } from '../tsl/sunVisibility';
@@ -58,7 +59,8 @@ export class Skyships {
     const coloured = attribute('fleetDye', 'vec3').mul(paint.b).add(paint.r.mul(0.37));
     const silk = varying(mix(paint, coloured, canvas)).mul(light);
     m.colorNode = applyAerial(silk.add(rim.mul(max(sun, 0)).mul(0.33)), positionWorld, float(0.36));
-    m.alphaToCoverage = true;
+    m.alphaToCoverage = QUALITY.msaa > 1;
+    if (QUALITY.msaa <= 1) m.alphaTest = 0.25;
     m.opacityNode = float(1).sub(smoothstep(770, 1200, length(eye)));
     hull.geometry.setAttribute('fleetDye', this.dye);
     this.mesh = new InstancedMesh(hull.geometry, m, ports.length);

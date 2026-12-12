@@ -10,8 +10,7 @@ import {
 } from 'three/webgpu';
 import { attribute, dot, float, mix, mrt, normalView, normalWorld, positionViewDirection, pow, saturate, uv, vec3, vec4 } from 'three/tsl';
 import { FX } from '../../config/look';
-import { GI } from '../../config/giLook';
-import { tweak } from '../../debug/tweak';
+import { QUALITY } from '../../config/quality';
 
 export type ParticleKind = 'grass' | 'petal' | 'dust' | 'chip' | 'blade' | 'loam' | 'spark' | 'ember';
 
@@ -111,8 +110,10 @@ export class Particles {
     pm.colorNode = vec3(1, 1, 1).mul(mix(float(0.86), float(1.04), normalWorld.y.mul(0.5).add(0.5)));
     // haze has no surface: it leaves the position and normal buffers alone (alpha 0 under the
     // blend), or the AO pass would shade the ground behind it as if it were a faceted ball
-    const none = vec4(0, 0, 0, 0);
-    pm.mrtNode = tweak('gi', GI.enabled) > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+    if (QUALITY.useMrt) {
+      const none = vec4(0, 0, 0, 0);
+      pm.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+    }
     this.puffs = new InstancedMesh(pg, pm, this.maxP);
     this.puffs.instanceColor = new InstancedBufferAttribute(new Float32Array(this.maxP * 3).fill(1), 3);
     this.puffs.instanceMatrix.setUsage(DynamicDrawUsage);
