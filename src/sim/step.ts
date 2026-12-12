@@ -13,19 +13,21 @@ import { addFlow, bankLine, lineAction, lineTick, loseLine, updateLine } from '.
 import { predictArc, newPrediction, type Prediction } from './trajectory';
 import { trickInput, updateTrick, landTricks, updateManual, resetTricks, rotating, bodyYaw, whipYaw } from './tricks';
 
-export type GameMode = 'timeAttack' | 'flowScore' | 'endless';
+export type GameMode = 'timeAttack' | 'flowScore' | 'endless' | 'park';
 
 export interface SimContext {
   course: Course;
   ev: EventBus;
   mode: GameMode;
   pure: boolean;
+  /** A cached course reuses colliders but every run starts its clock at zero. */
+  threadCooldown: WeakMap<Collider, number>;
   /** Scratch, reused every tick. */
   pred: Prediction;
 }
 
 export const createSimContext = (course: Course, ev: EventBus, mode: GameMode): SimContext => ({
-  course, ev, mode, pure: false, pred: newPrediction(),
+  course, ev, mode, pure: false, pred: newPrediction(), threadCooldown: new WeakMap(),
 });
 
 const G = PHYS.G;
@@ -34,7 +36,6 @@ const hit2: GroundHit = { h: 0, nx: 0, ny: 1, nz: 0, stone: false, deck: null, w
 const rh: RailHit = { rail: null!, seg: 0, s: 0, dist: 0, px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 };
 const ch: CollideHit = { hit: false, nx: 0, nz: 0, depth: 0, collider: null, wall: false };
 const bayHit: BayHit = { bay: null, lx: 0, f: 0, foot: 0 };
-const threadCooldown = new Map<object, number>();
 /** The most a bike scraping along a wall leans toward it (rad). */
 const WALL_SCRAPE_LEAN = 0.12;
 /** Stone this close to the rider's body (m) limits the lean toward it: tan(lean) <= gap / LEAN_ARM. */
@@ -2133,9 +2134,9 @@ function features(s: RiderState, ctx: SimContext, px: number, py: number, pz: nu
       const r = c.kind === 'cyl' ? c.r : c.halfX;
       const d = c.kind === 'cyl' ? Math.hypot(s.x - c.x, s.z - c.z) - r : Math.abs(s.x - c.x) - c.halfX;
       if (d > 0 && d < SCORE.threadDist + 0.35 && s.y < c.y1) {
-        const last = threadCooldown.get(c) ?? -9;
+        const last = ctx.threadCooldown.get(c) ?? -9;
         if (s.t - last > 2) {
-          threadCooldown.set(c, s.t);
+          ctx.threadCooldown.set(c, s.t);
           lineAction(s, 'thread', SCORE.thread, ev);
           ev.emit({ type: 'thread' });
           ev.emit({ type: 'callout', text: 'THREAD' });

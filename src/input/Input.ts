@@ -293,6 +293,12 @@ export class Input {
     return out;
   }
 
+  /** A menu selection must not preload a hop on the first physics tick. */
+  clearEdges() {
+    this.pressed.clear();
+    this.released.clear();
+  }
+
   /** Synthesise an edge (verification scripts). */
   press(a: Action) { this.pressed.add(a); this.anyInput = true; }
   release(a: Action) { this.released.add(a); }

@@ -7,11 +7,12 @@ import { TouchControls } from './TouchControls';
 import type { Input } from '../input/Input';
 import type { Action } from '../config/controls';
 
-export type ModeId = 'timeAttack' | 'flowScore' | 'endless';
+export type ModeId = 'timeAttack' | 'flowScore' | 'endless' | 'park';
 const MODE_LABELS: [ModeId, string][] = [
   ['timeAttack', 'Descent · Time Attack'],
   ['flowScore', 'Descent · Flow Score'],
   ['endless', 'Endless Alpine Flow'],
+  ['park', 'Playground · 30 lines'],
 ];
 
 const fmt = (t: number) => {
@@ -395,6 +396,11 @@ export class Hud {
 
   /** A fresh run (start or restart): nothing carried over from the last one. */
   resetRide() {
+    this.lineFade = this.splitT = 0;
+    this.line.classList.remove('open');
+    this.split.classList.remove('show');
+    for (const event of this.active) event.el.remove();
+    this.active.length = 0;
     this.banked.length = 0;
     this.lastAirChain = [];
     this.airMax = 0;

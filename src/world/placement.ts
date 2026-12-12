@@ -28,7 +28,7 @@ const TURRET_L_PROF: readonly (readonly [number, number])[] = [
   [0, 4.47], [3, 4.39], [7, 4.24], [10, 4.15], [13, 4.09], [13.49, 4.09], [13.5, 4.2], [13.99, 4.2], [14, 4.39], [14.49, 4.39],
   [14.5, 5.27], [15.49, 5.27], [15.5, 5.55], [18, 5.55],
 ];
-const TURRET_S_PROF: readonly (readonly [number, number])[] = [
+export const TURRET_S_PROF: readonly (readonly [number, number])[] = [
   [1, 2.0], [1.5, 2.86], [2.99, 2.86], [3, 2.0], [11, 1.92], [11.5, 1.97], [12, 2.3], [12.5, 2.4], [14, 2.4],
 ];
 /**
@@ -36,7 +36,7 @@ const TURRET_S_PROF: readonly (readonly [number, number])[] = [
  * piece units off the same GLBs (large: the deck at 16.96 under merlons to 18; watch: 13.14 under 14).
  */
 const TURRET_L_ROOF = [16.96, 4.86] as const;
-const TURRET_S_ROOF = [13.14, 1.71] as const;
+export const TURRET_S_ROOF = [13.14, 1.71] as const;
 const scaleProf = (p: readonly (readonly [number, number])[], sy: number, sr: number) =>
   p.map(([h, r]) => [h * sy, r * sr] as const);
 /** Lowest meadow-side ground in rings round a footing (the terrace behind the face is ignored). */
@@ -66,7 +66,7 @@ function boxCaster(cx: number, cz: number, hx: number, hz: number, rot: number, 
   for (const [lx, lz] of pts) poly.push(cx + lx * co + lz * si, cz - lx * si + lz * co);
   return { poly: ensureCCW(poly), y0, y1 };
 }
-function cylCaster(cx: number, cz: number, r: number, y0: number, y1: number, n = 16): ShadowCaster {
+export function cylCaster(cx: number, cz: number, r: number, y0: number, y1: number, n = 16): ShadowCaster {
   const poly: number[] = [];
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
