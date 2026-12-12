@@ -41,7 +41,7 @@ export interface PadView {
  * A click that belongs to the page, not the ride: anything a player can press or type into, and
  * any full-screen card (title, results) that is up.
  */
-const UI_TARGET = 'button, a, input, select, textarea, label, .screen:not(.off), .tc';
+const UI_TARGET = 'button, a, input, select, textarea, label, .screen:not(.off)';
 /** 0 below `from`, 1 at `full`. */
 const ramp = (v: number, from: number, full: number) => clamp01((v - from) / (full - from));
 
@@ -104,7 +104,7 @@ export class Input {
     // title (or anything on the results) never throws a trick on the first tick of the run.
     addEventListener('mousedown', (e) => {
       const a = MOUSE[e.button];
-      if (!a || !this.mouseLive || onUi(e.target) || performance.now() - this.touchAt < 1200) return;
+      if (!a || !this.mouseLive || onUi(e.target) || performance.now() - this.touchAt < 500) return;
       e.preventDefault();
       if (this.mouseDown.has(a)) return;
       this.mouseDown.add(a);
@@ -280,8 +280,10 @@ export class Input {
     out.pitch = Math.max(-1, Math.min(1, pitch));
     out.bikeX = Math.max(-1, Math.min(1, bikeX));
     out.light = this.held('light');
-    out.trick = this.held('trick');
-    out.style = this.held('style');
+    // a tap that went down and came up between two ticks (a slow frame) still counts as held for one:
+    // the rotations and the held tricks read the button, not its edge
+    out.trick = this.held('trick') || this.pressed.has('trick');
+    out.style = this.held('style') || this.pressed.has('style');
     out.lightPressed = this.pressed.has('light');
     out.lightReleased = this.released.has('light');
     out.trickPressed = this.pressed.has('trick');

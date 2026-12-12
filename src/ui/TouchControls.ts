@@ -35,6 +35,8 @@ export class TouchControls {
   /** Stick centre and knob, css px. */
   private cx = 0; private cy = 0;
   private scale = 1;
+  /** When a finger last touched the screen. */
+  private touchedAt = -1e9;
 
   constructor(parent: HTMLElement, private input: Input) {
     const el = this.el = document.createElement('div');
@@ -64,7 +66,12 @@ export class TouchControls {
     }
 
     // a finger on the glass brings the controls up; a key puts them away
-    addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.setOn(true); }, { capture: true, passive: true });
+    // (and so does a real mouse button: on a touchscreen laptop the mouse buttons are the tricks again)
+    addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') { this.touchedAt = performance.now(); this.setOn(true); }
+      else if (e.pointerType === 'mouse' && !(e.target as Element).closest?.('button')) this.setOn(false);
+    }, { capture: true, passive: true });
+    addEventListener('pointerup', (e) => { if (e.pointerType === 'touch') this.touchedAt = performance.now(); }, { capture: true, passive: true });
     addEventListener('keydown', (e) => { if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) this.setOn(false); });
     addEventListener('resize', () => this.layout());
     addEventListener('blur', () => this.letGo());
@@ -101,7 +108,8 @@ export class TouchControls {
    * lets a page do that (Android; iOS has neither, and plays in whichever way the phone is held).
    */
   immerse() {
-    if (!this.on || document.fullscreenElement) return;
+    // (only for a run started by a finger: Enter on a hybrid laptop is not asking for the whole screen)
+    if (!this.on || document.fullscreenElement || performance.now() - this.touchedAt > 1500) return;
     const root = document.documentElement;
     if (!root.requestFullscreen) return;
     root.requestFullscreen({ navigationUI: 'hide' })
@@ -153,22 +161,23 @@ export class TouchControls {
   }
 
   private down(e: PointerEvent, pad: HTMLElement) {
-    if (!this.live || !this.on) return;
+    if (!this.live || !this.on || e.pointerType === 'mouse') return;
     e.preventDefault();
     try { pad.setPointerCapture(e.pointerId); } catch { /* the finger already lifted */ }
-    if (e.clientX < innerWidth / 2) {
+    // a button wherever it sits (held upright, Pump reaches past the middle of a narrow phone);
+    // anywhere else on the left half is the stick
+    const b = this.hit(e.clientX, e.clientY, null);
+    if (!b && e.clientX < innerWidth / 2) {
       if (this.stickId >= 0) return;
       this.stickId = e.pointerId;
       this.fingers.set(e.pointerId, 'stick');
-      // the stick is wherever the thumb landed, kept whole on the screen
-      const R = TOUCH.radius * this.scale, m = R + 10;
-      this.cx = Math.min(innerWidth / 2 - m, Math.max(m, e.clientX));
-      this.cy = Math.min(innerHeight - m, Math.max(m, e.clientY));
+      // the stick is centred exactly where the thumb landed: at rest until the thumb moves
+      this.cx = e.clientX; this.cy = e.clientY;
       this.stick.classList.add('on');
       this.stickTo(e.clientX, e.clientY);
     } else {
       this.fingers.set(e.pointerId, null);
-      this.setBtn(e.pointerId, this.hit(e.clientX, e.clientY, null));
+      this.setBtn(e.pointerId, b);
     }
   }
 

@@ -683,11 +683,13 @@ html, body {
    labels, and the pad visualizer's warm gold for whatever is held. `#hud.touch` is set while the
    rider is on them (ui/TouchControls). */
 
-.cc-t, .cc-touch { display: none; }
-.touch .cc-k, .touch .cc-p, .touch .cc-keys, .touch .cc-util, .touch .th-choose, .touch .hud-keys, .touch .hud-inputviz,
+.cc-t, .cc-what .cc-touch { display: none; }
+.touch .cc-k, .touch .cc-p, .touch .cc-what .cc-keys, .touch .cc-util, .touch .th-choose, .touch .hud-keys, .touch .hud-inputviz,
 .touch .title-hint kbd, .touch .res-actions kbd { display: none; }
 .touch .cc-t { display: flex; align-items: baseline; white-space: nowrap; }
-.touch .cc-touch { display: block; }
+.touch .cc-what .cc-touch { display: block; }
+.touch .title-hint { margin-bottom: env(safe-area-inset-bottom); margin-left: env(safe-area-inset-left); }
+.touch .title-card { margin-left: env(safe-area-inset-left); }
 .touch .cc-row { grid-template-columns: 82px auto; }
 /* a thumb needs more to aim at than a cursor does */
 .touch .title-hint button, .touch .res-actions button {
