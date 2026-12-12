@@ -87,9 +87,11 @@ export class Game {
     this.hud = new Hud(hudRoot);
     // Tab or ? brings the quick-controls strip back (or puts it away) at any point in a run
     addEventListener('keydown', (e) => {
+      if (e.code === 'Enter' && this.state === 'title') e.preventDefault();
       if (e.code !== 'Tab' && e.key !== '?') return;
       e.preventDefault();
       if (!e.repeat && this.state === 'run') this.hud.toggleKeys();
+      if (!e.repeat && this.state === 'title' && telemetry.ready) this.hud.toggleGuide();
     });
     for (const [k, v] of Object.entries({ '--hud-text': HUD_COLORS.text, '--hud-shadow': HUD_COLORS.shadow, '--hud-track': HUD_COLORS.hairlineTrack, '--hud-lilac': HUD_COLORS.accentLilac })) {
       document.documentElement.style.setProperty(k, v);
@@ -108,6 +110,7 @@ export class Game {
       loadModels((d, n) => this.hud.setLoading(`loading the mountain… ${d}/${n}`)),
       loadPineImpostor(),
     ]);
+    this.hud.setLoading('Lighting the valley…');
     this.descent = this.course = course;
     this.models = loaded.models;
     for (const id of ['gate', 'turretL', 'turretLB'] as const) {
@@ -126,8 +129,6 @@ export class Game {
     telemetry.state = 'title';
     console.info(`[citadel] boot ${Math.round(performance.now() - t0)} ms, backend ${telemetry.backend}`);
 
-    this.input.onAction = (a) => this.onAction(a);
-    this.hud.onStart = (m) => this.beginRun(m);
     if (this.shot) {
       this.state = 'run';
       this.hud.showTitle(false);
@@ -142,9 +143,12 @@ export class Game {
     this.last = performance.now();
     await this.warmUp(dev);
     if (!this.shot) {
+      this.hud.setLoading('Preparing the starting line…');
       this.stageTitle();
       await this.warmUp(dev);
     }
+    this.input.onAction = (a) => this.onAction(a);
+    this.hud.onStart = (m) => this.beginRun(m);
     this.hud.setLoading(null);
     telemetry.ready = true;
     this.last = performance.now();
@@ -188,6 +192,10 @@ export class Game {
   private onAction(a: string) {
     this.audio.start();
     if (this.state === 'title') {
+      if (this.hud.guideOpen) {
+        if (a === 'pause' || a === 'confirm') this.hud.toggleGuide();
+        return;
+      }
       if (a === 'up' || a === 'down') { this.hud.moveSelection(a === 'up' ? -1 : 1); this.audio.ui('hover'); }
       if (a === 'confirm' || a === 'light') { this.audio.ui('confirm'); this.beginRun(this.hud.selectedMode); }
       return;
@@ -570,7 +578,7 @@ export class Game {
       this.hud.anchor.y = 0.5 - ap.y * 0.5;
       const grounded = s.mode === 'ground';
       this.view.render({
-        snap, time: this.time, dt, tier: s.tier, glide: s.gliding ? 1 : 0, grounded,
+        snap, time: this.time, flightTime: this.state === 'title' ? this.time : s.runTime, dt, tier: s.tier, glide: s.gliding ? 1 : 0, grounded,
         flowGain: 0.7 + s.tier * 0.15, landed: this.landedPop, blurSpeed: s.speed, frozen: this.frozen,
       });
       telemetry.drawCalls = this.view.drawCalls;

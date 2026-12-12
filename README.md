@@ -1,6 +1,6 @@
 # Citadel Downhill
 
-A downhill bike game that runs in the browser on WebGPU. You ride a caped rider down an alpine meadow toward a white citadel, along a fortress wall under a cobalt cliff. You pump rollers, grind the ramparts and throw tricks off the crests.
+A downhill bike game that runs in the browser on WebGPU. You ride down an alpine meadow under a fleet of airships. Follow the blue and gold banners toward the white citadel or take the high line along the fortress wall. You pump rollers, grind the ramparts and throw tricks off the crests.
 
 **Play it at [bike.daracloud.uk](https://bike.daracloud.uk).**
 
@@ -64,16 +64,19 @@ src/
   config/     tuning and look constants
   debug/      posed shots and telemetry for the verify scripts
 public/assets/
-  models/     game-ready .glb files exported by the Blender scripts
+  models/     game-ready .glb files
   audio/      CC0 recordings, manifest.json, CREDITS.md
   impostors/  baked pine impostor atlas
-blender/      Python generators for every model (Blender 5.x)
-scripts/      headless verification and capture tools
+  cumulus.webp  cloud panorama with baked sunlight and shade
+blender/      Python generators for the landscape, architecture and rider (Blender 5.x)
+scripts/      verification, capture and asset generators
 docs/         design, shader and visual direction notes
 SPEC.md       shared contract: units, axes, asset names
 ```
 
 The `.glb` files in `public/assets/models/` are the shipped output, so you don't need Blender to play or change the game. The Blender scripts need inputs that aren't in this repository: a CC0 base body mesh for the rider, CC0 texture scans from Poly Haven, and reference crops. Each script reads those paths from environment variables (`IR_REFERENCE_DIR` and others named at the top of each file). The `.blend` files, intermediate exports and review renders are git-ignored.
+
+To rebuild the airship, run `node scripts/build_skyship.mjs`. The hull, rigging, cabin and pennants share one mesh. The shader uses the UVs to move just the pennants. To bake the cloud panorama, run `node scripts/build_cumulus.mjs` with FFmpeg and its libwebp encoder on your path. Neither step is needed to play.
 
 ## Audio
 

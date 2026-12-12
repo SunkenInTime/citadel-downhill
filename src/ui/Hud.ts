@@ -199,18 +199,25 @@ export class Hud {
       <div class="hud-wipe"></div>
       <div class="screen title">
         <div class="title-card">
-          <h1><span>CITADEL</span><span>DOWNHILL</span></h1>
+          <h1><img src="${import.meta.env.BASE_URL}citadel.svg" alt="Citadel Downhill" width="520" height="224"></h1>
           <div class="modes"></div>
-          <div class="title-hint">enter to ride · ↑ ↓ to choose</div>
+        </div>
+        <div class="title-hint">
+          <span><kbd>↑ ↓</kbd> Choose</span>
+          <button class="start"><kbd>Enter</kbd> Ride</button>
+          <button class="help"><kbd>Tab</kbd> Controls</button>
+        </div>
+        <div class="guide" hidden>
           <div class="controls-card">
-            <div class="cc-head"><span>controls</span><span class="cc-head-p">keyboard · pad</span></div>
+            <div class="cc-head"><span>Controls</span><button class="close" aria-label="Close controls">×</button></div>
+            <div class="cc-row cc-legend"><span>Keyboard</span><span class="cc-p">Pad</span><span>Action</span></div>
             ${rows}
             <div class="cc-util">${UTILITY.map(([k, w]) => `<span>${cap(k)}${w}</span>`).join('')}</div>
           </div>
         </div>
       </div>
       <div class="screen results off"><div class="results"></div></div>
-      <div class="loading">loading the mountain…</div>`;
+      <div class="loading"><img src="${import.meta.env.BASE_URL}citadel.svg" alt="Citadel Downhill"><i></i><span></span></div>`;
     const q = (s: string) => root.querySelector(s) as HTMLElement;
     this.run = q('.hud-run');
     this.clock = q('.hud-clock .t');
@@ -231,10 +238,14 @@ export class Hud {
     this.title = q('.screen.title');
     this.results = q('.screen.results');
     this.loading = q('.loading');
+    q('.help').onclick = q('.close').onclick = () => this.toggleGuide();
+    q('.start').onclick = () => this.onStart?.(this.selectedMode);
     const modes = q('.modes');
     MODE_LABELS.forEach(([id, label], i) => {
       const b = document.createElement('button');
-      b.textContent = label;
+      const name = document.createElement('span');
+      name.textContent = label;
+      b.appendChild(name);
       b.onclick = () => { this.selected = i; this.refreshModes(); this.onStart?.(id); };
       // (the audio engine plays hover / click for every <button> itself)
       b.onpointerenter = () => { if (this.selected !== i) { this.selected = i; this.refreshModes(); } };
@@ -256,8 +267,23 @@ export class Hud {
   moveSelection(d: number) { this.selected = (this.selected + d + MODE_LABELS.length) % MODE_LABELS.length; this.refreshModes(); }
   get selectedMode(): ModeId { return MODE_LABELS[this.selected][0]; }
 
-  setLoading(text: string | null) { this.loading.style.display = text ? 'block' : 'none'; if (text) this.loading.textContent = text; }
-  showTitle(on: boolean) { this.title.classList.toggle('off', !on); this.run.style.opacity = on ? '0' : ''; }
+  setLoading(text: string | null) {
+    if (text) this.loading.querySelector('span')!.textContent = text;
+    this.loading.classList.toggle('ready', !text);
+  }
+
+  get guideOpen() { return !this.title.querySelector<HTMLElement>('.guide')!.hidden; }
+
+  toggleGuide() {
+    const guide = this.title.querySelector<HTMLElement>('.guide')!;
+    guide.hidden = !guide.hidden;
+  }
+
+  showTitle(on: boolean) {
+    if (this.guideOpen) this.toggleGuide();
+    this.title.classList.toggle('off', !on);
+    this.run.style.opacity = on ? '0' : '';
+  }
   showResults(html: string | null) {
     this.results.classList.toggle('off', !html);
     if (html) (this.results.firstElementChild as HTMLElement).innerHTML = html;

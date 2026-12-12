@@ -254,6 +254,9 @@ export class CameraDirector {
   private openYaw = 0;
   private openPitch = 0;
   private openFov = 38;
+  private vista = false;
+  private vistaTime = 0;
+  private readonly still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** Lens punch in degrees, set by the game on gates, pops and drift boosts; it decays here. */
   fovKick = 0;
   /**
@@ -271,6 +274,8 @@ export class CameraDirector {
   /** Hold a posed camera until released: the title vista, or the long-lens opening of a first run. */
   startOpening(course: Course, rider: Vector3, pose: 'title' | 'opening' = 'opening') {
     this.opening = -1;
+    this.vista = pose === 'title';
+    this.vistaTime = 0;
     const p = shotPose(pose, course, rider);
     this.openPos.copy(p.pos);
     this.openYaw = p.yaw;
@@ -516,6 +521,22 @@ export class CameraDirector {
       cp = lerp(this.openPitch, cp, e);
       cr = lerp(0, cr, e);
       cf = lerp(this.openFov, cf, e);
+      if (this.vista && this.opening < 0) {
+        // Slow lateral dolly with a small crane rise. Orbit the flowers, keeping
+        // the skyline nearly locked. Respect the ground along the whole arc.
+        if (!this.still) this.vistaTime += dt;
+        const t = this.vistaTime * 0.14;
+        // A tall viewport needs room above the city for the title and a
+        // centred rider below it. Shift the lens only on this held shot.
+        const tall = 1 - smoothstep(0.58, 1.18, this.cam.aspect);
+        const narrow = 1 - smoothstep(1, 1.72, this.cam.aspect);
+        px += 1.18 * Math.sin(t) * (1 - tall) - 2.45 * tall;
+        pz += 1.15 * Math.sin(t * 0.68);
+        py = Math.max(py + 0.27 * (1 - Math.cos(t)), course.heightAt(px, pz) + RIG.clearance);
+        cy += 0.012 * Math.sin(t) + narrow * 0.106 - 0.193 * tall;
+        cf += 1.3 * Math.cos(t * 0.68) + 28 * tall;
+        cp += 0.279 * tall;
+      }
     }
 
     this.cam.position.set(px, py, pz);
@@ -562,23 +583,25 @@ export function shotPose(name: string, course: Course, rider: Vector3) {
     case 'establishing': {
       // low in the grass behind the rider, tilted well up: the Mega-Arch whole in the upper frame,
       // the escarpment closing the right, the wall on the diagonal (frame 01)
-      fov = 44;
-      pos.set(rider.x + 2.6, 0, rider.z + 20);
+      // The embankment rises sharply on the right. Set up on its valley
+      // side and compose against the actual elevation of the contact patch.
+      fov = 60;
+      pos.set(rider.x - 2.5, 0, rider.z + 11.5);
       pos.y = g(pos.x, pos.z) + 0.9;
-      yaw = -11 * D;
-      pitch = hz(fov, 0.9);
+      yaw = -7 * D;
+      pitch = Math.atan2(rider.y - pos.y, 11.5) + hz(fov, 0.89);
       break;
     }
     case 'title': {
-      // The title card (rider at TITLE_VISTA): low in the grass 17 m behind the rider and a little
+      // The title card (rider at TITLE_VISTA): low in the grass 14.5 m behind the rider and a little
       // uphill. The whole Citadel stands right of centre with the Mega-Arch clear of the escarpment,
       // the cliff closes the right edge, the alpine range sits low on the left, and the upper left
       // third is clean sky for the lettering.
-      fov = 50;
-      pos.set(rider.x + 3, 0, rider.z + 17);
+      fov = 51;
+      pos.set(rider.x + 2.45, 0, rider.z + 14.5);
       pos.y = g(pos.x, pos.z) + 0.9;
-      yaw = -3 * D;
-      pitch = hz(fov, 0.8);
+      yaw = 0;
+      pitch = hz(fov, 0.78);
       break;
     }
     case 'opening': {

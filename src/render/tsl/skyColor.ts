@@ -1,13 +1,15 @@
 // skyColor(dir): one function drives the background, stone shadow fill and haze (GAME_DESIGN §1.4).
 // 13-stop LUT, interpolated in sRGB with monotone cubic, converted to linear, indexed by sqrt(e/90).
-import { DataTexture, RGBAFormat, HalfFloatType, LinearFilter, ClampToEdgeWrapping, DataUtils } from 'three/webgpu';
+import { DataTexture, RGBAFormat, HalfFloatType, LinearFilter, ClampToEdgeWrapping, DataUtils, TextureLoader, SRGBColorSpace } from 'three/webgpu';
 import {
-  Fn, texture, vec2, vec3, float, uniform, asin, clamp, sqrt, saturate, atan, smoothstep, mix, fwidth, abs, max, min, normalize,
+  Fn, texture, vec2, vec3, float, uniform, asin, clamp, sqrt, saturate, atan, smoothstep, mix, fwidth, abs, max, normalize, sin,
 } from 'three/tsl';
 import { SKY, SKY_STOPS } from '../../config/look';
 import { monotoneCubic, hexToRgb, srgbToLinear } from '../../core/math';
 import { col } from './palette';
-import { fbm2 } from './noise';
+// The cumulus relief and its self-shadow are baked into one angular panorama.
+const clouds = new TextureLoader().load(import.meta.env.BASE_URL + 'assets/cumulus.webp');
+clouds.colorSpace = SRGBColorSpace;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type N = any;
@@ -72,7 +74,7 @@ export const farMeadowColor = Fn(([dir]: [N]) => {
 });
 
 /**
- * Background: gradient + sparse cirrus, and valley floor below the horizon line. The alpine range
+ * Background: gradient + illuminated cumulus, and valley floor below the horizon line. The alpine range
  * and the spruce are real geometry now (objects/Mountains, objects/PineForest); nothing is painted
  * into the sky that could double them.
  */
@@ -81,20 +83,15 @@ export const skyBackground = Fn(([dirIn]: [N]) => {
   const e = elevDeg(dir);
   const phi = atan(dir.x, dir.z.negate());
   const baseCol = skyColor(dir).toVar();
-  const caz = skyUniforms.citadelAz;
-  // valley side: left of the Citadel, fading out behind the rider
-  const valley = smoothstep(caz.sub(0.08), caz.sub(0.36), phi).mul(float(1).sub(smoothstep(2.3, 2.8, phi.negate())));
-
-  // cirrus: one or two long brush strokes, never behind the Citadel
-  const cq = vec2(phi.mul(1.15).add(skyUniforms.time.mul(SKY.cirrusDrift)), e.mul(0.55));
-  const cmask = smoothstep(0.6, 0.78, fbm2(cq))
-    .mul(smoothstep(SKY.cirrusElev[0], SKY.cirrusElev[0] + 1.5, e))
-    .mul(float(1).sub(smoothstep(SKY.cirrusElev[1] - 2.5, SKY.cirrusElev[1], e)))
-    .mul(valley)
-    .mul(smoothstep(0.21, 0.32, abs(phi.sub(caz))));
-  const under = smoothstep(0.66, 0.8, fbm2(cq.add(vec2(0, 0.35))));
-  const cirrusCol = mix(col(SKY.cirrusUnder), col(SKY.cirrus), under);
-  baseCol.assign(mix(baseCol, cirrusCol, cmask.mul(SKY.cirrusOpacity)));
+  // The banks cross 192° at 24 texels per degree. Use direction rather than screen UV
+  // so a turn reveals new clouds. High wisps drift a little faster than the shelf below.
+  const phase = skyUniforms.time.mul(0.021);
+  const drift = sin(phase).mul(e.mul(0.041).add(0.9));
+  const az = phi.mul(RAD2DEG).sub(drift);
+  const billow = sin(phase.mul(2.7).add(az.mul(0.29))).mul(0.12);
+  const cloud = texture(clouds, vec2(az.add(110).div(192), e.add(billow).mul(24 / 896)));
+  const clear = smoothstep(0.055, 0.19, abs(phi.sub(skyUniforms.citadelAz)));
+  baseCol.assign(mix(baseCol, cloud.rgb, cloud.a.mul(clear)));
 
   // everything below the horizon line is valley floor, never bare haze: pale where it is far,
   // deepening to plain sunlit meadow where a near crest cuts across it
@@ -106,4 +103,3 @@ export const skyBackground = Fn(([dirIn]: [N]) => {
 });
 
 export const vec3Zero = vec3(0, 0, 0);
-export { min };

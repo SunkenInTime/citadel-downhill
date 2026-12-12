@@ -25,7 +25,7 @@ import {
   Fn, attribute, positionWorld, cameraPosition, normalize, dot, saturate, pow, mix, float, select, uniform,
   smoothstep, max, min, varying, vec2, vec3, texture, fwidth, dFdx, dFdy, cross, inverseSqrt, abs, fract,
 } from 'three/tsl';
-import { CAPE, SUN_COLOR } from '../../config/look';
+import { CAPE, REGALIA, SUN_COLOR } from '../../config/look';
 import { col } from '../tsl/palette';
 import { fbm2lo } from '../tsl/noise';
 import { sunDirNode, type SunMap, LAYER_CASTER } from '../tsl/sunVisibility';
@@ -433,6 +433,20 @@ export class CapeView {
       // its folds and weave: the colour is scaled, not replaced
       const laneC = c.mul(col(CAPE.laneTint).div(col(CAPE.mid))).mul(CAPE.laneDim);
       c.assign(mix(c, laneC, this.lane.mul(SHADE.lane)));
+      // Damask compass rose. All distances are in the *flat* cloth so the
+      // medallion folds, foreshortens and rolls over the hem with the weave.
+      const x = abs(st.x), y = abs(st.y.sub(L * 0.61));
+      const ink = (d: N, w: number) => float(1).sub(smoothstep(float(w).sub(fw), float(w).add(fw), abs(d)));
+      const radius = st.sub(vec2(0, L * 0.61)).length();
+      const point = min(x.add(y.mul(0.215)), y.add(x.mul(0.31)));
+      const star = ink(point, 0.061).mul(smoothstep(0.013, 0.038, radius));
+      const compass = max(star, ink(radius.sub(0.155), 0.007));
+      const border = min(ed.x, ed.y);
+      const braid = max(ink(border.sub(0.035), 0.011), ink(border.sub(0.06), 0.0035));
+      const embroidery = max(compass, braid).mul(float(1).sub(under.mul(0.73)));
+      const silk = mix(col(REGALIA.amber), col(REGALIA.gold), D.mul(0.65).add(sky.mul(0.35)))
+        .mul(weaveK).mul(lum.mul(0.48).add(0.52)).mul(float(1).sub(trough.mul(0.4)));
+      c.assign(mix(c, silk, embroidery));
       return c;
     })();
     this.mesh = new Mesh(this.geo, m);

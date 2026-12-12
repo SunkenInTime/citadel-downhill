@@ -26,22 +26,17 @@ export const SKY_STOPS: ReadonlyArray<readonly [number, number]> = [
   [2.5, 0x98aef6],
   [4, 0x7aa5f6],
   [6, 0x5d96f1],
-  [9, 0x4883ef],
-  [13, 0x3e74ed],
-  [18, 0x3361ea],
-  [23, 0x2b52e8],
-  [28, 0x2548e5],
-  [40, 0x2445e3],
-  [90, 0x2140de],
+  [9, 0x68a6ee],
+  [13, 0x458bee],
+  [18, 0x326de1],
+  [23, 0x2858d5],
+  [28, 0x2246c6],
+  [40, 0x1c36ad],
+  [90, 0x112585],
 ];
 
 export const SKY = {
   lutSize: 256,
-  cirrus: 0xe5e8ff,
-  cirrusUnder: 0xd4c8f9,
-  cirrusOpacity: 0.45,
-  cirrusElev: [3, 11] as const,
-  cirrusDrift: 0.002,
   /** Elevation (degrees below the horizon line) where the backdrop turns from sky to valley floor. */
   floorFoot: -1.75,
   /** Where the far meadow dissolves: grass never fogs to grey, it pales toward this. */
@@ -51,17 +46,17 @@ export const SKY = {
 };
 
 export const CITADEL = {
-  limestoneLit: 0xfffdf6,
+  limestoneLit: 0xfff6dd,
   limestoneLitGain: 0.99,
-  limestoneHalf: 0xdad8f2,
-  domeLit: 0xfff9dc,
+  limestoneHalf: 0xbfcdf8,
+  domeLit: 0xffedb5,
   domeLitGain: 1.15,
   domeHalf: 0xefe6d8,
-  recess: 0x3155e8,
-  shadowCore: 0x385ce6,
+  recess: 0x243db8,
+  shadowCore: 0x2b51c8,
   shadowUp: 0x858ef1,
-  shadowSkyMix: 0.6,
-  shadowUpMix: 0.35,
+  shadowSkyMix: 0.33,
+  shadowUpMix: 0.47,
   aoDeepen: 0.66,
   litAoStrength: 0.3,
   /** Creases only (stepped archivolts, flutes): baked AO below `creaseAo[0]` pulls sunlit stone toward the lilac half-tone. */
@@ -116,11 +111,11 @@ export const FORTRESS = {
    * lit by the sky (`#1B2E78`-`#2E4BB8`), and ivory only where the sun lands. The wall is dark
    * because most of it is the first two, never because the blue was greyed.
    */
-  fill: [0x0e1638, 0x1a2c76, 0x2a45b0, 0x3854c8] as const,
+  fill: [0x101e49, 0x253e87, 0x4066b7, 0x748ede] as const,
   /** Positions of those four on the sky-exposure ramp for the rampart: most courses sit at the deep end. */
   fillAt: [0.28, 0.6, 0.9, 1.06] as const,
   /** Where no sky reaches: mortar joints, deep AO, the foot of the wall. Velvet green-black. */
-  crevice: [0x09140a, 0x122212] as const,
+  crevice: [0x0d1a26, 0x142e39] as const,
   /**
    * Chiaroscuro on the rampart (wall bays and turrets): below the crown a vertical face takes no
    * ivory sun at all, only `bodyLift` of it as a paler cobalt. Faces square to the sun blaze from
@@ -310,18 +305,18 @@ export const MEADOW = {
    * Under the canopy: what the blades grow out of and what shows in the pockets between tufts.
    * Deep alpine forest emerald, trough -> lawn -> sunlit crest.
    */
-  ground: [0x152c08, 0x1c390b, 0x23440e] as const,
+  ground: [0x113425, 0x16452b, 0x245427] as const,
   /** Blade mid-body, trough -> lawn, and the lift a sunlit crest gives it. */
-  body: [0x5e8225, 0x6e962d] as const,
-  bodyCrest: 0x86a930,
+  body: [0x22623e, 0x549334] as const,
+  bodyCrest: 0x94b341,
   /** Sunlit curved tips: restrained in the troughs, chartreuse on the lawn, chartreuse-gold on crests. */
-  tip: [0x84a22c, 0x97b536, 0xafc647] as const,
+  tip: [0x398353, 0x84b83e, 0xd0da61] as const,
   /**
    * Height inside the canopy, roots -> top of the stand: forest-black undergrowth, deep emerald,
    * the shaded body, then the body and tip colours above (`body`, `tip`). Light dies exponentially
    * into the sward, so the lower half of every column is dark.
    */
-  depth: [0x1c340b, 0x2c4c12, 0x40661b] as const,
+  depth: [0x112d23, 0x1a4b34, 0x327237] as const,
   /** Where in the column (0 roots .. 1 top) each stop sits: depth[0..2], body, tip. */
   depthAt: [0, 0.09, 0.21, 0.46, 0.9] as const,
   /** Trough -> lawn value of the whole canopy column. */
@@ -368,7 +363,7 @@ export const MEADOW = {
   /** The near and far edge of the shells' fibre detail (m): beyond it they are coverage alone. */
   fibreFar: [16, 40] as const,
   /** Field faces turned from the sun (the back of a swell) sit this much deeper. */
-  slopeShade: 0.93,
+  slopeShade: 0.74,
   /** Travelling cloud-and-sun dapples: drift speed along the wind (m/s) for the two layers. */
   dappleDrift: [2.4, 4.2] as const,
   /** Wind swells: roller spacing along the wind and crest length across it (m). */
@@ -386,15 +381,15 @@ export const MEADOW = {
   bladeRound: 35,
   /** How much a blade's own facing lights it against how much the stand's dome does. */
   bladeFace: 0.1,
-  /** Cast shadow on grass, root -> tip: velvety forest-green-black, almost one value. */
-  shadow: [0x141d05, 0x24300a] as const,
+  /** Cast shadow on grass, root -> tip: cool reflected skylight along the blade. */
+  shadow: [0x0e292d, 0x327762] as const,
   /** Sky-lit variation inside a cast shadow (darkest, lightest multiplier): the shaded sward keeps its blades. */
   shadeVary: [0.5, 1.4] as const,
   /** The cool sky-lit mark a shaded tuft-top sometimes catches, and how far it goes. */
-  shadowCool: 0x222e78,
+  shadowCool: 0x426fc0,
   shadowCoolAmt: 0.25,
   /** A white flower in cast shadow, lit by the sky alone. */
-  flowerShade: 0x443ed2,
+  flowerShade: 0x8e9eff,
   /** Noise cut of the blue pools under shaded flower patches (higher = fewer, smaller). */
   flowerShadePool: [0.6, 0.76] as const,
   /** How far a shaded drift pocket tints the canopy toward it. */
@@ -425,7 +420,7 @@ export const MEADOW = {
   shoulderInward: 0.62,
   shoulderShade: 0.12,
   /** Middle-distance gold: the colour sunlit grass lifts toward, the distances (m) it rises over, and how far. */
-  farGold: 0xa8bc3e,
+  farGold: 0x99bc50,
   /** ...measured from the lawn it lifts (the gain is farGold / farGoldFrom, in linear light). */
   farGoldFrom: 0x6a8827,
   farGoldAt: [10, 40, 110, 240] as const,
@@ -460,11 +455,13 @@ export const MEADOW = {
   /** Wildflowers: soft warm cream, and pale buttercup. */
   // (white, not cream: in the reference's least-blurred frame the heads are white; the cream of its
   // moving frames is that white smeared into the green by the motion blur, which ours does as well)
-  daisy: 0xf0f6d2,
+  daisy: 0xfffdec,
+  gentian: 0x7362ec,
+  lupine: 0xb9a6ff,
   /** The outer face of a sunlit head: the pale green of the tips round it; where on the head's radius it takes over; and how far the face thins out there. */
-  flowerFace: 0xa9c868,
+  flowerFace: 0xf7ece6,
   flowerFaceAt: [0.25, 0.8] as const,
-  flowerFaceThin: 0.45,
+  flowerFaceThin: 0.21,
   /** How far the most tipped single head turns from face-up toward the lens (0..1). Low: heads lie flat, and read as broad low dabs. */
   flowerTilt: 0.52,
   /** The least any single head turns toward the lens: none lies so flat it shows as an edge-on sliver. */
@@ -473,7 +470,7 @@ export const MEADOW = {
   flowerShadeVary: [0.6, 1.6] as const,
   /** Value spread of the heads (darkest, brightest). */
   flowerVary: [0.86, 1.0] as const,
-  buttercup: 0xefe48c,
+  buttercup: 0xffdc57,
   daisyCenter: 0xe8cf52,
   /** The occasional cream-gold fleck (and the pump-face line hint): muted, never a yellow drift. */
   fleck: 0xe6d98a,
@@ -486,7 +483,7 @@ export const MEADOW = {
   /** ...and how much of it reaches the tips right by the lens, where the heads are drawn too. */
   driftNear: 0.34,
   /** The warm pale light the canopy between a drift's heads catches. */
-  driftGlow: 0xc2d658,
+  driftGlow: 0xc3d578,
   /** How far a drift warms the tops: beside the lens, and once its heads are too small to resolve; and over which distances (m). */
   driftPatch: [0.03, 0.22] as const,
   /** A patch's cream heart: how far the canopy goes to the heads' colour there, and the distances (m) it comes in over. */
@@ -532,7 +529,7 @@ export const MEADOW = {
   /** Far patches thin away between these distances (m). */
   driftPatchThin: [9, 24] as const,
   /** Flower head radius (m), and the floor (pixels) below which a head fades instead of shrinking. */
-  flowerR: [0.032, 0.052] as const,
+  flowerR: [0.035, 0.066] as const,
   /** Share of a cluster's heads kept. */
   flowerKeep: 0.17,
   flowerMinPx: 0.9,
@@ -573,7 +570,7 @@ export const MEADOW = {
   bladeH: [0.2, 0.42] as const,
   /** Seed stalks: share of near tufts that send up stems, their height and width in one (of a tuft's), their lean in one, and how pale their heads go. */
   /** Where a flower head stands in its stand's height (lowest, highest; 1 = the tips). */
-  flowerStand: [0.8, 1.25] as const,
+  flowerStand: [0.9, 1.35] as const,
   /** Share of tufts on the tyre's line that are not crushed, and how much of the furrow's dark their tips escape. */
   trailStragglers: 0.22,
   /** How much darker the tyre's line is than the grass round it inside a cast shadow. */
@@ -600,7 +597,7 @@ export const MEADOW = {
   ridgeFadeJit: 90,
   farFadeJit: 50,
   /** A flower head's size within arm's reach of the lens (in one), how far its tilt wanders from the lens direction, and a single head's opacity in cast shadow. */
-  flowerNearSize: 0.8,
+  flowerNearSize: 1.07,
   /** Distance (m) from the lens within which flower heads thin away. */
   flowerLensClear: [1.6, 4.2] as const,
   flowerTiltSpread: 1.6,
@@ -836,19 +833,31 @@ export const RIDER = {
   trimShade: 0x1c2c2b,
 };
 
+export const REGALIA = {
+  sailShade: 0x7889d1,
+  sailSky: 0xc5d9ff,
+  sailSun: 0xfff8e6,
+  silk: '#123da0',
+  azure: '#2370d8',
+  braid: '#ffca62',
+  ivory: '#fff6cb',
+  amber: 0xf9a34d,
+  gold: 0xfff4c7,
+};
+
 export const CAPE = {
-  fold: 0xa83a08,
+  fold: 0xb71e20,
   /** A fold seen against the light: two or three layers of silk, deep crimson. */
-  foldDeep: 0x8a1f0a,
-  mid: 0xd94a14,
-  lit: 0xef5622,
+  foldDeep: 0x78132b,
+  mid: 0xe43819,
+  lit: 0xff5320,
   under: 0x7a3206,
   /** Sunlight through a single layer: orange-crimson. */
   trans: 0xff6a2c,
   transGain: 0.62,
   sheen: 0.22,
   hem: 0xff8a4a,
-  laneTint: 0xc23f12,
+  laneTint: 0xda2623,
   laneDim: 0.78,
 };
 

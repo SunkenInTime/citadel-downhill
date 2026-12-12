@@ -7,11 +7,13 @@ import {
   type Material, type Texture,
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { Course } from '../../world/Course';
 import { type AssetId, type Placement, ASSET_FALLBACK, CLIFF_KIT } from '../../world/types';
 import { stoneMaterialFor, type StoneCtx, type StoneTex } from '../materials/StoneMaterial';
 import { LAYER_CASTER, LAYER_KIT } from '../tsl/sunVisibility';
+import { gateStandards, standardMaterial } from './GateStandards';
 import { WallMoss, reshapeBank, type MossItem } from './WallMoss';
 
 interface Prim {
@@ -215,11 +217,30 @@ export function placementMatrix(p: Placement, out: Matrix4) {
 
 const CHUNK_Z = 160;
 
+// The near and far draw ranges share one vertex buffer and one shader. Append
+// the simplified index stream only after the moss sampler has read the masonry.
+function addDistantRange(g: BufferGeometry) {
+  if (!g.index || g.index.count < 3000) return;
+  const src = g.index.array;
+  const count = src.length;
+  const [far] = MeshoptSimplifier.simplify(
+    new Uint32Array(src), g.getAttribute('position').array as Float32Array,
+    3, 3 * Math.floor(count * 0.06), 0.13, ['Permissive', 'Prune', 'ErrorAbsolute'],
+  );
+  if (!far.length || far.length >= count * 0.85) return;
+  const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
+  indices.set(src);
+  indices.set(far, count);
+  g.setIndex(new BufferAttribute(indices, 1));
+  g.setDrawRange(0, count);
+}
+
 /** Shallow BufferGeometry sharing `base`'s vertex/index buffers with a per-chunk `kitInstId` attribute. */
 function chunkGeometry(base: BufferGeometry, instIds: Float32Array): BufferGeometry {
   const g = new BufferGeometry();
   for (const [k, a] of Object.entries(base.attributes)) g.setAttribute(k, a);
   if (base.index) g.setIndex(base.index);
+  g.setDrawRange(0, base.drawRange.count);
   g.setAttribute('kitInstId', new InstancedBufferAttribute(instIds, 1));
   g.boundingBox = base.boundingBox;
   g.boundingSphere = base.boundingSphere;
@@ -272,6 +293,7 @@ export class Fortress {
           pr.crown = pr.geo.boundingBox?.max.y;
         }
       }
+      if (id === 'gate') prims.push({ geo: gateStandards(), mat: 'Standard', casts: false, tex: {} });
       this.prims.set(id, prims);
     }
     this.prims.set('parapet', parapetPrims());
@@ -298,6 +320,33 @@ export class Fortress {
     this.group.add(this.moss.group);
   }
 
+  async prepareDistanceMeshes() {
+    if (!MeshoptSimplifier.supported) return;
+    await MeshoptSimplifier.ready;
+    for (const [id, prims] of this.prims) {
+      if (!RAMPART[id] && !CITADEL_LIT.has(id)) continue;
+      for (const p of prims) if (p.casts) addDistantRange(p.geo);
+    }
+  }
+
+  // Keep the nearest corner of each chunk inside the full-detail area until
+  // a 13 cm feature is comfortably subpixel. The long opening lens sees farther.
+  updateDetail(eye: Vector3, focalPx: number) {
+    const far = Math.max(420, focalPx * 0.35);
+    for (const mesh of this.meshes) {
+      const g = mesh.geometry;
+      if (!g.index || !mesh.boundingBox) continue;
+      const nearCount = g.drawRange.start || g.drawRange.count;
+      if (nearCount >= g.index.count) continue;
+      const threshold = far + (g.drawRange.start ? 0 : 35);
+      if (mesh.boundingBox.distanceToPoint(eye) > threshold) {
+        g.setDrawRange(nearCount, g.index.count - nearCount);
+      } else {
+        g.setDrawRange(0, nearCount);
+      }
+    }
+  }
+
   /** Which optional variants made it onto the GPU (telemetry / reports). */
   get loaded(): AssetId[] { return [...this.prims.keys()]; }
 
@@ -307,7 +356,7 @@ export class Fortress {
     const key = [pr.mat, alabaster ? 'a' : '', pr.foot ? 'f' : '', pr.rampart ?? '', pr.citadel ? 'c' : '', pr.crown ? Math.round(pr.crown) : '', id(pr.tex.map), id(pr.tex.normalMap), id(pr.tex.mapB)].join('|');
     let m = this.mats.get(key);
     if (!m) {
-      m = stoneMaterialFor(pr.mat, this.ctx, alabaster, pr.tex, { foot: !!pr.foot, rampart: pr.rampart, citadel: pr.citadel, swatch: pr.citadel, crown: pr.crown });
+      m = pr.mat === 'Standard' ? standardMaterial() : stoneMaterialFor(pr.mat, this.ctx, alabaster, pr.tex, { foot: !!pr.foot, rampart: pr.rampart, citadel: pr.citadel, swatch: pr.citadel, crown: pr.crown });
       this.mats.set(key, m);
     }
     return m;

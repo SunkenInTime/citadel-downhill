@@ -239,7 +239,7 @@ export const meadowTone = Fn(([xz]: [N]) => {
   // trough -> lawn is a long ramp, not a switch: half the field sits somewhere between the two
   // look-dev: ?debug=1&t.grass_tone=0..1 pins the trough->lawn tone and drops the crest
   if (tweak('grass_tone', -1) >= 0) return vec3(tweak('grass_tone', -1), tweak('grass_crest', 0), 0.5);
-  return vec3(smoothstep(0.18, 0.42, v), crest, fine);
+  return vec3(smoothstep(0.32, 0.57, v), crest, fine);
 });
 
 /**
@@ -502,7 +502,15 @@ export const slopeLight = (Nt: N): N => mix(float(tweak('grass_slope', MEADOW.sl
  * the frame, so there the slope shade gives way to a small lift (the cliff's shade is laid over it
  * separately, objects/Terrain `spurShade`).
  */
-export const fieldLight = (Nt: N, xz: N): N => mix(slopeLight(Nt), float(EMBANK.glow), smoothstep(WALL_X + 2, WALL_X + 7, xz.x));
+export const fieldLight = Fn(([Nt, xz]: [N, N]) => {
+  // Reuse the continuous height channel at cloud scale. One filtered read
+  // keeps moving pools of sunlight aligned across blades, shells and terrain.
+  const wind = WIND_DIR.mul(meadowUniforms.time.mul(3.1));
+  const p = xz.sub(wind);
+  const cloud = texture(clumpTexture(), vec2(p.x.add(p.y.mul(0.37)), p.y).div(vec2(2850, 1600))).level(float(1)).g;
+  const light = mix(float(0.48), float(1.11), smoothstep(0.59, 0.79, cloud));
+  return mix(slopeLight(Nt), float(EMBANK.glow), smoothstep(WALL_X + 2, WALL_X + 7, xz.x)).mul(light);
+});
 
 /** 0..1: how much the view rakes across the field (0 looking down into it, 1 skimming the tips). */
 export const grazeOf = (V: N, Nt: N): N => {

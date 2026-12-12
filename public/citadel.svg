@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 224" fill="#fff8e3">
+  <title>Citadel Downhill</title>
+  <!-- An open gate, the seven rays over its crown and the pilot's star. -->
+  <g stroke="#ffe19c" fill="none" transform="translate(260,54)">
+    <path d="M-35 21V4a35 35 0 0 1 70 0v17M-30 21V4a30 30 0 0 1 60 0v17" stroke-width="1.7"/>
+    <path d="M0-35v-16m15 19 4-10m9 18 8-9m-51 1-4-10m-9 18-8-9M-25 20V4a25 25 0 0 1 50 0v16"/>
+    <path d="M-105 2h66m-47 7h47m-26 7h26M105 2H39m47 7H39m26 7H39" stroke-width="2"/>
+    <path d="M-106 2l-6 3-6-3 6-3zM106 2l6 3 6-3-6-3zM-42-9l-2-5-2 5-5 2 5 1 2 6 2-6 5-1zM42-9l2-5 2 5 5 2-5 1-2 6-2-6-5-1z" fill="#ffe19c" stroke="none"/>
+    <path d="M0-17 4 1 20 6 4 10 0 32-4 10-20 6-4 1Z" stroke="none" fill="#ffedbc"/>
+    <path d="m-13-8 6 7m20-7-6 7m-6 20 6-6m20 6-6-6" stroke-width="1.8"/>
+  </g>
+  <!-- Hand-lettered capitals. -->
+  <g transform="translate(2 100)" fill-rule="evenodd">
+    <path d="M66 3 68 24H66Q61 3 40 3C4 3 4 73 41 73Q60 73 66 52H68L65 72Q54 77 39 77C-13 77-13-1 40-1Q54-1 66 3Z"/>
+    <path d="M88 0H122V2Q111 2 111 9V66Q111 73 122 73V75H88V73Q99 73 99 66V9Q99 2 88 2Z"/>
+    <path d="M141-3Q144 0 153 0H197Q205 0 209-3V17H207Q206 4 196 4H181V66Q181 73 193 73V75H157V73Q169 73 169 66V4H154Q144 4 143 17H141Z"/>
+    <path d="M247-8H249L279 64Q283 73 291 73V75H257V73Q269 73 265 64L259 49H230L224 65Q220 73 232 73V75H205V73Q215 73 219 64ZM231.5 45H257.5L244.5 13Z"/>
+    <path d="M300 0H332C390 0 386 75 333 75H300V73Q310 73 310 66V9Q310 2 300 2ZM322 4V65Q322 71 332 71C369 71 369 4 332 4Z"/>
+    <path d="M388 0H444L445 17H443Q440 4 430 4H410V34H426Q434 34 435 24H437V49H435Q434 38 426 38H410V65Q410 71 417 71H431Q443 71 447 56H449L446 75H388V73Q398 73 398 66V9Q398 2 388 2Z"/>
+    <path d="M462 0H496V2Q484 2 484 9V65Q484 71 493 71H500Q511 71 516 54H518L514 75H462V73Q472 73 472 66V9Q472 2 462 2Z"/>
+  </g>
+  <g fill="#ffe19c">
+    <path d="M8 211H92V212H8ZM101 208l4 4-4 4-4-4ZM428 211H512V212H428ZM419 208l4 4-4 4-4-4Z"/>
+  </g>
+  <text x="260" y="221" text-anchor="middle" textLength="267" lengthAdjust="spacing" font-family="Segoe UI,Arial,sans-serif" font-size="24" font-weight="600">DOWNHILL</text>
+</svg>
