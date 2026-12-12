@@ -246,6 +246,9 @@ export class CapeView {
   private cavAttr: BufferAttribute;
   private cx: ReturnType<typeof splineTable>;
   private cy: ReturnType<typeof splineTable>;
+  /** Precomputed pass-2 Catmull-Rom offsets (in `tmp` floats) and weights per (fine col, fine row). */
+  private p2Off: Int32Array;
+  private p2W: Float32Array;
   /** Columns interpolated, rows still coarse: xyz + fold per (row, fine column). */
   private tmp: Float32Array;
   /** The live drive (the renderer refreshes its anchors every frame, whether or not the sim ticks). */
@@ -260,6 +263,27 @@ export class CapeView {
     const fc = this.cx.fine, fr = this.cy.fine;
     const n = fc * fr;
     this.tmp = new Float32Array(rows * fc * 4);
+    this.p2Off = new Int32Array(n * 4);
+    this.p2W = new Float32Array(n * 4);
+    const clRow = (v: number) => (v < 0 ? 0 : v > rows - 1 ? rows - 1 : v);
+    for (let c = 0; c < fc; c++) {
+      const e = Math.abs((2 * c) / (fc - 1) - 1);
+      const reach = (rows - 1) * (1 - CAPE_CLOTH.hemRound * Math.pow(e, CAPE_CLOTH.hemRoundPow));
+      for (let r = 0; r < fr; r++) {
+        const v = (r / (fr - 1)) * reach;
+        const k0 = Math.min(Math.floor(v), rows - 2);
+        const t = v - k0, t2 = t * t, t3 = t2 * t;
+        const idx4 = (r * fc + c) * 4;
+        this.p2Off[idx4] = (clRow(k0 - 1) * fc + c) * 4;
+        this.p2Off[idx4 + 1] = (k0 * fc + c) * 4;
+        this.p2Off[idx4 + 2] = ((k0 + 1) * fc + c) * 4;
+        this.p2Off[idx4 + 3] = (clRow(k0 + 2) * fc + c) * 4;
+        this.p2W[idx4] = -0.5 * t3 + t2 - 0.5 * t;
+        this.p2W[idx4 + 1] = 1.5 * t3 - 2.5 * t2 + 1;
+        this.p2W[idx4 + 2] = -1.5 * t3 + 2 * t2 + 0.5 * t;
+        this.p2W[idx4 + 3] = 0.5 * t3 - 0.5 * t2;
+      }
+    }
     this.geo = new BufferGeometry();
     this.posAttr = new BufferAttribute(new Float32Array(n * 3), 3);
     this.posAttr.setUsage(DynamicDrawUsage);
@@ -484,36 +508,35 @@ export class CapeView {
       if (!(ox * ox + oy * oy + oz * oz < 400)) { ox = 0; oy = 0; oz = 0; }
     }
     // pass 1: along the columns of every coarse row
-    for (let r = 0; r < rows; r++)
+    const cxIdx = cx.idx, cxW = cx.w;
+    for (let r = 0; r < rows; r++) {
+      const rBase = r * cols;
+      const tRow = r * fc;
       for (let c = 0; c < fc; c++) {
-        let x = ox, y = oy, z = oz, f = 0;
-        for (let k = 0; k < 4; k++) {
-          const i = r * cols + cx.idx[c * 4 + k], w = cx.w[c * 4 + k];
-          x += pos[i * 3] * w; y += pos[i * 3 + 1] * w; z += pos[i * 3 + 2] * w; f += fold[i] * w;
-        }
-        const o = (r * fc + c) * 4;
-        tmp[o] = x; tmp[o + 1] = y; tmp[o + 2] = z; tmp[o + 3] = f;
+        const c4 = c * 4;
+        const i0 = rBase + cxIdx[c4], i1 = rBase + cxIdx[c4 + 1], i2 = rBase + cxIdx[c4 + 2], i3 = rBase + cxIdx[c4 + 3];
+        const w0 = cxW[c4], w1 = cxW[c4 + 1], w2 = cxW[c4 + 2], w3 = cxW[c4 + 3];
+        const o = (tRow + c) * 4;
+        tmp[o] = ox + pos[i0 * 3] * w0 + pos[i1 * 3] * w1 + pos[i2 * 3] * w2 + pos[i3 * 3] * w3;
+        tmp[o + 1] = oy + pos[i0 * 3 + 1] * w0 + pos[i1 * 3 + 1] * w1 + pos[i2 * 3 + 1] * w2 + pos[i3 * 3 + 1] * w3;
+        tmp[o + 2] = oz + pos[i0 * 3 + 2] * w0 + pos[i1 * 3 + 2] * w1 + pos[i2 * 3 + 2] * w2 + pos[i3 * 3 + 2] * w3;
+        tmp[o + 3] = fold[i0] * w0 + fold[i1] * w1 + fold[i2] * w2 + fold[i3] * w3;
       }
-    // pass 2: down the rows. Each column is read a little short of the full length toward the
-    // corners, which rounds the hem into a soft curve instead of two square corners.
+    }
+    // pass 2: down the rows using precomputed Catmull-Rom offsets and weights
     const P = this.posAttr.array as Float32Array, F = this.foldAttr.array as Float32Array;
-    const cl = (v: number) => (v < 0 ? 0 : v > rows - 1 ? rows - 1 : v);
-    for (let c = 0; c < fc; c++) {
-      const e = Math.abs((2 * c) / (fc - 1) - 1);
-      const reach = (rows - 1) * (1 - CAPE_CLOTH.hemRound * Math.pow(e, CAPE_CLOTH.hemRoundPow));
-      for (let r = 0; r < fr; r++) {
-        const v = (r / (fr - 1)) * reach;
-        const k0 = Math.min(Math.floor(v), rows - 2);
-        const t = v - k0, t2 = t * t, t3 = t2 * t;
-        const w0 = -0.5 * t3 + t2 - 0.5 * t, w1 = 1.5 * t3 - 2.5 * t2 + 1, w2 = -1.5 * t3 + 2 * t2 + 0.5 * t, w3 = 0.5 * t3 - 0.5 * t2;
-        const o0 = (cl(k0 - 1) * fc + c) * 4, o1 = (k0 * fc + c) * 4, o2 = ((k0 + 1) * fc + c) * 4, o3 = (cl(k0 + 2) * fc + c) * 4;
-        const i = r * fc + c;
-        P[i * 3] = tmp[o0] * w0 + tmp[o1] * w1 + tmp[o2] * w2 + tmp[o3] * w3;
-        P[i * 3 + 1] = tmp[o0 + 1] * w0 + tmp[o1 + 1] * w1 + tmp[o2 + 1] * w2 + tmp[o3 + 1] * w3;
-        P[i * 3 + 2] = tmp[o0 + 2] * w0 + tmp[o1 + 2] * w1 + tmp[o2 + 2] * w2 + tmp[o3 + 2] * w3;
-        const f = tmp[o0 + 3] * w0 + tmp[o1 + 3] * w1 + tmp[o2 + 3] * w2 + tmp[o3 + 3] * w3;
-        F[i] = f < 0 ? 0 : f > 1 ? 1 : f;
-      }
+    const p2Off = this.p2Off, p2W = this.p2W;
+    const nFine = fc * fr;
+    for (let i = 0; i < nFine; i++) {
+      const k4 = i * 4;
+      const o0 = p2Off[k4], o1 = p2Off[k4 + 1], o2 = p2Off[k4 + 2], o3 = p2Off[k4 + 3];
+      const w0 = p2W[k4], w1 = p2W[k4 + 1], w2 = p2W[k4 + 2], w3 = p2W[k4 + 3];
+      const i3 = i * 3;
+      P[i3] = tmp[o0] * w0 + tmp[o1] * w1 + tmp[o2] * w2 + tmp[o3] * w3;
+      P[i3 + 1] = tmp[o0 + 1] * w0 + tmp[o1 + 1] * w1 + tmp[o2 + 1] * w2 + tmp[o3 + 1] * w3;
+      P[i3 + 2] = tmp[o0 + 2] * w0 + tmp[o1 + 2] * w1 + tmp[o2 + 2] * w2 + tmp[o3 + 2] * w3;
+      const f = tmp[o0 + 3] * w0 + tmp[o1 + 3] * w1 + tmp[o2 + 3] * w2 + tmp[o3 + 3] * w3;
+      F[i] = f < 0 ? 0 : f > 1 ? 1 : f;
     }
     // fine hem ripple: the sim carries the S and the flutter; this is the last centimetre of silk,
     // two short waves along the trailing edge, out of the cloth's own plane, livelier as the air
@@ -546,7 +569,6 @@ export class CapeView {
     this.relAttr.needsUpdate = true;
     this.foldAttr.needsUpdate = true;
     this.cavAttr.needsUpdate = true;
-    this.geo.computeBoundingSphere();
   }
 
   /** Smooth per-vertex normals of the outer face, from central differences on the fine lattice. */
@@ -568,28 +590,61 @@ export class CapeView {
       }
   }
 
-  /** Relief normals: the true normal pushed away from a box-blurred copy of the normal field. */
+  /** Relief normals: the true normal pushed away from a box-blurred copy of the normal field (O(1) sliding window). */
   private relief() {
     const fc = this.cx.fine, fr = this.cy.fine;
     const nr = this.nrmAttr.array as Float32Array, out = this.relAttr.array as Float32Array;
     const A = this.blurA, B = this.blurB;
     const R = SHADE.reliefBlur;
-    // separable box blur: across, then down
-    for (let r = 0; r < fr; r++)
-      for (let c = 0; c < fc; c++) {
-        let x = 0, y = 0, z = 0;
-        const c0 = Math.max(0, c - R), c1 = Math.min(fc - 1, c + R);
-        for (let k = c0; k <= c1; k++) { const j = (r * fc + k) * 3; x += nr[j]; y += nr[j + 1]; z += nr[j + 2]; }
-        const i = (r * fc + c) * 3, w = 1 / (c1 - c0 + 1);
-        A[i] = x * w; A[i + 1] = y * w; A[i + 2] = z * w;
-      }
+    // separable box blur: across (sliding window per row)
     for (let r = 0; r < fr; r++) {
-      const r0 = Math.max(0, r - R), r1 = Math.min(fr - 1, r + R);
+      const rowOff = r * fc;
+      let sx = 0, sy = 0, sz = 0;
+      const initEnd = Math.min(fc - 1, R);
+      for (let k = 0; k <= initEnd; k++) {
+        const j = (rowOff + k) * 3;
+        sx += nr[j]; sy += nr[j + 1]; sz += nr[j + 2];
+      }
       for (let c = 0; c < fc; c++) {
-        let x = 0, y = 0, z = 0;
-        for (let k = r0; k <= r1; k++) { const j = (k * fc + c) * 3; x += A[j]; y += A[j + 1]; z += A[j + 2]; }
+        const c0 = c > R ? c - R : 0;
+        const c1 = c + R < fc ? c + R : fc - 1;
+        if (c > 0) {
+          if (c + R < fc) {
+            const jAdd = (rowOff + c + R) * 3;
+            sx += nr[jAdd]; sy += nr[jAdd + 1]; sz += nr[jAdd + 2];
+          }
+          if (c - R - 1 >= 0) {
+            const jSub = (rowOff + c - R - 1) * 3;
+            sx -= nr[jSub]; sy -= nr[jSub + 1]; sz -= nr[jSub + 2];
+          }
+        }
+        const i = (rowOff + c) * 3, w = 1 / (c1 - c0 + 1);
+        A[i] = sx * w; A[i + 1] = sy * w; A[i + 2] = sz * w;
+      }
+    }
+    // separable box blur: down (sliding window per column)
+    const initEndR = Math.min(fr - 1, R);
+    for (let c = 0; c < fc; c++) {
+      let sx = 0, sy = 0, sz = 0;
+      for (let k = 0; k <= initEndR; k++) {
+        const j = (k * fc + c) * 3;
+        sx += A[j]; sy += A[j + 1]; sz += A[j + 2];
+      }
+      for (let r = 0; r < fr; r++) {
+        const r0 = r > R ? r - R : 0;
+        const r1 = r + R < fr ? r + R : fr - 1;
+        if (r > 0) {
+          if (r + R < fr) {
+            const jAdd = ((r + R) * fc + c) * 3;
+            sx += A[jAdd]; sy += A[jAdd + 1]; sz += A[jAdd + 2];
+          }
+          if (r - R - 1 >= 0) {
+            const jSub = ((r - R - 1) * fc + c) * 3;
+            sx -= A[jSub]; sy -= A[jSub + 1]; sz -= A[jSub + 2];
+          }
+        }
         const i = (r * fc + c) * 3, w = 1 / (r1 - r0 + 1);
-        B[i] = x * w; B[i + 1] = y * w; B[i + 2] = z * w;
+        B[i] = sx * w; B[i + 1] = sy * w; B[i + 2] = sz * w;
       }
     }
     const g = SHADE.relief;
@@ -607,23 +662,62 @@ export class CapeView {
   private smooth(f: Float32Array, k: number, passes: number, unit = false) {
     const fc = this.cx.fine, fr = this.cy.fine;
     const A = this.blurA, n = fc * fr;
-    for (let p = 0; p < passes; p++) {
-      for (let r = 0; r < fr; r++)
-        for (let c = 0; c < fc; c++) {
-          const i = r * fc + c, l = r * fc + (c > 0 ? c - 1 : c), rr = r * fc + (c < fc - 1 ? c + 1 : c);
-          for (let a = 0; a < k; a++) A[i * k + a] = 0.25 * (f[l * k + a] + f[rr * k + a]) + 0.5 * f[i * k + a];
+    const fc1 = fc - 1, fr1 = fr - 1;
+    if (k === 3) {
+      const rowStride = fc * 3;
+      for (let p = 0; p < passes; p++) {
+        for (let r = 0; r < fr; r++) {
+          const r3 = r * rowStride;
+          // left edge (c = 0)
+          A[r3] = 0.75 * f[r3] + 0.25 * f[r3 + 3];
+          A[r3 + 1] = 0.75 * f[r3 + 1] + 0.25 * f[r3 + 4];
+          A[r3 + 2] = 0.75 * f[r3 + 2] + 0.25 * f[r3 + 5];
+          // interior (c = 1 .. fc - 2)
+          for (let i = r3 + 3, end = r3 + fc1 * 3; i < end; i += 3) {
+            A[i] = 0.25 * (f[i - 3] + f[i + 3]) + 0.5 * f[i];
+            A[i + 1] = 0.25 * (f[i - 2] + f[i + 4]) + 0.5 * f[i + 1];
+            A[i + 2] = 0.25 * (f[i - 1] + f[i + 5]) + 0.5 * f[i + 2];
+          }
+          // right edge (c = fc - 1)
+          const e = r3 + fc1 * 3;
+          A[e] = 0.25 * f[e - 3] + 0.75 * f[e];
+          A[e + 1] = 0.25 * f[e - 2] + 0.75 * f[e + 1];
+          A[e + 2] = 0.25 * f[e - 1] + 0.75 * f[e + 2];
         }
-      for (let r = 0; r < fr; r++)
-        for (let c = 0; c < fc; c++) {
-          const i = r * fc + c, u = (r > 0 ? r - 1 : r) * fc + c, d = (r < fr - 1 ? r + 1 : r) * fc + c;
-          for (let a = 0; a < k; a++) f[i * k + a] = 0.25 * (A[u * k + a] + A[d * k + a]) + 0.5 * A[i * k + a];
+        for (let r = 0; r < fr; r++) {
+          const r3 = r * rowStride;
+          const u3 = (r > 0 ? r - 1 : 0) * rowStride;
+          const d3 = (r < fr1 ? r + 1 : fr1) * rowStride;
+          for (let c = 0; c < rowStride; c++) {
+            f[r3 + c] = 0.25 * (A[u3 + c] + A[d3 + c]) + 0.5 * A[r3 + c];
+          }
         }
+      }
+    } else {
+      for (let p = 0; p < passes; p++) {
+        for (let r = 0; r < fr; r++) {
+          const rOff = r * fc;
+          A[rOff] = 0.75 * f[rOff] + 0.25 * f[rOff + 1];
+          for (let i = rOff + 1, end = rOff + fc1; i < end; i++) {
+            A[i] = 0.25 * (f[i - 1] + f[i + 1]) + 0.5 * f[i];
+          }
+          const e = rOff + fc1;
+          A[e] = 0.25 * f[e - 1] + 0.75 * f[e];
+        }
+        for (let r = 0; r < fr; r++) {
+          const rOff = r * fc, uOff = (r > 0 ? r - 1 : 0) * fc, dOff = (r < fr1 ? r + 1 : fr1) * fc;
+          for (let c = 0; c < fc; c++) {
+            f[rOff + c] = 0.25 * (A[uOff + c] + A[dOff + c]) + 0.5 * A[rOff + c];
+          }
+        }
+      }
     }
     if (unit)
       for (let i = 0; i < n; i++) {
-        const x = f[i * 3], y = f[i * 3 + 1], z = f[i * 3 + 2];
+        const i3 = i * 3;
+        const x = f[i3], y = f[i3 + 1], z = f[i3 + 2];
         const l = Math.sqrt(x * x + y * y + z * z) || 1;
-        f[i * 3] = x / l; f[i * 3 + 1] = y / l; f[i * 3 + 2] = z / l;
+        f[i3] = x / l; f[i3 + 1] = y / l; f[i3 + 2] = z / l;
       }
   }
 
@@ -638,23 +732,34 @@ export class CapeView {
     const P = this.posAttr.array as Float32Array;
     const nr = this.nrmAttr.array as Float32Array;
     const cav = this.cavAttr.array as Float32Array;
-    const S = SUB;
-    for (let r = 0; r < fr; r++)
+    const S = SUB, fc1 = fc - 1, fr1 = fr - 1, gain = SHADE.cavGain;
+    for (let r = 0; r < fr; r++) {
+      const ru = (r > S ? r - S : 0) * fc;
+      const rd = (r + S < fr ? r + S : fr1) * fc;
+      const rOff = r * fc;
       for (let c = 0; c < fc; c++) {
-        const i = r * fc + c;
-        const px = P[i * 3], py = P[i * 3 + 1], pz = P[i * 3 + 2];
-        const nx = nr[i * 3], ny = nr[i * 3 + 1], nz = nr[i * 3 + 2];
-        let h = 0, dist = 0;
-        for (let k = 0; k < 4; k++) {
-          const rr = k === 0 ? Math.max(r - S, 0) : k === 1 ? Math.min(r + S, fr - 1) : r;
-          const cc = k === 2 ? Math.max(c - S, 0) : k === 3 ? Math.min(c + S, fc - 1) : c;
-          const j = (rr * fc + cc) * 3;
-          const dx = P[j] - px, dy = P[j + 1] - py, dz = P[j + 2] - pz;
-          h += dx * nx + dy * ny + dz * nz;
-          dist += Math.sqrt(dx * dx + dy * dy + dz * dz);
-        }
-        cav[i] = dist > 1e-6 ? (h / dist) * SHADE.cavGain : 0;
+        const i = rOff + c, i3 = i * 3;
+        const px = P[i3], py = P[i3 + 1], pz = P[i3 + 2];
+        const nx = nr[i3], ny = nr[i3 + 1], nz = nr[i3 + 2];
+        const j0 = (ru + c) * 3;
+        let dx = P[j0] - px, dy = P[j0 + 1] - py, dz = P[j0 + 2] - pz;
+        let h = dx * nx + dy * ny + dz * nz;
+        let dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const j1 = (rd + c) * 3;
+        dx = P[j1] - px; dy = P[j1 + 1] - py; dz = P[j1 + 2] - pz;
+        h += dx * nx + dy * ny + dz * nz;
+        dist += Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const j2 = (rOff + (c > S ? c - S : 0)) * 3;
+        dx = P[j2] - px; dy = P[j2 + 1] - py; dz = P[j2 + 2] - pz;
+        h += dx * nx + dy * ny + dz * nz;
+        dist += Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const j3 = (rOff + (c + S < fc ? c + S : fc1)) * 3;
+        dx = P[j3] - px; dy = P[j3 + 1] - py; dz = P[j3 + 2] - pz;
+        h += dx * nx + dy * ny + dz * nz;
+        dist += Math.sqrt(dx * dx + dy * dy + dz * dz);
+        cav[i] = dist > 1e-6 ? (h / dist) * gain : 0;
       }
+    }
     this.smooth(cav, 1, SHADE.cavPasses);
     const dz = SHADE.cavDead, inv = 1 / (1 - dz);
     for (let i = 0; i < cav.length; i++) {

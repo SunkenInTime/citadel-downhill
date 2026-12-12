@@ -61,6 +61,8 @@ export class Pipeline {
     camUp: uniform(new Vector3(0, 1, 0)),
     /** Scene camera height (world y), for the haze transmittance; a post quad's cameraPosition is its own. */
     camY: uniform(0),
+    /** Precomputed exp(-(camY - h0) / hazeHs) so giComposite skips 2M exp() calls per frame. */
+    hazeEc: uniform(1),
     /** Full-resolution pixel's angular size (radians) at the centre of the view. */
     pxAngle: uniform(0.001),
   };
@@ -196,26 +198,29 @@ export class Pipeline {
     const pass1 = Fn(() => {
       const st: N = screenUV;
       const base: N = colorTex.sample(st);
-      const g: N = gbufTex.sample(st);
-      const tf0: N = step(0.5, g.w);
-      const out: N = vec4(base.rgb, tf0).toVar();
-      If(cover(g.w).greaterThanEqual(GEO_MIN).and(mb.gain.add(mb.peri).greaterThan(0.0001)), () => {
-        const { v, len, tf } = streak(st, g);
-        If(len.greaterThan(mb.minFrac), () => {
-          const dC: N = length(g.xyz);
-          const acc: N = vec4(0).toVar();
-          Loop(TAPS, ({ i }: { i: N }) => {
-            const t: N = float(i).add(0.5).div(TAPS).sub(0.5);
-            const uvi: N = st.sub(v.mul(t));
-            const gi: N = gbufTex.sample(uvi).level(0);
-            const ci: N = colorTex.sample(uvi).level(0);
-            const same: N = float(1).sub(abs(tf.sub(step(0.5, gi.w))));
-            const dd: N = abs(length(gi.xyz).sub(dC)).div(max(dC, 1e-3));
-            const near: N = float(1).sub(smoothstep(periDepth * 0.5, periDepth, dd)).mul(step(GEO_MIN, cover(gi.w)));
-            const w: N = same.mul(mix(near, float(1), tf));
-            acc.addAssign(vec4(ci.rgb.mul(w), w));
+      const out: N = vec4(base.rgb, 0).toVar();
+      If(mb.gain.add(mb.peri).greaterThan(0.0001), () => {
+        const g: N = gbufTex.sample(st);
+        const tf0: N = step(0.5, g.w);
+        out.w.assign(tf0);
+        If(cover(g.w).greaterThanEqual(GEO_MIN), () => {
+          const { v, len, tf } = streak(st, g);
+          If(len.greaterThan(mb.minFrac), () => {
+            const dC: N = length(g.xyz);
+            const acc: N = vec4(0).toVar();
+            Loop(TAPS, ({ i }: { i: N }) => {
+              const t: N = float(i).add(0.5).div(TAPS).sub(0.5);
+              const uvi: N = st.sub(v.mul(t));
+              const gi: N = gbufTex.sample(uvi).level(0);
+              const ci: N = colorTex.sample(uvi).level(0);
+              const same: N = float(1).sub(abs(tf.sub(step(0.5, gi.w))));
+              const dd: N = abs(length(gi.xyz).sub(dC)).div(max(dC, 1e-3));
+              const near: N = float(1).sub(smoothstep(periDepth * 0.5, periDepth, dd)).mul(step(GEO_MIN, cover(gi.w)));
+              const w: N = same.mul(mix(near, float(1), tf));
+              acc.addAssign(vec4(ci.rgb.mul(w), w));
+            });
+            If(acc.w.greaterThan(0.5), () => { out.assign(vec4(acc.rgb.div(acc.w), tf)); });
           });
-          If(acc.w.greaterThan(0.5), () => { out.assign(vec4(acc.rgb.div(acc.w), tf)); });
         });
       });
       return out;
@@ -226,21 +231,23 @@ export class Pipeline {
     return Fn(() => {
       const st: N = screenUV;
       const a: N = p1.sample(st);
-      const g: N = gbufTex.sample(st);
       const out: N = vec4(a.rgb, 1).toVar();
       const dbgLen: N = float(0).toVar();
-      If(cover(g.w).greaterThanEqual(GEO_MIN).and(mb.gain.add(mb.peri).greaterThan(0.0001)), () => {
-        const { v, len, tf } = streak(st, g);
-        dbgLen.assign(len);
-        If(len.greaterThan(mb.minFrac), () => {
-          const acc: N = vec4(0).toVar();
-          Loop(TAPS, ({ i }: { i: N }) => {
-            const t: N = float(i).add(0.5).div(TAPS).sub(0.5).div(TAPS);
-            const ai: N = p1.sample(st.sub(v.mul(t))).level(0);
-            const w: N = clamp(float(1).sub(abs(tf.sub(ai.a)).mul(2)), 0, 1);
-            acc.addAssign(vec4(ai.rgb.mul(w), w));
+      If(mb.gain.add(mb.peri).greaterThan(0.0001), () => {
+        const g: N = gbufTex.sample(st);
+        If(cover(g.w).greaterThanEqual(GEO_MIN), () => {
+          const { v, len, tf } = streak(st, g);
+          dbgLen.assign(len);
+          If(len.greaterThan(mb.minFrac), () => {
+            const acc: N = vec4(0).toVar();
+            Loop(TAPS, ({ i }: { i: N }) => {
+              const t: N = float(i).add(0.5).div(TAPS).sub(0.5).div(TAPS);
+              const ai: N = p1.sample(st.sub(v.mul(t))).level(0);
+              const w: N = clamp(float(1).sub(abs(tf.sub(ai.a)).mul(2)), 0, 1);
+              acc.addAssign(vec4(ai.rgb.mul(w), w));
+            });
+            If(acc.w.greaterThan(0.25), () => { out.assign(vec4(acc.rgb.div(acc.w), 1)); });
           });
-          If(acc.w.greaterThan(0.25), () => { out.assign(vec4(acc.rgb.div(acc.w), 1)); });
         });
       });
       // look-dev: streak length as a heat map (red = maxFrac), `?debug=1&t.mbDebug=1`
@@ -527,15 +534,19 @@ export class Pipeline {
         // Partial coverage (a silhouette against the sky) gets the matching share of the effect, and
         // only the part of the colour that is still surface takes it: the valley haze in front of
         // it (render/tsl/aerial: the same height fog, evaluated here from the gbuffer) stays as lit.
-        const camY: N = gu.camY;
-        const dy: N = Pc.y;
-        const Hs = AERIAL.hazeHs;
-        const ec: N = exp(camY.sub(aerialUniforms.h0).negate().div(Hs));
-        const ef: N = exp(camY.add(dy).sub(aerialUniforms.h0).negate().div(Hs));
-        const steep: N = abs(dy).greaterThan(0.5);
-        const integ: N = select(steep, ec.sub(ef).mul(Hs).div(select(steep, dy, float(0.5))), ec);
-        const tau: N = max(integ, 0).mul(d).mul(AERIAL.hazeBeta).mul(smoothstep(AERIAL.hazeNear, AERIAL.hazeFar, d));
-        const T: N = max(exp(tau.negate()), AERIAL.hazeMinTransmit);
+        // Strictly T === 1 for d <= AERIAL.hazeNear (150 m, ~80% of frame): skip 2 exp() + div on near pixels!
+        const T: N = float(1).toVar();
+        If(d.greaterThan(AERIAL.hazeNear), () => {
+          const camY: N = gu.camY;
+          const dy: N = Pc.y;
+          const Hs = AERIAL.hazeHs;
+          const ec: N = gu.hazeEc;
+          const ef: N = exp(camY.add(dy).sub(aerialUniforms.h0).negate().div(Hs));
+          const steep: N = abs(dy).greaterThan(0.5);
+          const integ: N = select(steep, ec.sub(ef).mul(Hs).div(select(steep, dy, float(0.5))), ec);
+          const tau: N = max(integ, 0).mul(d).mul(AERIAL.hazeBeta).mul(smoothstep(AERIAL.hazeNear, AERIAL.hazeFar, d));
+          T.assign(max(exp(tau.negate()), AERIAL.hazeMinTransmit));
+        });
         const fade: N = float(1).sub(smoothstep(fadeStart, fadeEnd, d)).mul(cov).mul(T);
         const lum: N = luminance(c);
         const cMax: N = max(max(max(c.r, c.g), c.b), 1e-3);
@@ -584,6 +595,7 @@ export class Pipeline {
       this.gu.camRight.value.set(e[0], e[1], e[2]).normalize();
       this.gu.camUp.value.set(e[4], e[5], e[6]).normalize();
       this.gu.camY.value = e[13];
+      this.gu.hazeEc.value = Math.exp(-(e[13] - (aerialUniforms.h0.value as number)) / AERIAL.hazeHs);
       const size = this.renderer.getDrawingBufferSize(this.size);
       this.gu.res.value.set(size.x, size.y);
       this.gu.halfRes.value.set(Math.floor(size.x * 0.5), Math.floor(size.y * 0.5));

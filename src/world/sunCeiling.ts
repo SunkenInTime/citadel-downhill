@@ -14,11 +14,11 @@ function clipRay(poly: number[], gx: number, gz: number, out: [number, number]):
   const n = poly.length;
   for (let i = 0; i < n; i += 2) {
     const ax = poly[i], az = poly[i + 1];
-    const j = (i + 2) % n;
+    const j = i + 2 < n ? i + 2 : 0;
     const ex = poly[j] - ax, ez = poly[j + 1] - az;
     const num = ex * (gz - az) - ez * (gx - ax);
     const den = ex * Sz - ez * Sx;
-    if (Math.abs(den) < 1e-9) {
+    if (den > -1e-9 && den < 1e-9) {
       if (num < 0) return false;
       continue;
     }
@@ -32,36 +32,45 @@ function clipRay(poly: number[], gx: number, gz: number, out: [number, number]):
 
 export function bakeSunCeiling(course: Course, casters: ShadowCaster[], rowLo: number, rowHi: number) {
   const hf = course.hf;
+  const nx = hf.nx, ceil = hf.ceil, hArr = hf.h;
   const iv: [number, number] = [0, 0];
-  for (let r = rowLo; r < rowHi; r++) for (let c = 0; c < hf.nx; c++) hf.ceil[hf.idx(c, r)] = 0;
+  for (let r = rowLo; r < rowHi; r++) {
+    const base = hf.idx(0, r);
+    ceil.fill(0, base, base + nx);
+  }
   const zHi = hf.rowZ(rowLo), zLo = hf.rowZ(rowHi - 1);
-  for (const cs of casters) {
+  for (let ci = 0; ci < casters.length; ci++) {
+    const cs = casters[ci];
+    const poly = cs.poly;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (let i = 0; i < cs.poly.length; i += 2) {
-      minX = Math.min(minX, cs.poly[i]); maxX = Math.max(maxX, cs.poly[i]);
-      minZ = Math.min(minZ, cs.poly[i + 1]); maxZ = Math.max(maxZ, cs.poly[i + 1]);
+    for (let i = 0; i < poly.length; i += 2) {
+      const px = poly[i], pz = poly[i + 1];
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
     }
     const L = ((cs.y1 - (cs.y0 - 30)) / Sy) * Sh;
     const ox = (-Sx / Sh) * L, oz = (-Sz / Sh) * L;
-    const bx0 = Math.min(minX, minX + ox), bx1 = Math.max(maxX, maxX + ox);
-    const bz0 = Math.min(minZ, minZ + oz), bz1 = Math.max(maxZ, maxZ + oz);
+    const bx0 = ox < 0 ? minX + ox : minX, bx1 = ox > 0 ? maxX + ox : maxX;
+    const bz0 = oz < 0 ? minZ + oz : minZ, bz1 = oz > 0 ? maxZ + oz : maxZ;
     if (bz0 > zHi || bz1 < zLo) continue;
-    const c0 = Math.max(0, Math.floor(hf.xToCol(bx0))), c1 = Math.min(hf.nx - 1, Math.ceil(hf.xToCol(bx1)));
+    const c0 = Math.max(0, Math.floor(hf.xToCol(bx0))), c1 = Math.min(nx - 1, Math.ceil(hf.xToCol(bx1)));
     const r0 = Math.max(rowLo, Math.floor(hf.zToRow(bz1))), r1 = Math.min(rowHi - 1, Math.ceil(hf.zToRow(bz0)));
     for (let r = r0; r <= r1; r++) {
       const gz = hf.rowZ(r);
+      const rowBase = hf.idx(0, r);
       for (let c = c0; c <= c1; c++) {
         const gx = hf.colX(c);
-        if (!clipRay(cs.poly, gx, gz, iv)) continue;
-        if (iv[1] < 0) continue;
-        const t0 = Math.max(iv[0], 0);
-        const k = hf.idx(c, r);
-        const gy = hf.h[k];
+        if (!clipRay(poly, gx, gz, iv)) continue;
+        const iv1 = iv[1];
+        if (iv1 < 0) continue;
+        const t0 = iv[0] > 0 ? iv[0] : 0;
+        const k = rowBase + c;
+        const gy = hArr[k];
         const upper = cs.y1 - gy - t0 * Sy;
         if (upper <= 0) continue;
-        const lower = cs.y0 - gy - iv[1] * Sy;
+        const lower = cs.y0 - gy - iv1 * Sy;
         if (lower > 2.5) continue;
-        if (upper > hf.ceil[k]) hf.ceil[k] = Math.min(upper, 60);
+        if (upper > ceil[k]) ceil[k] = upper < 60 ? upper : 60;
       }
     }
   }

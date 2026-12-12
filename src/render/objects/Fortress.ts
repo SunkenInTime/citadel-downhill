@@ -286,7 +286,19 @@ export function placementMatrix(p: Placement, out: Matrix4) {
   return out;
 }
 
-const CHUNK_Z = 160;
+const SPARSE_ASSETS: ReadonlySet<AssetId> = new Set<AssetId>(['turretL', 'turretLB', 'gate', 'aqueduct', 'ramp']);
+// Descent is a static 2.9 km course: coarser chunks eliminate ~90 draw calls & ~360 uniform writeBuffers/frame
+// when looking down the valley from the top, while keeping near/far LOD switches strictly conservative.
+// Endless streams dynamically (~640 m window), so it uses finer chunks for tight streaming & shadow invalidation.
+const chunkStepFor = (asset: AssetId, isEndless: boolean) => {
+  if (asset.startsWith('cliff')) return isEndless ? 480 : 560;
+  if (SPARSE_ASSETS.has(asset)) return isEndless ? 640 : 1200;
+  return isEndless ? 240 : 400;
+};
+const chunkStepForBaseKey = (baseKey: string, isEndless: boolean) => {
+  const id = (baseKey.endsWith(':a') ? baseKey.slice(0, -2) : baseKey) as AssetId;
+  return chunkStepFor(id, isEndless);
+};
 
 // The near and far draw ranges share one vertex buffer and one shader. Append
 // the simplified index stream only after the moss sampler has read the masonry.
@@ -353,6 +365,10 @@ export class Fortress {
   constructor(models: Partial<Record<AssetId, GLTF>>, ctx: StoneCtx) {
     this.ctx = ctx;
     this.group.name = 'Fortress';
+    this.group.matrixAutoUpdate = false;
+    this.valley.group.matrixAutoUpdate = false;
+    this.signals.group.matrixAutoUpdate = false;
+    this.grilles.matrixAutoUpdate = false;
     for (const id of KIT_ASSETS) {
       const g = models[id];
       if (!g) continue;
@@ -496,7 +512,8 @@ export class Fortress {
         ? Math.abs(Math.round(p.z * 0.25) * 31 + Math.round(p.x * 0.5) * 7) % 8192
         : (globalIdx.get(baseKey) ?? 0);
       if (!isEndless) globalIdx.set(baseKey, id + 1);
-      const chunk = Math.floor(p.z / CHUNK_Z);
+      const step = chunkStepFor(r.asset, isEndless);
+      const chunk = Math.floor(p.z / step);
       const key = `${baseKey}#${chunk}`;
       let b = buckets.get(key);
       if (!b) buckets.set(key, (b = { baseKey, asset: r.asset, alabaster, cast: p.castShadow, chunk, mats: [], ids: [], sigParts: [] }));
@@ -558,7 +575,8 @@ export class Fortress {
         const hashIdx = key.lastIndexOf('#');
         const cIdx = Number(key.slice(hashIdx + 1));
         if (Number.isFinite(cIdx)) {
-          const z0 = cIdx * CHUNK_Z, z1 = z0 + CHUNK_Z;
+          const step = chunkStepForBaseKey(cached.baseKey, isEndless);
+          const z0 = cIdx * step, z1 = z0 + step;
           if (z0 < this.changedMinZ) this.changedMinZ = z0;
           if (z1 > this.changedMaxZ) this.changedMaxZ = z1;
         }
@@ -567,7 +585,8 @@ export class Fortress {
       } else {
         const sig = b.sigParts.join(';');
         if (cached.sig !== sig) {
-          const z0 = b.chunk * CHUNK_Z, z1 = z0 + CHUNK_Z;
+          const step = chunkStepFor(b.asset, isEndless);
+          const z0 = b.chunk * step, z1 = z0 + step;
           if (z0 < this.changedMinZ) this.changedMinZ = z0;
           if (z1 > this.changedMaxZ) this.changedMaxZ = z1;
           if (b.mats.length <= cached.cap) {
@@ -587,7 +606,8 @@ export class Fortress {
         for (const m of existing.meshes) this.meshes.push(m);
         continue;
       }
-      const z0 = b.chunk * CHUNK_Z, z1 = z0 + CHUNK_Z;
+      const step = chunkStepFor(b.asset, isEndless);
+      const z0 = b.chunk * step, z1 = z0 + step;
       if (z0 < this.changedMinZ) this.changedMinZ = z0;
       if (z1 > this.changedMaxZ) this.changedMaxZ = z1;
       const count = b.mats.length;
@@ -618,6 +638,7 @@ export class Fortress {
         }
         const mesh = new InstancedMesh(geo, this.material(pr, b.alabaster), cap);
         mesh.name = `${b.asset}:${pr.mat}${b.alabaster ? ':alabaster' : ''}`;
+        mesh.matrixAutoUpdate = false;
         // Draw after FrontSide WallMoss (renderOrder=0) so hardware Early-Z rejects wall stone hidden behind thick moss!
         mesh.renderOrder = 1;
         this.group.add(mesh);

@@ -2,8 +2,8 @@
 // drooping boughs survive uphill views and gaps between neighbouring trees.
 // The boundary with the baked copses is geographical, never camera-relative.
 import {
-  BufferGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Frustum,
-  InstancedMesh, Matrix4, MeshBasicNodeMaterial, Sphere, type Camera,
+  BufferGeometry, DoubleSide, Float32BufferAttribute, Frustum,
+  InstancedMesh, Matrix4, MeshBasicNodeMaterial, type Camera,
 } from 'three/webgpu';
 import {
   attribute, cameraPosition, dot, float, mix, normalLocal, normalize, positionWorld,
@@ -86,13 +86,22 @@ function needles() {
 
 export class SpruceLine {
   readonly mesh: InstancedMesh;
-  private readonly trees: number[] = [];
+  private readonly trees: Float32Array;
+  private readonly treeCount: number;
+  private readonly lastTurn: Int32Array;
+  private readonly cachedBaseY: Float32Array;
+  private readonly cachedCos: Float32Array;
+  private readonly cachedSin: Float32Array;
+  private lastHf: Heightfield | null = null;
+  private lastHfVer = -1;
+  private lastVp = new Float32Array(16);
+  private lastCamZ = NaN;
   private readonly frustum = new Frustum();
-  private readonly bounds = new Sphere();
   private readonly mat = new Matrix4();
 
   constructor(sites: number[]) {
     const rand = mulberry32(5317);
+    const list: number[] = [];
     for (let i = 0; i < sites.length; i += 4) {
       const [x, z, yaw, scale] = sites.slice(i, i + 4);
       const count = 2 + Math.floor(rand() * 2);
@@ -100,39 +109,95 @@ export class SpruceLine {
         const a = yaw + j * 2.4;
         const r = j === 0 ? 0 : (3.8 + rand() * 3.4) * scale;
         const s = scale * (j === 0 ? 1 : 0.47 + rand() * 0.48);
-        this.trees.push(x + Math.cos(a) * r, z + Math.sin(a) * r, a, s, s * (0.65 + rand() * 0.56));
+        list.push(x + Math.cos(a) * r, z + Math.sin(a) * r, a, s, s * (0.65 + rand() * 0.56));
       }
     }
-    this.mesh = new InstancedMesh(spruce(), needles(), this.trees.length / 5);
+    this.trees = new Float32Array(list);
+    this.treeCount = list.length / 5;
+    this.lastTurn = new Int32Array(this.treeCount).fill(-0x7fffffff);
+    this.cachedBaseY = new Float32Array(this.treeCount);
+    this.cachedCos = new Float32Array(this.treeCount);
+    this.cachedSin = new Float32Array(this.treeCount);
+    this.mesh = new InstancedMesh(spruce(), needles(), this.treeCount);
     this.mesh.name = 'Rim spruces';
     this.mesh.frustumCulled = false;
-    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   }
 
   update(cam: Camera, hf: Heightfield) {
-    const { trees, mesh, mat, bounds, frustum } = this;
-    const len = PINES.tileZ, center = cam.position.z - len * 0.22;
-    frustum.setFromProjectionMatrix(mat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), cam.coordinateSystem);
-    mesh.count = 0;
-    for (let i = 0; i < trees.length; i += 5) {
-      const x = trees[i], turn = Math.round((center - trees[i + 1]) / len);
-      const z = trees[i + 1] + turn * len;
-      const fade = Math.min(1, Math.max(0, (len / 2 - Math.abs(z - center) - 40) / 180));
-      if (!fade) continue;
-      const h = trees[i + 3] * fade, w = trees[i + 4] * fade;
-      const y = hf.heightAt(x, z) - h * 0.25;
-      bounds.center.set(x, y + 8 * h, z);
-      bounds.radius = 12 * h;
-      if (!frustum.intersectsSphere(bounds)) continue;
-      const a = trees[i + 2] + turn * 2.39996;
-      const co = Math.cos(a) * w, si = Math.sin(a) * w;
-      mat.set(co, 0, si, x, 0, h, 0, y, -si, 0, co, z, 0, 0, 0, 1);
-      mesh.setMatrixAt(mesh.count++, mat);
+    const { trees, treeCount, mesh, mat, frustum, lastTurn, cachedBaseY, cachedCos, cachedSin, lastVp } = this;
+    const hfChanged = hf !== this.lastHf || hf.version !== this.lastHfVer;
+    if (hfChanged) {
+      lastTurn.fill(-0x7fffffff);
+      this.lastHf = hf;
+      this.lastHfVer = hf.version;
     }
-    mesh.visible = mesh.count > 0;
+    mat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const me = mat.elements;
+    if (!hfChanged && cam.position.z === this.lastCamZ) {
+      let same = true;
+      for (let k = 0; k < 16; k++) { if (me[k] !== lastVp[k]) { same = false; break; } }
+      if (same) return;
+    }
+    this.lastCamZ = cam.position.z;
+    for (let k = 0; k < 16; k++) lastVp[k] = me[k];
+    const len = PINES.tileZ, halfLen = len * 0.5, invLen = 1 / len;
+    const center = cam.position.z - len * 0.22;
+    frustum.setFromProjectionMatrix(mat, cam.coordinateSystem);
+    const p = frustum.planes;
+    const p0x = p[0].normal.x, p0y = p[0].normal.y, p0z = p[0].normal.z, p0d = p[0].constant;
+    const p1x = p[1].normal.x, p1y = p[1].normal.y, p1z = p[1].normal.z, p1d = p[1].constant;
+    const p2x = p[2].normal.x, p2y = p[2].normal.y, p2z = p[2].normal.z, p2d = p[2].constant;
+    const p3x = p[3].normal.x, p3y = p[3].normal.y, p3z = p[3].normal.z, p3d = p[3].constant;
+    const p4x = p[4].normal.x, p4y = p[4].normal.y, p4z = p[4].normal.z, p4d = p[4].constant;
+    const p5x = p[5].normal.x, p5y = p[5].normal.y, p5z = p[5].normal.z, p5d = p[5].constant;
+    const out = mesh.instanceMatrix.array as Float32Array;
+    let count = 0;
+    for (let t = 0; t < treeCount; t++) {
+      const i = t * 5;
+      const tz = trees[i + 1];
+      const turn = Math.round((center - tz) * invLen);
+      const z = tz + turn * len;
+      const dz = z - center;
+      const distZ = dz < 0 ? -dz : dz;
+      const rawFade = (halfLen - distZ - 40) * (1 / 180);
+      if (rawFade <= 0) continue;
+      const fade = rawFade >= 1 ? 1 : rawFade;
+      const x = trees[i];
+      const h = trees[i + 3] * fade;
+      let baseY: number;
+      if (lastTurn[t] === turn) {
+        baseY = cachedBaseY[t];
+      } else {
+        baseY = hf.heightAt(x, z);
+        const a = trees[i + 2] + turn * 2.39996;
+        cachedBaseY[t] = baseY;
+        cachedCos[t] = Math.cos(a);
+        cachedSin[t] = Math.sin(a);
+        lastTurn[t] = turn;
+      }
+      const y = baseY - h * 0.25;
+      const cy = y + 8 * h;
+      const negR = -12 * h;
+      if (p0x * x + p0y * cy + p0z * z + p0d < negR) continue;
+      if (p1x * x + p1y * cy + p1z * z + p1d < negR) continue;
+      if (p2x * x + p2y * cy + p2z * z + p2d < negR) continue;
+      if (p3x * x + p3y * cy + p3z * z + p3d < negR) continue;
+      if (p4x * x + p4y * cy + p4z * z + p4d < negR) continue;
+      if (p5x * x + p5y * cy + p5z * z + p5d < negR) continue;
+      const w = trees[i + 4] * fade;
+      const co = cachedCos[t] * w, si = cachedSin[t] * w;
+      const o = count * 16;
+      out[o] = co; out[o + 1] = 0; out[o + 2] = -si; out[o + 3] = 0;
+      out[o + 4] = 0; out[o + 5] = h; out[o + 6] = 0; out[o + 7] = 0;
+      out[o + 8] = si; out[o + 9] = 0; out[o + 10] = co; out[o + 11] = 0;
+      out[o + 12] = x; out[o + 13] = y; out[o + 14] = z; out[o + 15] = 1;
+      count++;
+    }
+    mesh.count = count;
+    mesh.visible = count > 0;
     if (mesh.visible) {
       mesh.instanceMatrix.clearUpdateRanges();
-      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
+      mesh.instanceMatrix.addUpdateRange(0, count * 16);
       mesh.instanceMatrix.needsUpdate = true;
     }
   }

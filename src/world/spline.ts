@@ -344,35 +344,72 @@ function levelled(x: number, s: number, a: number, b: number) {
  */
 export class TerrainProfile {
   readonly spine: TrackSpine;
+  private cZ = NaN;
+  private cBy = 0;
+  private cWx = 0;
+  private cShift = 0;
+  private cRH0 = 0;
+  private cRH1 = 0;
+  private cLift = 0;
+  private cInWall = false;
+  private cStepX = 0;
+  private cWallK = 0;
+  private cGrown = 0;
+
   constructor(spine: TrackSpine) { this.spine = spine; }
+
+  private prepZ(z: number) {
+    const sp = this.spine, r = sp.recipe, R = r.ridge;
+    this.cZ = z;
+    this.cBy = sp.y(z);
+    const wx = sp.wallX(z);
+    this.cWx = wx;
+    this.cShift = wx - WALL_X;
+    const roll0 = sstep(0.2, 0.8, fbm(z / R.wavelength, 3.7 + R.seed * 0.1, 2, R.seed));
+    this.cRH0 = R.height[0] + (R.height[1] - R.height[0]) * roll0;
+    if (R.far) {
+      const s1 = R.seed + 17;
+      const roll1 = sstep(0.2, 0.8, fbm(z / R.far.wavelength, 3.7 + s1 * 0.1, 2, s1));
+      this.cRH1 = R.far.height[0] + (R.far.height[1] - R.far.height[0]) * roll1;
+    } else {
+      this.cRH1 = 0;
+    }
+    this.cLift = sp.wallLift(z);
+    this.cInWall = sp.wallAt(z);
+    this.cStepX = sp.wallCurveTerms.length ? wx + 3.2 : wx + 1;
+    this.cWallK = sp.wallK(z);
+    this.cGrown = sp.terraceGrown(z);
+  }
 
   /** Western rim and the ridge behind it: the left horizon in two rolling layers. */
   ridge(x: number, z: number): number {
+    if (z !== this.cZ) this.prepZ(z);
     const R = this.spine.recipe.ridge;
-    const shift = this.spine.wallX(z) - WALL_X;
-    const rx = x - shift;
-    let h: number;
-    const layer = (L0: RidgeLayer, seed: number) => {
-      const t = (rx - L0.x) / L0.half;
-      if (t >= 1.6 || t <= -2.2) return 0;
-      // a long gentle face toward the meadow, a shorter fall behind (eased to exactly 0 at the toe)
-      const k = (t > 0 ? Math.exp(-t * t * 1.5) : Math.exp(-t * t * 2.6)) * (1 - sstep(1.2, 1.6, t));
-      const roll = sstep(0.2, 0.8, fbm(z / L0.wavelength, 3.7 + seed * 0.1, 2, seed));
-      return (L0.height[0] + (L0.height[1] - L0.height[0]) * roll) * k;
-    };
-    h = layer(R, R.seed);
+    const rx = x - this.cShift;
+    const t0 = (rx - R.x) / R.half;
+    let h = 0;
+    if (t0 < 1.6 && t0 > -2.2) {
+      const k = (t0 > 0 ? Math.exp(-t0 * t0 * 1.5) : Math.exp(-t0 * t0 * 2.6)) * (1 - sstep(1.2, 1.6, t0));
+      h = this.cRH0 * k;
+    }
     if (R.far) {
+      const F = R.far;
+      const t1 = (rx - F.x) / F.half;
+      let f = 0;
+      if (t1 < 1.6 && t1 > -2.2) {
+        const k = (t1 > 0 ? Math.exp(-t1 * t1 * 1.5) : Math.exp(-t1 * t1 * 2.6)) * (1 - sstep(1.2, 1.6, t1));
+        f = this.cRH1 * k;
+      }
       // the two crests overlap as one landform: the higher rules, the lower still swells it
-      const f = layer(R.far, R.seed + 17);
-      h = Math.max(h, f) + 0.25 * Math.min(h, f);
+      h = (h > f ? h : f) + 0.25 * (h < f ? h : f);
     }
     return h;
   }
 
   /** Terrace above the wall-walk, `grown` 0 = plain bench, 1 = the full emerald bank. */
   terrace(x: number, z: number, grown = 1) {
-    const wx = this.spine.wallX(z);
-    const d = x - wx;
+    if (z !== this.cZ) this.prepZ(z);
+    const d = x - this.cWx;
     const e = d - WALKWAY_W;
     let full = 0;
     if (e > 0) {
@@ -388,27 +425,26 @@ export class TerrainProfile {
   }
 
   height = (x: number, z: number): number => {
-    const sp = this.spine, r = sp.recipe;
-    const by = sp.y(z);
-    const wx = sp.wallX(z);
-    const rx = x - (wx - WALL_X);
+    if (z !== this.cZ) this.prepZ(z);
+    const r = this.spine.recipe;
+    const by = this.cBy;
+    const wx = this.cWx;
+    const rx = x - this.cShift;
     if (x <= wx) {
       let h = by + (Math.max(rx, -60) - WALL_X) * r.crossSlope + Math.min(0, rx + 60) * r.valleyGrade;
       const fade = sstep(wx - 3, wx - 14, x);
-      h += fade * ((fbm(x / 55, z / 55, 3, 1) - 0.5) * 2.2 + (vnoise(x / 16, z / 16, 2) - 0.5) * 0.5);
+      if (fade > 0) h += fade * ((fbm(x / 55, z / 55, 3, 1) - 0.5) * 2.2 + (vnoise(x / 16, z / 16, 2) - 0.5) * 0.5);
       h += this.ridge(x, z);
-      const lift = sp.wallLift(z);
+      const lift = this.cLift;
       if (lift > 0.001) h += lift * (1 - sstep(0, r.wall.shoulder, wx - x));
       return h;
     }
-    const inWall = sp.wallAt(z);
     // inside the wall body: the step between meadow and walk (hidden inside the 5 m masonry).
     // On a curved wall, recess the step to wx + 2.6 so diagonal heightfield triangles never poke through the face.
-    const stepX = sp.wallCurveTerms.length ? wx + 3.2 : wx + 1;
-    if (inWall && x <= stepX) return by + sp.wallLift(z);
-    const k = sp.wallK(z);
+    if (this.cInWall && x <= this.cStepX) return by + this.cLift;
+    const k = this.cWallK;
     // the terrace floor sits WALK_RECESS below the walk's paving: nothing coplanar with the crest
-    const target = by + TERRACE_FLOOR + this.terrace(x, z, sp.terraceGrown(z));
+    const target = by + TERRACE_FLOOR + this.terrace(x, z, this.cGrown);
     if (k >= 1) return target;
     const hill = by + (x - wx) * HILL_SLOPE;
     return hill + (target - hill) * k;

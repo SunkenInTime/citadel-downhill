@@ -642,6 +642,171 @@ function sphereFromMatrices(mats: Float32Array, count: number, margin: number): 
   return new Sphere(new Vector3(cx, cy, cz), r);
 }
 
+interface PoolSlot {
+  mesh: InstancedMesh;
+  instAttr: InstancedBufferAttribute;
+  atAttr: InstancedBufferAttribute | null;
+  cap: number;
+  chunkId: number;
+  dirty: boolean;
+  entries: Set<Entry>;
+}
+
+/**
+ * Fixed-capacity Z-chunked pool of pre-allocated InstancedMeshes.
+ * Eliminates per-piece draw calls for drapes, tufts and far lod3 cushions without creating
+ * new GPU buffers or triggering shader/RenderObject stalls while streaming in Endless.
+ */
+class MossPool {
+  private slots: PoolSlot[] = [];
+  private byChunk = new Map<number, PoolSlot>();
+  private entrySlot = new Map<Entry, PoolSlot>();
+
+  constructor(
+    private group: Group,
+    private baseGeo: BufferGeometry,
+    private material: Material,
+    private name: string,
+    private chunkZ: number,
+    private initCap: number,
+    slotCount: number,
+    private margin: number,
+    private withAt: boolean,
+    private form: Form,
+  ) {
+    for (let i = 0; i < slotCount; i++) this.slots.push(this.makeSlot(initCap));
+  }
+
+  private makeSlot(cap: number): PoolSlot {
+    const instAttr = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    const atAttr = this.withAt ? new InstancedBufferAttribute(new Float32Array(cap * 3), 3) : null;
+    const geo = instancedView(this.baseGeo, instAttr, atAttr ?? undefined);
+    const mesh = new InstancedMesh(geo, this.material, cap);
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = true;
+    mesh.renderOrder = 0;
+    mesh.matrixAutoUpdate = false;
+    mesh.boundingSphere = new Sphere();
+    mesh.name = this.name;
+    this.group.add(mesh);
+    return { mesh, instAttr, atAttr, cap, chunkId: NaN, dirty: false, entries: new Set() };
+  }
+
+  private growSlot(slot: PoolSlot, minCap: number) {
+    const nextCap = Math.max(slot.cap * 2, minCap);
+    this.group.remove(slot.mesh);
+    disposeInstancedView(slot.mesh.geometry, true);
+    slot.mesh.dispose();
+    const fresh = this.makeSlot(nextCap);
+    slot.mesh = fresh.mesh;
+    slot.instAttr = fresh.instAttr;
+    slot.atAttr = fresh.atAttr;
+    slot.cap = nextCap;
+  }
+
+  add(e: Entry) {
+    if (this.entrySlot.has(e)) return;
+    const cid = Math.floor(e.p.z / this.chunkZ);
+    let slot = this.byChunk.get(cid);
+    if (!slot) {
+      slot = this.slots.find((s) => Number.isNaN(s.chunkId));
+      if (!slot) {
+        slot = this.makeSlot(this.initCap);
+        this.slots.push(slot);
+      }
+      slot.chunkId = cid;
+      this.byChunk.set(cid, slot);
+    }
+    slot.entries.add(e);
+    slot.dirty = true;
+    this.entrySlot.set(e, slot);
+  }
+
+  remove(e: Entry) {
+    const slot = this.entrySlot.get(e);
+    if (!slot) return;
+    this.entrySlot.delete(e);
+    slot.entries.delete(e);
+    slot.dirty = true;
+  }
+
+  flush() {
+    for (const slot of this.slots) {
+      if (!slot.dirty) continue;
+      slot.dirty = false;
+      let total = 0;
+      for (const e of slot.entries) {
+        if (!e.grown) continue;
+        const src = e.grown[this.form];
+        total += this.form === 'cushion' ? src.main : src.inst.length / 4;
+      }
+      if (total === 0) {
+        slot.mesh.count = 0;
+        slot.mesh.visible = false;
+        if (!Number.isNaN(slot.chunkId)) {
+          this.byChunk.delete(slot.chunkId);
+          slot.chunkId = NaN;
+        }
+        continue;
+      }
+      if (total > slot.cap) this.growSlot(slot, total);
+      const dstMats = slot.mesh.instanceMatrix.array as Float32Array;
+      const dstInst = slot.instAttr.array as Float32Array;
+      const dstAt = slot.atAttr ? (slot.atAttr.array as Float32Array) : null;
+      let off = 0;
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (const e of slot.entries) {
+        if (!e.grown) continue;
+        const src = e.grown[this.form];
+        const n = this.form === 'cushion' ? src.main : src.inst.length / 4;
+        if (n <= 0) continue;
+        const mLen = n * 16;
+        const iLen = n * 4;
+        const sm = src.mats;
+        dstMats.set(sm.length === mLen ? sm : sm.subarray(0, mLen), off * 16);
+        dstInst.set(src.inst.length === iLen ? src.inst : src.inst.subarray(0, iLen), off * 4);
+        if (dstAt) {
+          let atIdx = off * 3;
+          for (let i = 0; i < mLen; i += 16) {
+            const x = sm[i + 12], y = sm[i + 13], z = sm[i + 14];
+            dstAt[atIdx++] = x; dstAt[atIdx++] = y; dstAt[atIdx++] = z;
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+            if (z < z0) z0 = z; if (z > z1) z1 = z;
+          }
+        } else {
+          for (let i = 0; i < mLen; i += 16) {
+            const x = sm[i + 12], y = sm[i + 13], z = sm[i + 14];
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+            if (z < z0) z0 = z; if (z > z1) z1 = z;
+          }
+        }
+        off += n;
+      }
+      const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5, cz = (z0 + z1) * 0.5;
+      const r = Math.hypot(x1 - cx, y1 - cy, z1 - cz) + this.margin;
+      const bs = slot.mesh.boundingSphere ?? (slot.mesh.boundingSphere = new Sphere());
+      bs.center.set(cx, cy, cz);
+      bs.radius = r;
+      slot.mesh.count = total;
+      slot.mesh.visible = true;
+      slot.mesh.instanceMatrix.clearUpdateRanges();
+      slot.mesh.instanceMatrix.addUpdateRange(0, total * 16);
+      slot.mesh.instanceMatrix.needsUpdate = true;
+      slot.instAttr.clearUpdateRanges();
+      slot.instAttr.addUpdateRange(0, total * 4);
+      slot.instAttr.needsUpdate = true;
+      if (slot.atAttr) {
+        slot.atAttr.clearUpdateRanges();
+        slot.atAttr.addUpdateRange(0, total * 3);
+        slot.atAttr.needsUpdate = true;
+      }
+    }
+  }
+}
+
 export class WallMoss {
   readonly group = new Group();
   private samples = new Map<AssetId, Samples>();
@@ -652,6 +817,9 @@ export class WallMoss {
   private drapeGeo: Built;
   private tuftGeo: Built;
   private mats: { cushion: [Material, Material, Material]; drape: Material; tuft: Material };
+  private drapePool: MossPool;
+  private tuftPool: MossPool;
+  private lod3Pool: MossPool;
   /** The rampart pieces of the current course, each grown and frustum-culled independently while in window. */
   private entries: Entry[] = [];
   private byKey = new Map<string, Entry>();
@@ -660,11 +828,14 @@ export class WallMoss {
   private eye = new Vector3(NaN, NaN, NaN);
   /** The eye at the last update: a jump of more than 50 m (a new course, a posed shot) fills the window at once. */
   private lastEye = new Vector3(NaN, NaN, NaN);
+  /** True when the previous frame stopped early on grow/attach budget and needs another pass. */
+  private pendingWork = false;
   /** Instance counts currently grown and on the GPU (telemetry). */
   stats = { cushions: 0, drapes: 0, tufts: 0, tris: 0, ms: 0, grown: 0, live: 0, pieces: 0 };
 
   constructor(masonry: Partial<Record<AssetId, BufferGeometry>>, banks: Partial<Record<AssetId, BufferGeometry>>, ctx: StoneCtx) {
     this.group.name = 'WallMoss';
+    this.group.matrixAutoUpdate = false;
     for (const [id, geo] of Object.entries(masonry) as [AssetId, BufferGeometry][]) {
       const spec = SPECS[id];
       if (spec && geo) this.samples.set(id, sampleMasonry(geo, spec));
@@ -694,12 +865,48 @@ export class WallMoss {
       drape: makeWallMoss(ctx, 'drape', 'near'),
       tuft: makeWallMoss(ctx, 'tuft', 'near'),
     };
+    this.drapePool = new MossPool(this.group, this.drapeGeo.geo, this.mats.drape, 'WallMoss:drape', 200, 1536, 6, 1.8, false, 'drape');
+    this.tuftPool = new MossPool(this.group, this.tuftGeo.geo, this.mats.tuft, 'WallMoss:tuft', 160, 4096, 6, 0.8, false, 'tuft');
+    this.lod3Pool = new MossPool(this.group, this.cushionGeos[3].geo, this.mats.cushion[2], 'WallMoss:cushion:lod3', 120, 49152, 8, 0.8, true, 'cushion');
     void sprigGeometry;
   }
 
   get drawables() { return this.group.children.length; }
 
   setEye(pos: Vector3) { this.eye.copy(pos); }
+
+  private attachCushionMesh(e: Entry, lod: number) {
+    if (e.cushionMesh || !e.grown) return;
+    const cSrc = e.grown.cushion;
+    const cMain = cSrc.main;
+    if (cMain <= 0) return;
+    const mainInst = cSrc.inst.subarray(0, cMain * 4);
+    const mainMats = cSrc.mats.subarray(0, cMain * 16);
+    const instAttr = new InstancedBufferAttribute(mainInst, 4);
+    const atArr = new Float32Array(cMain * 3);
+    for (let i = 0; i < cMain; i++) {
+      atArr[i * 3] = mainMats[i * 16 + 12];
+      atArr[i * 3 + 1] = mainMats[i * 16 + 13];
+      atArr[i * 3 + 2] = mainMats[i * 16 + 14];
+    }
+    const atAttr = new InstancedBufferAttribute(atArr, 3);
+    const bs = sphereFromMatrices(mainMats, cMain, 0.8);
+    const dSurf = Number.isFinite(this.eye.x) ? Math.max(0, this.eye.distanceTo(bs.center) - bs.radius) : 0;
+    const matTier = cushionMatTierFor(dSurf, -1);
+    e.cushionGeos = this.cushionGeos.map((b) => instancedView(b.geo, instAttr, atAttr));
+    const mesh = new InstancedMesh(e.cushionGeos[lod], this.mats.cushion[matTier], cMain);
+    (mesh.instanceMatrix.array as Float32Array).set(mainMats);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.count = cMain;
+    mesh.boundingSphere = bs;
+    mesh.frustumCulled = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.renderOrder = 0; // FrontSide moss cushions draw BEFORE Fortress (renderOrder=1) for Early-Z wall rejection!
+    mesh.name = `WallMoss:cushion:lod${lod}`;
+    e.cushionMesh = mesh;
+    e.matTier = matTier;
+    this.group.add(mesh);
+  }
 
   private attach(e: Entry) {
     const g = e.grown!;
@@ -708,81 +915,32 @@ export class WallMoss {
     const cMain = cSrc.main;
     const cKids = cFull - cMain;
     const lod = cushionLodFor(e.dist, -1);
-    let matTier = 0;
     if (cMain > 0) {
-      const mainInst = cSrc.inst.subarray(0, cMain * 4);
-      const mainMats = cSrc.mats.subarray(0, cMain * 16);
-      const instAttr = new InstancedBufferAttribute(mainInst, 4);
-      const atArr = new Float32Array(cMain * 3);
-      for (let i = 0; i < cMain; i++) {
-        atArr[i * 3] = mainMats[i * 16 + 12];
-        atArr[i * 3 + 1] = mainMats[i * 16 + 13];
-        atArr[i * 3 + 2] = mainMats[i * 16 + 14];
-      }
-      const atAttr = new InstancedBufferAttribute(atArr, 3);
-      const bs = sphereFromMatrices(mainMats, cMain, 0.8);
-      const dSurf = Number.isFinite(this.eye.x) ? Math.max(0, this.eye.distanceTo(bs.center) - bs.radius) : 0;
-      matTier = cushionMatTierFor(dSurf, -1);
-      e.cushionGeos = this.cushionGeos.map((b) => instancedView(b.geo, instAttr, atAttr));
-      const mesh = new InstancedMesh(e.cushionGeos[lod], this.mats.cushion[matTier], cMain);
-      (mesh.instanceMatrix.array as Float32Array).set(mainMats);
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.count = cMain;
-      mesh.boundingSphere = bs;
-      mesh.frustumCulled = true;
-      mesh.renderOrder = 0; // FrontSide moss cushions draw BEFORE Fortress (renderOrder=1) for Early-Z wall rejection!
-      mesh.name = `WallMoss:cushion:lod${lod}`;
-      e.cushionMesh = mesh;
       e.lod = lod;
-      e.matTier = matTier;
       e.uploadedNear = e.near;
       e.count.cushion = cMain;
-      this.group.add(mesh);
+      if (lod === 3) {
+        e.matTier = 2;
+        this.lod3Pool.add(e);
+      } else {
+        this.attachCushionMesh(e, lod);
+      }
     }
     if (cKids > 0 && e.near) {
-      this.attachKids(e, lod, matTier);
+      this.attachKids(e, lod, e.matTier >= 0 ? e.matTier : 0);
     }
-    const dSrc = g.drape;
-    const dN = dSrc.inst.length / 4;
+    const dN = g.drape.inst.length / 4;
     if (dN > 0) {
-      const instAttr = new InstancedBufferAttribute(dSrc.inst, 4);
-      const geo = instancedView(this.drapeGeo.geo, instAttr);
-      const mesh = new InstancedMesh(geo, this.mats.drape, dN);
-      (mesh.instanceMatrix.array as Float32Array).set(dSrc.mats);
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.count = dN;
-      mesh.boundingSphere = sphereFromMatrices(dSrc.mats, dN, 1.8);
-      mesh.frustumCulled = true;
-      mesh.renderOrder = 0;
-      mesh.name = 'WallMoss:drape';
-      e.drapeMesh = mesh;
       e.count.drape = dN;
-      this.group.add(mesh);
+      this.drapePool.add(e);
     }
-    if (g.tuft.inst.length > 0 && e.dist < W.window.tuft) {
-      this.attachTuft(e);
+    const tN = g.tuft.inst.length / 4;
+    if (tN > 0 && e.dist < W.window.tuft) {
+      e.hasTuft = true;
+      e.count.tuft = tN;
+      this.tuftPool.add(e);
     }
     e.live = true;
-  }
-
-  private attachTuft(e: Entry) {
-    if (e.tuftMesh || !e.grown) return;
-    const tSrc = e.grown.tuft;
-    const tN = tSrc.inst.length / 4;
-    if (tN <= 0) return;
-    const instAttr = new InstancedBufferAttribute(tSrc.inst, 4);
-    const geo = instancedView(this.tuftGeo.geo, instAttr);
-    const mesh = new InstancedMesh(geo, this.mats.tuft, tN);
-    (mesh.instanceMatrix.array as Float32Array).set(tSrc.mats);
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.count = tN;
-    mesh.boundingSphere = sphereFromMatrices(tSrc.mats, tN, 0.8);
-    mesh.frustumCulled = true;
-    mesh.renderOrder = 0;
-    mesh.name = 'WallMoss:tuft';
-    e.tuftMesh = mesh;
-    e.count.tuft = tN;
-    this.group.add(mesh);
   }
 
   private attachKids(e: Entry, lod: number, matTier: number) {
@@ -809,6 +967,7 @@ export class WallMoss {
     mesh.count = cKids;
     mesh.boundingSphere = sphereFromMatrices(kidMats, cKids, 0.8);
     mesh.frustumCulled = true;
+    mesh.matrixAutoUpdate = false;
     mesh.renderOrder = 0;
     mesh.name = `WallMoss:cushion:lod${lod}`;
     e.kidMesh = mesh;
@@ -834,6 +993,10 @@ export class WallMoss {
 
   private evict(e: Entry) {
     if (!e.live) return;
+    this.lod3Pool.remove(e);
+    this.drapePool.remove(e);
+    this.tuftPool.remove(e);
+    e.hasTuft = false;
     if (e.cushionMesh) {
       this.group.remove(e.cushionMesh);
       e.cushionMesh.dispose();
@@ -853,21 +1016,16 @@ export class WallMoss {
       e.kidGeos = null;
     }
     e.kidLod = -1;
-    if (e.drapeMesh) {
-      this.group.remove(e.drapeMesh);
-      disposeInstancedView(e.drapeMesh.geometry, true);
-      e.drapeMesh.dispose();
-      e.drapeMesh = null;
-    }
-    if (e.tuftMesh) {
-      this.group.remove(e.tuftMesh);
-      disposeInstancedView(e.tuftMesh.geometry, true);
-      e.tuftMesh.dispose();
-      e.tuftMesh = null;
-    }
     e.count.cushion = 0; e.count.drape = 0; e.count.tuft = 0;
     e.lod = -1;
+    e.matTier = -1;
     e.live = false;
+  }
+
+  private flushPools() {
+    this.drapePool.flush();
+    this.tuftPool.flush();
+    this.lod3Pool.flush();
   }
 
   /**
@@ -875,18 +1033,20 @@ export class WallMoss {
    * (nearest first, inside a per-frame time budget once the first window is filled) and attached as
    * individually frustum-culled InstancedMeshes with distance-matched cushion LOD geometry.
    */
-  update() {
+  update(force = false) {
     if (!MOSS_ON) return;
     const env = this.env;
-    if (!env || !this.entries.length) return;
+    if (!env || !this.entries.length) { this.flushPools(); return; }
     let e = this.eye;
     if (!Number.isFinite(e.x)) e = new Vector3(this.entries[0].p.x, 0, this.course!.start.z);
     const R = W.window.cushion, keep = R + W.windowKeep;
     const first = this.stats.grown === 0 || !Number.isFinite(this.lastEye.x) || this.lastEye.distanceTo(e) > 50;
+    if (!first && !force && !this.pendingWork && this.lastEye.distanceToSquared(e) < 1.0) return;
     const t0 = performance.now();
     let attachedThisFrame = 0;
     const want: Entry[] = [];
     let changed = false;
+    let deferred = false;
     for (const en of this.entries) {
       const d = Math.hypot(en.p.x - e.x, en.p.z - e.z);
       en.dist = d;
@@ -895,71 +1055,90 @@ export class WallMoss {
         if (d > R + 30) {
           this.evict(en);
           changed = true;
-        } else if (en.cushionMesh && en.cushionGeos && en.grown) {
-          // Zero-copy LOD + lazy kidMesh creation/eviction + material switch with hysteresis
-          if (near !== en.uploadedNear && Math.abs(d - W.nearLod) > 8) {
-            if (near) {
-              if (!en.kidMesh) {
-                if (first || attachedThisFrame === 0) {
-                  this.attachKids(en, en.lod, en.matTier);
-                  attachedThisFrame++;
+        } else if (en.grown) {
+          const cMain = en.grown.cushion.main;
+          if (cMain > 0) {
+            const lod = cushionLodFor(d, en.lod);
+            if (lod !== en.lod) {
+              const prevLod = en.lod;
+              en.lod = lod;
+              if (prevLod === 3 && lod < 3) {
+                this.lod3Pool.remove(en);
+                if (!en.cushionMesh) {
+                  this.attachCushionMesh(en, lod);
+                } else {
+                  en.cushionMesh.geometry = en.cushionGeos![lod];
+                  en.cushionMesh.name = `WallMoss:cushion:lod${lod}`;
+                  en.cushionMesh.visible = true;
+                }
+              } else if (prevLod < 3 && lod === 3) {
+                if (en.cushionMesh) en.cushionMesh.visible = false;
+                this.lod3Pool.add(en);
+                en.matTier = 2;
+              } else if (en.cushionMesh && en.cushionGeos) {
+                en.cushionMesh.geometry = en.cushionGeos[lod];
+                en.cushionMesh.name = `WallMoss:cushion:lod${lod}`;
+              }
+              if (en.kidMesh && en.kidGeos) {
+                const kLod = lod === 0 ? 0 : 1;
+                if (kLod !== en.kidLod) {
+                  en.kidLod = kLod;
+                  en.kidMesh.geometry = en.kidGeos[kLod];
+                }
+                en.kidMesh.name = `WallMoss:cushion:lod${lod}`;
+              }
+              changed = true;
+            }
+            if (near !== en.uploadedNear && Math.abs(d - W.nearLod) > 8) {
+              if (near) {
+                if (!en.kidMesh) {
+                  if (first || attachedThisFrame === 0) {
+                    this.attachKids(en, en.lod, en.matTier >= 0 ? en.matTier : 0);
+                    attachedThisFrame++;
+                    en.uploadedNear = near;
+                    const cSrc = en.grown.cushion;
+                    en.count.cushion = cSrc.inst.length / 4;
+                    changed = true;
+                  } else {
+                    deferred = true;
+                  }
+                } else {
+                  en.kidMesh.visible = true;
                   en.uploadedNear = near;
                   const cSrc = en.grown.cushion;
                   en.count.cushion = cSrc.inst.length / 4;
                   changed = true;
                 }
               } else {
-                en.kidMesh.visible = true;
                 en.uploadedNear = near;
-                const cSrc = en.grown.cushion;
-                en.count.cushion = cSrc.inst.length / 4;
+                if (en.kidMesh) en.kidMesh.visible = false;
+                en.count.cushion = cMain;
                 changed = true;
               }
-            } else {
-              en.uploadedNear = near;
-              if (en.kidMesh) en.kidMesh.visible = false;
-              en.count.cushion = en.grown.cushion.main;
+            } else if (!near && en.kidMesh && d > W.nearLod + 35) {
+              this.evictKids(en);
               changed = true;
             }
-          } else if (!near && en.kidMesh && d > W.nearLod + 35) {
-            this.evictKids(en);
-            changed = true;
-          }
-          const lod = cushionLodFor(d, en.lod);
-          if (lod !== en.lod) {
-            en.lod = lod;
-            en.cushionMesh.geometry = en.cushionGeos[lod];
-            en.cushionMesh.name = `WallMoss:cushion:lod${lod}`;
-            if (en.kidMesh && en.kidGeos) {
-              const kLod = lod === 0 ? 0 : 1;
-              if (kLod !== en.kidLod) {
-                en.kidLod = kLod;
-                en.kidMesh.geometry = en.kidGeos[kLod];
+            if (en.lod < 3 && en.cushionMesh) {
+              const bs = en.cushionMesh.boundingSphere;
+              const dSurf = bs ? Math.max(0, e.distanceTo(bs.center) - bs.radius) : Math.max(0, d - 24);
+              const matTier = cushionMatTierFor(dSurf, en.matTier);
+              if (matTier !== en.matTier) {
+                en.matTier = matTier;
+                en.cushionMesh.material = this.mats.cushion[matTier];
+                if (en.kidMesh) en.kidMesh.material = this.mats.cushion[matTier];
               }
-              en.kidMesh.name = `WallMoss:cushion:lod${lod}`;
             }
+          }
+          if (!en.hasTuft && d < W.window.tuft && en.grown.tuft.inst.length > 0) {
+            en.hasTuft = true;
+            en.count.tuft = en.grown.tuft.inst.length / 4;
+            this.tuftPool.add(en);
             changed = true;
-          }
-          const bs = en.cushionMesh.boundingSphere;
-          const dSurf = bs ? Math.max(0, e.distanceTo(bs.center) - bs.radius) : Math.max(0, d - 24);
-          const matTier = cushionMatTierFor(dSurf, en.matTier);
-          if (matTier !== en.matTier) {
-            en.matTier = matTier;
-            en.cushionMesh.material = this.mats.cushion[matTier];
-            if (en.kidMesh) en.kidMesh.material = this.mats.cushion[matTier];
-          }
-          if (!en.tuftMesh && d < W.window.tuft && en.grown.tuft.inst.length > 0) {
-            if (first || attachedThisFrame === 0) {
-              this.attachTuft(en);
-              attachedThisFrame++;
-              changed = true;
-            }
-          } else if (en.tuftMesh && d > W.window.tuft + 25) {
-            this.group.remove(en.tuftMesh);
-            disposeInstancedView(en.tuftMesh.geometry, true);
-            en.tuftMesh.dispose();
-            en.tuftMesh = null;
+          } else if (en.hasTuft && d > W.window.tuft + 25) {
+            en.hasTuft = false;
             en.count.tuft = 0;
+            this.tuftPool.remove(en);
             changed = true;
           }
         }
@@ -971,11 +1150,14 @@ export class WallMoss {
     }
     const jumped = this.lastEye;
     if (!want.length) {
+      this.pendingWork = deferred;
+      this.flushPools();
       if (changed) this.tally(0);
       jumped.copy(e);
       return;
     }
     want.sort((a, b) => a.dist - b.dist);
+    let doneCount = 0;
     for (const en of want) {
       if (!first && (performance.now() - t0 > W.growBudgetMs || attachedThisFrame >= 1)) break;
       if (!en.grown) {
@@ -989,7 +1171,10 @@ export class WallMoss {
       }
       this.attach(en);
       attachedThisFrame++;
+      doneCount++;
     }
+    this.pendingWork = deferred || doneCount < want.length;
+    this.flushPools();
     jumped.copy(e);
     this.tally(performance.now() - t0);
   }
@@ -1020,6 +1205,7 @@ export class WallMoss {
       for (const en of this.entries) this.evict(en);
       this.byKey.clear();
       this.course = course;
+      this.lastEye.set(NaN, NaN, NaN);
     }
     // turrets by 32 m slab of z, for the wall-to-drum seam
     const slabs = new Map<number, { x: number; z: number; r: number }[]>();
@@ -1056,8 +1242,8 @@ export class WallMoss {
       if (!en) {
         en = {
           key, p, item: it, spec, S, B: this.turf.get(it.asset) ?? null, grown: null, job: null,
-          live: false, near: false, uploadedNear: false, lod: -1, kidLod: -1, matTier: -1,
-          cushionMesh: null, cushionGeos: null, kidMesh: null, kidGeos: null, drapeMesh: null, tuftMesh: null,
+          live: false, near: false, uploadedNear: false, hasTuft: false, lod: -1, kidLod: -1, matTier: -1,
+          cushionMesh: null, cushionGeos: null, kidMesh: null, kidGeos: null,
           count: { cushion: 0, drape: 0, tuft: 0 }, dist: 0,
         };
         this.byKey.set(key, en);
@@ -1067,7 +1253,7 @@ export class WallMoss {
     // pieces the course has dropped (Endless chunks behind the rider)
     for (const [k, en] of [...this.byKey]) if (!seen.has(k)) { this.evict(en); this.byKey.delete(k); }
     this.entries = next;
-    this.update();
+    this.update(true);
   }
 }
 
@@ -1085,6 +1271,7 @@ interface Entry {
   /** Attached with its clump lobes (inside `nearLod`). */
   near: boolean;
   uploadedNear: boolean;
+  hasTuft: boolean;
   lod: number;
   kidLod: number;
   matTier: number;
@@ -1092,8 +1279,6 @@ interface Entry {
   cushionGeos: BufferGeometry[] | null;
   kidMesh: InstancedMesh | null;
   kidGeos: BufferGeometry[] | null;
-  drapeMesh: InstancedMesh | null;
-  tuftMesh: InstancedMesh | null;
   count: Record<Form, number>;
   dist: number;
 }

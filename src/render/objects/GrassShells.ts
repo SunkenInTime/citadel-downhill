@@ -11,9 +11,9 @@ import {
 } from 'three/webgpu';
 import {
   Fn, uniform, instanceIndex, cameraPosition, vec2, vec3, vec4, float, varying, mix, max, abs, smoothstep, select, length,
-  floor, fract, saturate, pow, mrt, normalize, Discard, If, dot, clamp, floatBitsToUint, uint, storage,
+  floor, fract, saturate, pow, sqrt, mrt, normalize, Discard, If, dot, clamp, floatBitsToUint, uint, storage,
 } from 'three/tsl';
-import { MEADOW } from '../../config/look';
+import { MEADOW, AERIAL } from '../../config/look';
 import { col } from '../tsl/palette';
 import {
   WIND_DIR, windBand, meadowTone, meadowFrame, canopyAt, clumpAt, clumpFromWarp, domeLight, fieldLight, fieldShadow, shadeCanopy, translucency, flowerDrift, shellCover,
@@ -140,6 +140,7 @@ export class GrassShells {
 
   constructor(sh: GroundShading) {
     this.group.name = 'meadow-shells';
+    this.group.matrixAutoUpdate = false;
     const built = buildLattice();
     const Nv = built.vertCount;
     const inAttr = new StorageBufferAttribute(built.vertIn, 4);
@@ -178,6 +179,7 @@ export class GrassShells {
       const mat = t.lod === 1 ? matOuter : isFarInner ? matInnerFar : matInner;
       const mesh = new Mesh(geo as unknown as BufferGeometry, mat);
       mesh.frustumCulled = true;
+      mesh.matrixAutoUpdate = false;
       mesh.name = `meadow-shells-t${i}`;
       // after opaque blades, fortress, terrain and moss so hardware Early-Z rejects occluded shells
       mesh.renderOrder = 2;
@@ -265,6 +267,7 @@ export class GrassShells {
     const vLight: N = varying(S1A.w, 'vShellLight');
     const vN: N = varying(S1A.xyz, 'vShellN');
     const vS: N = varying(s, 'vShellS');
+    const vSPow: N = varying(pow(s, 1.3), 'vShellSPow');
     const vH: N = varying(hk, 'vShellH');
     const vLod: N = varying(S3A.z, 'vShellLod');
     const vDrift: N = varying(S3A.x, 'vShellDrift');
@@ -298,9 +301,12 @@ export class GrassShells {
       If(dist.greaterThan(MEADOW.shellFade[1]).or(grassV.lessThan(0.02)), () => { Discard(); });
 
       // giveOut jitter precomputed per lattice vertex (fadePatch = 28m wavelength -> zero fragment vnoise2!)
-      const giveFade: N = float(1).sub(smoothstep(give0, give1, dist.add(vGiveJit)));
+      // Inner near tiles (farOnly===false) lie within 75 m of camera -> dist + vGiveJit <= 95 m < give0 (140 m), so giveFade === 1 exactly!
       const isFloor = sL.lessThan(0.001);
-      If(giveFade.lessThan(0.01), () => { Discard(); });
+      const giveFade: N = !farOnly ? float(1) : float(1).sub(smoothstep(give0, give1, dist.add(vGiveJit)));
+      if (farOnly) {
+        If(giveFade.lessThan(0.01), () => { Discard(); });
+      }
 
       // Check trail window first: outside 31 m of rider, trail is identically zero (farOnly tiles >= 52 m skip entirely)
       // Let the transition follow the same patches of turf on every frame.
@@ -318,7 +324,7 @@ export class GrassShells {
       const V = toCam.div(max(dist, 0.001));
       const nrm = normalize(vN);
       const mu = abs(dot(V, nrm));
-      const cacheC: N = cache ? cache.sampleC(p.xz) : null;
+      const cacheC: N = cache ? (lod === 1 ? cache.sampleC1(p.xz) : cache.sampleC(p.xz)) : null;
       // Materialize clump in outer uniform flow via .toVar() so clumpTex's implicit-LOD textureSample never sinks into If(inTrail).
       const clump: N = (cache ? clumpFromWarp(p.xz, cacheC.zw) : clumpAt(p.xz)).toVar();
       const tone: N = vTone;
@@ -461,12 +467,15 @@ export class GrassShells {
       }).Else(() => {
         const ceil = sh.terrain.ceilingAt(p.xz);
         const ceilVis = ceilingLight(ceil, vH.add(0.02).add(smoothstep(lift0, lift1, dist).mul(farVisVal)), dist);
-        const d = p.xz.sub(sh.dyn.center.xz);
-        const farD = smoothstep(sh.dyn.halfWidth * 0.62, sh.dyn.halfWidth * 0.74, max(abs(d.x), abs(d.y)));
         vis.assign(ceilVis);
-        If(farD.lessThan(0.999).and(ceilVis.greaterThan(0.001)), () => {
-          vis.assign(mix(sh.dyn.visibilitySmooth(p, 1).mul(ceilVis), ceilVis, farD));
-        });
+        // Outer ring (lod===1) is strictly >= 106 m from camera, well outside the 72 m dynamic shadow map
+        if (lod === 0) {
+          const d = p.xz.sub(sh.dyn.center.xz);
+          const farD = smoothstep(sh.dyn.halfWidth * 0.62, sh.dyn.halfWidth * 0.74, max(abs(d.x), abs(d.y)));
+          If(farD.lessThan(0.999).and(ceilVis.greaterThan(0.001)), () => {
+            vis.assign(mix(sh.dyn.visibilitySmooth(p, 1).mul(ceilVis), ceilVis, farD));
+          });
+        }
       });
 
       const sc0 = mix(sL, sL.mul(0.6).add(rel.mul(0.4)), float(1).sub(farK));
@@ -481,14 +490,14 @@ export class GrassShells {
         c.assign(c.mul(mix(float(MEADOW.tuftVary[0]), float(MEADOW.tuftVary[1]), clump.w)).mul(mix(float(0.9), float(1.08), r2.mul(float(1).sub(farK)))).mul(mix(float(MEADOW.tuftPocketShade), float(1.04), tk))
           .mul(mix(float(MEADOW.tuftLit[0]), mix(float(1), float(MEADOW.tuftLit[1]), 0.4), tuftSun))
           .mul(mix(float(1), float(MEADOW.hollowShade), holX.mul(mix(float(0.45), float(1), tuftSee)))));
-        c.assign(c.mul(domeLight(clump, pow(sL, 1.3))));
+        c.assign(c.mul(domeLight(clump, vSPow)));
         const up = smoothstep(0.45, 1.0, sc);
         c.assign(c.add(col(MEADOW.gust).mul(MEADOW.gustGain).mul(gust).mul(up)));
         c.assign(c.add(translucency(Vin, gust).mul(up).mul(c.g.mul(1.6).add(0.2))));
         c.assign(c.add(tipGlow(V, nrm).mul(up).mul(grazeOf(V, nrm)).mul(0.4)));
         const farD = smoothstep(MEADOW.driftPatchAt[0], MEADOW.driftPatchAt[1], dist);
         const sk = skim(mu);
-        const cacheA: N = cache ? cache.sampleA(p.xz) : null;
+        const cacheA: N = cache ? (lod === 1 ? cache.sampleA1(p.xz) : cache.sampleA(p.xz)) : null;
         const { patch: dpv, rawHeart } = cache
           ? driftPatchFromCache(cacheA.x, cacheA.y, vDrift, dist, sk)
           : driftPatchWithHeart(p.xz, vDrift, dist, sk);
@@ -527,12 +536,12 @@ export class GrassShells {
           If(dist.greaterThan(MEADOW.farMassAt[0]), () => {
             c.assign(c.mul(mix(vec3(1, 1, 1), vec3(...MEADOW.farMassTint), farMassFactorFromRaw(cacheA.w, dist))));
           });
-          const cacheB = cache.sampleB(p.xz);
+          const cacheB = lod === 1 ? cache.sampleB1(p.xz) : cache.sampleB(p.xz);
           const farK2 = smoothstep(MEADOW.patchNear[0], MEADOW.patchNear[1], dist);
           c.assign(mix(c, col(MEADOW.farStroke).mul(vLight), cacheB.x.mul(farK2).mul(MEADOW.farStrokeAmt)));
           c.assign(mix(c, col(MEADOW.farBloom).mul(vLight), farBloomFromBase(cacheB.y, dist).mul(MEADOW.farBloomAmt)));
           const pp = cacheB.z.mul(farK2);
-          c.assign(mix(c, col(MEADOW.patch).mul(vLight), pow(pp, 1.5).mul(MEADOW.patchAmt)));
+          c.assign(mix(c, col(MEADOW.patch).mul(vLight), pp.mul(sqrt(pp)).mul(MEADOW.patchAmt)));
           const farLift = mix(float(1), float(farLiftVal), smoothstep(lift0, lift1, dist));
           const nearBodyBase = mix(vec3(...MEADOW.nearBodyTint).mul(mix(float(MEADOW.nearBodyClose), float(nearBodyVal), smoothstep(MEADOW.nearBodyCloseAt[0], MEADOW.nearBodyCloseAt[1], dist))), vec3(1, 1, 1), smoothstep(nb0, nb1, dist))
             .mul(nearMottleFromRaw(cacheB.w, dist));
@@ -577,14 +586,24 @@ export class GrassShells {
               .mul(float(1).sub(saturate(trench.add(part).mul(4))))));
           });
         }
-        const grain = cache
-          ? swardGrainFromParts(cacheC.x, cacheC.y, dist.mul(meadowFrame.pxAngle))
-          : swardGrain(p.xz, dist.mul(meadowFrame.pxAngle));
-        shadeOut.assign(mix(shC, shadeCanopy(tone, clump, vLight, grain), smoothstep(78, 154, dist)));
+        const shOut = shC.toVar();
+        // smoothstep(78, 154, dist) is identically 0 for dist <= 78 m: skip swardGrain + shadeCanopy on all near/mid shaded shells
+        If(dist.greaterThan(78), () => {
+          const grain = cache
+            ? swardGrainFromParts(cacheC.x, cacheC.y, dist.mul(meadowFrame.pxAngle))
+            : swardGrain(p.xz, dist.mul(meadowFrame.pxAngle));
+          shOut.assign(mix(shC, shadeCanopy(tone, clump, vLight, grain), smoothstep(78, 154, dist)));
+        });
+        shadeOut.assign(shOut);
       });
 
-      let out: N = mix(shadeOut, litOut, vis);
-      out = mix(farMeadowColor(Vin), out, hazeTransmit(p));
+      const out: N = mix(shadeOut, litOut, vis).toVar();
+      // Inner tiles (lod === 0) lie strictly inside ~135 m < AERIAL.hazeNear (150 m), where hazeTransmit === 1 exactly!
+      if (lod === 1) {
+        If(dist.greaterThan(AERIAL.hazeNear), () => {
+          out.assign(mix(farMeadowColor(Vin), out, hazeTransmit(p)));
+        });
+      }
       If(nonFinite(out.x).or(nonFinite(out.y)).or(nonFinite(out.z)).or(nonFinite(alpha)), () => { Discard(); });
       return vec4(out, alpha);
     })();
