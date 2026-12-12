@@ -24,7 +24,8 @@ type N = any;
 const SIZE = 1024;
 const HALF = SIZE / 2;
 const L0_EXTENT = 160;   // 0.15625 m/texel -> covers [-80m, +80m] around camera
-const L1_EXTENT = 608;   // 0.59375 m/texel -> covers [-304m, +304m] around camera (> 275m max ridge fade+jitter)
+// Keep every skyline sample and its bilinear footprint inside the outer clipmap.
+const L1_EXTENT = 2 * (MEADOW.skylineFade[3] + MEADOW.ridgeFadeJit * 0.5 + 16);
 const LT_EXTENT = 56;    // 0.05469 m/texel -> covers [-28m, +28m] (2x Nyquist for 0.11m tuftField < 26m!)
 const LH_EXTENT = 96;    // 0.09375 m/texel -> covers [-48m, +48m] (100% of hollowAt < 44m!)
 const L0_VALID = 72;     // 8m safety margin inside L0 half-extent so bilinear taps never cross seam

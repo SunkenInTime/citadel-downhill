@@ -32,6 +32,8 @@ import { TRAIL_SIZE } from './TrailMap';
 import { vnoise2 } from '../tsl/noise';
 import { sunDirNode } from '../tsl/sunVisibility';
 import { groundVis, groundContact, type GroundShading } from './Terrain';
+import { hazeTransmit, endlessVeil, hazeColor } from '../tsl/aerial';
+import { farMeadowColor } from '../tsl/skyColor';
 import { tweak } from '../../debug/tweak';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -121,8 +123,8 @@ export class Meadow {
 
   constructor(sh: GroundShading, hasFirstInstance = true) {
     const specs: LayerSpec[] = [
-      // the ridge ring: sparse wide tussocks from where the far strokes end out to ~190 m.
-      { kind: 'ridge', count: MEADOW.ridgeCount, patch: MEADOW.ridgePatch, ahead: MEADOW.ridgeAhead, leaves: MEADOW.ridgeBlades, segs: 2, salt: 503 },
+      // Two overlapping distributions of simple blades share this draw.
+      { kind: 'ridge', count: MEADOW.ridgeCount, patch: MEADOW.ridgePatch, ahead: MEADOW.ridgeAhead, leaves: MEADOW.ridgeBlades, segs: 1, salt: 503 },
       { kind: 'far', count: MEADOW.tuftCount, patch: MEADOW.tuftPatch, ahead: MEADOW.tuftAhead, leaves: MEADOW.farBlades, segs: 2, salt: 101 },
       { kind: 'blade', count: MEADOW.bladeCount, patch: MEADOW.bladePatch, ahead: MEADOW.bladeAhead, leaves: MEADOW.tuftBlades, segs: 3, lodDist: 10, farSegs: 2, salt: 0 },
       { kind: 'hero', count: MEADOW.heroCount, patch: MEADOW.heroPatch, ahead: MEADOW.heroAhead, leaves: MEADOW.heroBlades, segs: 5, lodDist: 9, farSegs: 3, salt: 307 },
@@ -208,7 +210,7 @@ export class Meadow {
       const site = flower ? floor(fi.div(MEADOW.flowerCluster)) : fi;
       const h5 = hash(fi.add(salt + 40507));
 
-      // Ultra-early thread rejection BEFORE any position/wrap/scatter hashes (~65% of ridge & ~70% of flower threads exit on line 1!)
+      // Reject sparse layers before computing positions or scatter hashes.
       let preGate: N = float(1).greaterThan(0);
       if (ridge) {
         preGate = h5.lessThan(MEADOW.ridgeDensity);
@@ -220,9 +222,13 @@ export class Meadow {
 
       If(preGate, () => {
         const s1 = hash(site.add(salt)), s2 = hash(site.add(salt + 7919));
-        const Lp = float(L.patch);
+        // Each candidate always belongs to the same patch. Both grids wrap
+        // in world space, so neither can swim or reshuffle with camera motion.
+        const outer = fi.lessThan(L.count * MEADOW.skylineShare);
+        const ring = (near: number, distant: number): N => ridge ? select(outer, float(distant), float(near)) : float(near);
+        const Lp = ring(L.patch, MEADOW.skylinePatch);
         const cam: N = meadowFrame.camPos;
-        const c = meadowFrame.camXZ.add(meadowFrame.fwdXZ.mul(L.ahead));
+        const c = meadowFrame.camXZ.add(meadowFrame.fwdXZ.mul(ring(L.ahead, MEADOW.skylineAhead)));
         const cell = vec2(s1, s2).mul(Lp);
         let pxz: N = c.add(fmod(cell.sub(c).add(Lp.mul(0.5)), Lp)).sub(Lp.mul(0.5));
         const siteXZ = pxz;
@@ -243,6 +249,7 @@ export class Meadow {
         const camDist = length(toCam);
 
         // Cheap pre-heightAt distance + conservative 2D XZ frustum cone rejection (eliminates ~75% of threads before T.heightAt & vnoise2!)
+        const range = (i: number) => ring(MEADOW.ridgeFade[i], MEADOW.skylineFade[i]);
         let passCheap: N = baseFade.greaterThan(0.002);
         if (!nocull) {
           passCheap = passCheap.and(camDist.lessThan(8).or(dot(toCam, meadowFrame.coneDirXZ).greaterThan(camDist.mul(meadowFrame.coneCos))));
@@ -254,11 +261,11 @@ export class Meadow {
           passCheap = passCheap.and(camDist.greaterThan(MEADOW.flowerLensClear[0])).and(canBeLead.or(canBeNearHead));
         } else if (ridge) {
           passCheap = passCheap
-            .and(camDist.greaterThan(MEADOW.ridgeFade[0]))
-            .and(camDist.lessThan(MEADOW.ridgeFade[3] + MEADOW.ridgeFadeJit * 0.5 + 0.5));
+            .and(camDist.greaterThan(range(0)))
+            .and(camDist.lessThan(range(3).add(MEADOW.ridgeFadeJit * 0.5 + 0.5)));
         } else if (far) {
           passCheap = passCheap
-            .and(camDist.greaterThan(MEADOW.bladeFade[0] - 5 - MEADOW.bladeFadeJit * 0.5 - 0.5))
+            .and(camDist.greaterThan(MEADOW.bladeFade[0] - 7 - MEADOW.bladeFadeJit * 0.5 - 0.5))
             .and(camDist.lessThan(MEADOW.farFade[1] + MEADOW.farFadeJit * 0.5 + 0.5));
         } else if (L.kind === 'blade') {
           passCheap = passCheap
@@ -283,11 +290,14 @@ export class Meadow {
             if (ridge || far || L.kind === 'blade') {
               const depthJit: N = vnoise2(pxz.div(MEADOW.fadePatch).add(vec2(9.7, 33.1))).mul(0.65).add(vnoise2(pxz.div(MEADOW.fadePatch * 0.37).add(vec2(27.4, 5.2))).mul(0.35)).sub(0.5);
               if (ridge) {
-                fade.assign(fade.mul(step(h5, smoothstep(MEADOW.ridgeFade[0], MEADOW.ridgeFade[1], camDist).mul(MEADOW.ridgeDensity)))
-                  .mul(step(hash(fi.add(salt + 71993)), float(1).sub(smoothstep(MEADOW.ridgeFade[2], MEADOW.ridgeFade[3], camDist.add(depthJit.mul(MEADOW.ridgeFadeJit))))))
+                // Let individual tufts grow through the changeover instead
+                // of switching a whole patch on as it crosses a radius.
+                const d = camDist.add(depthJit.mul(MEADOW.ridgeFadeJit));
+                const crown = smoothstep(range(0), range(1), camDist).mul(float(1).sub(smoothstep(range(2), range(3), d)));
+                fade.assign(fade.mul(crown).mul(ring(1, 1.26))
                   .mul(smoothstep(MEADOW.ridgeStand[0], MEADOW.ridgeStand[1], vnoise2(pxz.div(MEADOW.ridgeStandSize).add(vec2(18.4, 7.7))).mul(0.62).add(vnoise2(pxz.div(MEADOW.ridgeStandSize * 0.34).add(vec2(3.3, 22.1))).mul(0.38)))));
               } else if (far) {
-                fade.assign(fade.mul(smoothstep(MEADOW.bladeFade[0] - 5, MEADOW.bladeFade[1] + 2, camDist.add(depthJit.mul(MEADOW.bladeFadeJit)))).mul(float(1).sub(smoothstep(MEADOW.farFade[0], MEADOW.farFade[1], camDist.add(depthJit.mul(MEADOW.farFadeJit))))));
+                fade.assign(fade.mul(smoothstep(MEADOW.bladeFade[0] - 7, MEADOW.bladeFade[1] - 6, camDist.add(depthJit.mul(MEADOW.bladeFadeJit)))).mul(float(1).sub(smoothstep(MEADOW.farFade[0], MEADOW.farFade[1], camDist.add(depthJit.mul(MEADOW.farFadeJit))))));
               } else {
                 fade.assign(fade.mul(float(1).sub(smoothstep(MEADOW.bladeFade[0], MEADOW.bladeFade[1], camDist.add(depthJit.mul(MEADOW.bladeFadeJit))))));
               }
@@ -485,16 +495,20 @@ export class Meadow {
                 });
                 const trenchH = float(1).sub(furrow.mul(0.22)).mul(float(1).sub(partB.mul(MEADOW.shoulderDip))).mul(float(1).sub(crushed));
                 const stalk: N = far ? float(0) : step(float(1 - MEADOW.stalkShare), hash(fi.add(salt + 55103))).mul(smoothstep(0.3, 0.55, tk)).mul(float(1).sub(holX)).mul(float(1).sub(saturate(furrow.add(part))));
-                const hRange = ridge ? vec2(MEADOW.ridgeH[0], MEADOW.ridgeH[1]) : far ? vec2(0.24, 0.44) : vec2(MEADOW.bladeH[0], MEADOW.bladeH[1]);
-                const height: N = mix(hRange.x, hRange.y, h3).mul(stand).mul(fade).mul(grass).mul(float(1).sub(flat.mul(0.3))).mul(trenchH).mul(stalk.mul(MEADOW.stalkTall - 1).add(1));
+                const hRange = ridge ? vec2(MEADOW.ridgeH[0], MEADOW.ridgeH[1]) : far ? vec2(MEADOW.farH[0], MEADOW.farH[1]) : vec2(MEADOW.bladeH[0], MEADOW.bladeH[1]);
+                // Both fields fade by height. Ease the handoff so their tips do not
+                // disappear below the shell canopy together at half fade.
+                const heightFade = L.kind === 'far' || L.kind === 'blade' ? sqrt(fade) : fade;
+                const height: N = mix(hRange.x, hRange.y, h3).mul(stand).mul(heightFade).mul(grass).mul(float(1).sub(flat.mul(0.3))).mul(trenchH).mul(stalk.mul(MEADOW.stalkTall - 1).add(1));
                 If(height.greaterThan(0.003), () => {
                   const halfW: N = ridge ? mix(float(MEADOW.ridgeW[0]), float(MEADOW.ridgeW[1]), h5) : far ? mix(float(0.05), float(0.085), h5) : mix(float(MEADOW.bladeW[0]), float(MEADOW.bladeW[1]), h4).mul(mix(float(1), float(MEADOW.stalkW), stalk));
                   const la: N = clump.w.sub(0.5).mul(2.4).add(h2.sub(0.5).mul(0.8));
                   const groupLean: N = far ? float(0.5) : smoothstep(0.22, 0.78, vnoise2(pxz.div(MEADOW.leanGroup).add(vec2(13.9, 44.2))).mul(0.7).add(vnoise2(pxz.div(MEADOW.leanGroup * 0.4).add(vec2(2.1, 8.8))).mul(0.3)));
                   const lean: N = mix(float(MEADOW.leanRange[0]), float(MEADOW.leanRange[1]), groupLean).mul(mix(float(0.82), float(1.18), h1)).add(gust.mul(0.42)).add(flutter).mul(mix(float(1), float(MEADOW.stalkLean), stalk));
                   const tipOff: N = WIND_DIR.mul(lean.mul(0.5)).add(pushVec.mul(0.6)).mul(height);
-                  const visRoot: N = groundVis(sh, rootP.add(vec3(0, 0.03, 0)), float(0.05), SHADOW.bladeTaps);
-                  const visTip: N = groundVis(sh, rootP.add(vec3(tipOff.x, height.mul(0.85), tipOff.y)), height.mul(0.85).add(0.02), SHADOW.bladeTaps);
+                  // Sub-pixel fans take a single visibility sample halfway up the canopy.
+                  const visRoot: N = groundVis(sh, rootP.add(vec3(0, ridge ? 0.18 : 0.03, 0)), float(ridge ? 0.2 : 0.05), SHADOW.bladeTaps);
+                  const visTip: N = ridge ? visRoot : groundVis(sh, rootP.add(vec3(tipOff.x, height.mul(0.85), tipOff.y)), height.mul(0.85).add(0.02), SHADOW.bladeTaps);
                   const standN = (q: N): N => vnoise2(q.div(MEADOW.ridgeStandSize).add(vec2(18.4, 7.7))).mul(0.62).add(vnoise2(q.div(MEADOW.ridgeStandSize * 0.34).add(vec2(3.3, 22.1))).mul(0.38));
                   const standSun: N = ridge ? smoothstep(-0.05, 0.05, standN(pxz).sub(standN(pxz.add(normalize(sunDirNode.xz).mul(MEADOW.ridgeStandSize * 0.22))))) : float(0.5);
                   // Compute flowerDrift + cached static fields; skip lit-only work and unused texB fetches on shadowed tufts!
@@ -633,7 +647,7 @@ export class Meadow {
     const bz: N = p1.mul(u.mul(u).mul(t).mul(3)).add(p2.mul(u.mul(t).mul(t).mul(3))).add(p3.mul(t.mul(t).mul(t)));
     const dz: N = p1.mul(u.mul(u).mul(3)).add(p2.sub(p1).mul(u.mul(t).mul(6))).add(p3.sub(p2).mul(t.mul(t).mul(3)));
     // leaves of a tuft rise from a root a few centimetres across, not one point
-    const rootSpread = n > 1 ? vec3(cos(b1.mul(6.283)), 0, sin(b1.mul(6.283))).mul(b2.mul(MEADOW.tuftRoot)) : vec3(0, 0, 0);
+    const rootSpread = n > 1 ? vec3(cos(b1.mul(6.283)), 0, sin(b1.mul(6.283))).mul(b2.mul(ridge ? C.z.mul(1.54) : float(MEADOW.tuftRoot))) : vec3(0, 0, 0);
     const spine = root.add(rootSpread).add(bd3.mul(bz.x.mul(leafH))).add(vec3(0, bz.y.mul(leafH), 0));
     // the leaf's face: square to its bend, turned partway toward the lens so none is seen edge-on
     const camToRoot = cameraPosition.sub(root);
@@ -713,9 +727,14 @@ export class Meadow {
         // ax3 is horizontal (ax3.y === 0) and orthogonal to unit nf, so nr.y === nf.y * (|side| > 0.5 ? cosRR : 1)
         const nrY = nf.y.mul(select(abs(side).greaterThan(0.5), float(cosRR), float(1)));
         const skyUp = saturate(nrY.mul(0.5).add(0.5));
-        shade.assign(fieldShadow(s).mul(light.mul(0.4).add(0.6)).mul(skyK).mul(skyUp.mul(0.4).add(0.8)).mul(float(1).sub(furrow.mul(MEADOW.trailShadeDark))));
+        shade.assign(fieldShadow(s).mul(light.mul(0.4).add(0.6)).mul(ridge ? skyK.mul(t.mul(0.42).add(0.96)) : skyK).mul(skyUp.mul(0.4).add(0.8)).mul(float(1).sub(furrow.mul(MEADOW.trailShadeDark))));
       });
-      return mix(shade, lit, vis);
+      const blade = mix(shade, lit, vis);
+      if (!ridge) return blade;
+      // Match the terrain underneath as hill crests dissolve into valley haze.
+      const dir = toEye.negate();
+      const hill = mix(farMeadowColor(dir), blade, hazeTransmit(root));
+      return mix(hill, hazeColor(dir), endlessVeil(root));
     })();
     const vCol: N = varying(leafCol, 'vLeafCol');
     const vRel: N = varying(wpos.sub(cameraPosition), 'vLeafRel');

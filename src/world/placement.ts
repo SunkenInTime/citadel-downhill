@@ -254,7 +254,7 @@ export function buildWall(c: Course, zTop: number, zBot: number, opts: {
  * Slots sit on an absolute z grid and draw their randomness from the slot index, so the Descent
  * (one call) and the Endless stream (80 m chunks) lay down the same cliff.
  */
-const CLIFF_STEP = 58;
+export const CLIFF_STEP = 58;
 /** Where the cliff foot runs at z, and the yaw that turns a piece's face square to that line. */
 export type CliffLine = (z: number) => { x: number; yaw: number };
 const STRAIGHT: CliffLine = () => ({ x: CLIFF_X, yaw: 0 });

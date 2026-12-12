@@ -64,11 +64,11 @@ export class Skyships {
     let count = 0;
     const flight = (x: number, y: number, z: number, radius: number, scale: number, phase: number) => {
       if (Math.abs(z - eye.z) > 1330) return;
-      const a = phase + time * 7 / radius;
+      const a = phase + time * 4.4 / radius;
       const u = Math.sin(a), v = Math.cos(a);
-      pose.position.set(x + radius * u, y + 3 * Math.sin(time * 0.26 + phase * 4), z - radius * 0.42 * v);
+      pose.position.set(x + radius * u, y + 3 * Math.sin(time * 0.2 + phase * 4), z - radius * 0.42 * v);
       if (pose.position.distanceToSquared(eye) > 1260 ** 2) return;
-      pose.rotation.set(-0.12 * u, Math.atan2(-0.42 * u, v), 0.035 * Math.cos(time * 0.26 + phase * 4), 'YXZ');
+      pose.rotation.set(-0.054 * u, Math.atan2(-0.42 * u, v), 0.023 * Math.cos(time * 0.2 + phase * 4), 'YXZ');
       pose.scale.setScalar(scale);
       pose.updateMatrix();
       mesh.setMatrixAt(count++, pose.matrix);

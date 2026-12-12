@@ -14,6 +14,7 @@ import { type AssetId, type Placement, ASSET_FALLBACK, CLIFF_KIT } from '../../w
 import { stoneMaterialFor, type StoneCtx, type StoneTex } from '../materials/StoneMaterial';
 import { LAYER_CASTER, LAYER_KIT } from '../tsl/sunVisibility';
 import { gateStandards, standardMaterial } from './GateStandards';
+import { HangingValley } from './HangingValley';
 import { WallMoss, reshapeBank, type MossItem } from './WallMoss';
 
 interface Prim {
@@ -275,6 +276,7 @@ export class Fortress {
   private fixes = new Map<string, Matrix4 | null>();
   /** The rampart's living cover: volumetric instanced moss, curtains and sedge (three draws). */
   readonly moss: WallMoss;
+  private readonly valley = new HangingValley();
 
   constructor(models: Partial<Record<AssetId, GLTF>>, ctx: StoneCtx) {
     this.ctx = ctx;
@@ -317,7 +319,7 @@ export class Fortress {
       const prims = this.prims.get(id);
       if (prims) this.prims.set(id, prims.filter((x) => x.mat !== 'Fortress_Moss'));
     }
-    this.group.add(this.moss.group);
+    this.group.add(this.moss.group, this.valley.group);
   }
 
   async prepareDistanceMeshes() {
@@ -390,6 +392,7 @@ export class Fortress {
     this.synced = course;
     this.version = course.version;
     this.builds++;
+    this.valley.sync(course);
     this.changedMinZ = resetCourse ? -Infinity : Infinity;
     this.changedMaxZ = resetCourse ? Infinity : -Infinity;
     if (resetCourse) {
@@ -530,5 +533,5 @@ export class Fortress {
     void m4; void disposeChunkGeometry;
   }
 
-  get drawables() { return this.meshes.length + this.moss.drawables; }
+  get drawables() { return this.meshes.length + this.moss.drawables + this.valley.group.children.length; }
 }

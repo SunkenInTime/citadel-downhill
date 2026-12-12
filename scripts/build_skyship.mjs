@@ -105,14 +105,14 @@ const cable = (a, b, r = 0.045, col = navy, sag = 0.25) =>
   );
 function radius(x) {
   let t = x / 26;
-  return 8.4 * pow(max(0.0000001, 1 - t * t), 0.56) * (1 + 0.26 * t);
+  return 10.9 * pow(max(0.0000001, 1 - t * t), 0.455) * (1 + 0.135 * t);
 }
 const cy = (x) => 0.6 * pow((x - 4) / 30, 2);
 function skin(x, a, off = 0) {
-  let r = radius(x) * (1 - 0.022 * pow((cos(a * 16) + 1) / 2, 2)) + off;
+  let r = radius(x) * (1 - 0.014 * pow((cos(a * 16) + 1) / 2, 2)) + off;
   return V(x, cy(x) + sin(a) * r, cos(a) * r * 0.94);
 }
-// Sixteen inflated silk gores, an ultramarine stern, gold ropes, tapered nose.
+// Sixteen inflated silk gores, an ultramarine stern, gold ropes, rounded nose.
 const seam = (a) => -11.6 + 1.7 * cos(4 * a) + 1.2 * cos(8 * a) + 0.8 * cos(a * 2);
 const nose = (a) => 20.8 + 1.4 * cos(4 * a);
 const belts = [
@@ -143,7 +143,7 @@ for (const [lo, hi, tone, res] of belts) {
     },
     (t, w, q) => {
       let a = TAU * w,
-        ls = 0.99 - 0.12 * pow((cos(a * 16) + 1) / 2, 2);
+        ls = 0.99 - 0.19 * pow((cos(a * 16) + 1) / 2, 2);
       const color = C(tone);
       if (tone === ivory) {
         color.lerp(C(0x9cb7f5), 0.48 * pow(max(0, -sin(a)), 2));
@@ -163,11 +163,18 @@ for (let i = 0; i < 16; i++) {
     4,
   );
 }
-ell([26.1, cy(26), 0], [0.8, 0.85, 0.85], gold);
+// Paired webbing straps carry the cabin. Their gold welts wrap the
+// inflated gores and catch the light on the crown.
+for (const x of [-6.8, 15.6]) {
+  for (const [lo, hi, colour] of [[-0.62, -0.4, gold], [-0.4, 0.4, deep], [0.4, 0.62, light]]) {
+    surface(1, 96, (t, w) => skin(x + lo + (hi - lo) * t, w * TAU, 0.096), colour);
+  }
+}
+ell([26.1, cy(26), 0], [0.8, 0.95, 0.95], gold);
 tube(
   [
     [26, cy(26), 0],
-    [28.7, cy(26) + 0.1, 0],
+    [27.4, cy(26) + 0.1, 0],
   ],
   (t) => 0.32 * (1 - t) + 0.02,
   light,
@@ -181,11 +188,11 @@ for (let side of [-1, 1]) {
   }
   function ann(r0, r1, col, d) {
     surface(
-      1,
-      48,
+      r0 < 1 ? 9 : 1,
+      64,
       (t, w) => {
         let r = r0 + (r1 - r0) * t;
-        return inlay(6 + cos(TAU * w) * r, sin(TAU * w) * r, d);
+        return inlay(6 + cos(TAU * w) * r, sin(TAU * w) * r, d + 0.06);
       },
       col,
       side < 0,
@@ -220,9 +227,9 @@ for (let side of [-1, 1]) {
       4,
     );
   }
-  ell([6, 0, side * 8.34], [0.67, 0.67, 0.43], gold);
+  ell(inlay(6, 0, 0.52).toArray(), [0.86, 0.86, 0.5], gold);
 }
-// Twin-forked tail rudders, raked mast and crescent-shaped lateral fins.
+// Four broad, squared stabilisers with rolled edges.
 function sail(leading, trailing, normal, drop, plumage = false) {
   const curve = (ps, t) => {
     let ar = ps.map((a) => V(...a));
@@ -263,188 +270,69 @@ function sail(leading, trailing, normal, drop, plumage = false) {
     );
 }
 for (let sign of [1, -1]) {
-  let mult = sign < 0 ? 0.74 : 1.0;
+  const height = sign < 0 ? -13.2 : 15.4;
   sail(
-    [
-      [-13, 4 * sign, 0],
-      [-19, 14 * sign * mult, 0],
-      [-24, 12 * sign * mult, 0],
-      [-31, 12.8 * sign * mult, 0],
-    ],
-    [
-      [-23, sign, 0],
-      [-30, sign * 3, 0],
-      [-24, 8 * sign * mult, 0],
-      [-31.1, 12.6 * sign * mult, 0],
-    ],
+    [[-10, 4 * sign, 0], [-19, 14 * sign, 0], [-18.7, height, 0], [-22, height, 0]],
+    [[-23, sign, 0], [-28, 3 * sign, 0], [-28.4, 9 * sign, 0], [-29.8, height, 0]],
     [0, 0, sign],
-    0.5,
+    0.46,
   );
   sail(
-    [
-      [-15, 0, 3 * sign],
-      [-22, 1, 10 * sign],
-      [-25, 1.5, 11 * sign],
-      [-32, 1.2, 12 * sign],
-    ],
-    [
-      [-23, 0, sign],
-      [-28, 1, 3 * sign],
-      [-26, 2, 6 * sign],
-      [-32.1, 1.12, 11.93 * sign],
-    ],
+    [[-12, 0, 3 * sign], [-18, 0, 9 * sign], [-20, 0, 13 * sign], [-22, 0, 15 * sign]],
+    [[-23, 0, sign], [-28, 0, 4 * sign], [-29, 0, 9 * sign], [-29.6, 0, 15 * sign]],
     [0, 1, 0],
-    0.88,
+    0.43,
     true,
   );
-  sail(
-    [
-      [9, -3, 5 * sign],
-      [5, -3, 12 * sign],
-      [-9, -2, 16 * sign],
-      [-19, 0.2, 17.8 * sign],
-    ],
-    [
-      [-6, -4, 4 * sign],
-      [-15, -6, 9 * sign],
-      [-12, -3, 13 * sign],
-      [-19.1, 0.16, 17.75 * sign],
-    ],
-    [0, 1, 0],
-    1.32,
-  );
+  ell([-29.8, height, 0], [0.41, 0.35, 0.35], gold, 7, 4);
 }
-// Slender sweeping gondola and the illuminated cabin running through it.
+
+// A shorter, deep-bellied passenger car suspended clear of the envelope.
 function hull(t, w, off = 0) {
-  const x = -14 + 31 * t,
-    taper = pow(max(0.00001, sin(t * PI)), 0.72),
-    width = (2.06 + off) * taper;
-  let a = TAU * w;
-  return V(x, -12.18 + 2 * pow((t - 0.49) * 2, 2) + (0.46 + 1.2 * taper + off) * sin(a), width * cos(a));
+  const x = -9 + 22 * t;
+  const taper = pow(max(0.00001, sin(t * PI)), 0.44);
+  const a = TAU * w;
+  return V(x, -17.6 + 1.06 * pow((t - 0.49) * 2, 2) + (1.94 + off) * taper * sin(a), (2.57 + off) * taper * cos(a));
 }
-surface(
-  26,
-  20,
-  (t, w) => hull(t, w),
-  (t, w) => C(sin(w * TAU) < -0.25 ? navy : blue),
-);
-for (let a of [-0.08, 0, 0.115, 0.19])
-  for (let side of [-1, 1]) {
-    tube(
-      range(23, (t) => hull(t, side > 0 ? a : 0.5 - a, 0.066)),
-      a === 0.115 ? 0.143 : 0.085,
-      a === 0.19 ? pearl : gold,
-      5,
-    );
-  }
+surface(26, 20, (t, w) => hull(t, w), (t, w) => C(sin(w * TAU) < -0.25 ? navy : blue));
 for (let s of [-1, 1]) {
-  for (let i = 0; i < 12; i++) {
-    let t = 0.17 + i * 0.059;
-    let q = hull(t, s > 0 ? 0.06 : 0.44, 0.09);
-    ell(q.toArray(), [0.31, 0.31, 0.12], light, 7, 4);
+  const side = (a) => s > 0 ? a : 0.5 - a;
+  for (let a of [-0.17, -0.085, 0, 0.14]) {
+    tube(range(23, (t) => hull(t, side(a), 0.046)), a === 0 ? 0.135 : 0.082, a === 0.14 ? pearl : gold, 5);
   }
-  for (let i = 0; i < 7; i++) {
-    let x = -15 + i * 5.4,
-      q = skin(x, -(i % 2 ? 0.68 : 0.98), 0.01);
+  for (let i = 0; i < 9; i++) {
+    const q = hull(0.12 + i * 0.095, side(0.066), 0.07);
+    ell(q.toArray(), [0.5, 0.44, 0.18], light, 8, 5);
+  }
+  for (const [x, t] of [[-12, 0.02], [-6.8, 0.19], [0.6, 0.42], [8.7, 0.68], [15.6, 0.94]]) {
+    const q = skin(x, -0.93, 0.1);
     q.z *= s;
-    const dest = hull(0.09 + i * 0.137, s > 0 ? 0.16 : 0.34, 0.1);
-    cable(q.toArray(), dest.toArray(), 0.068, navy, 0.046);
-    if (!(i % 2)) cable(q.toArray(), hull(0.48 + (i - 3) * 0.059, s > 0 ? 0.16 : 0.34).toArray(), 0.04, bronze, 0);
-    ell(q.toArray(), [0.23, 0.29, 0.23], bronze, 6, 4);
+    const anchor = hull(t, side(0.1), 0.13);
+    cable(q.toArray(), anchor.toArray(), 0.105, navy, 0.06);
+    cable(q.toArray(), hull((t + 0.5) * 0.5, side(0.1)).toArray(), 0.061, bronze, 0.04);
+    ell(q.toArray(), [0.31, 0.37, 0.31], gold, 6, 4);
   }
-  for (let i = 0; i < 6; i++) {
-    const t = 0.25 + i * 0.084;
-    const q = hull(t, s > 0 ? 0.18 : 0.32);
-    let y = q.y;
-    tube(
-      [
-        [q.x, y, s * 0.93],
-        [q.x, y + 1.26, s * 0.93],
-      ],
-      0.11,
-      bronze,
-      5,
-    );
+  // Nacelle on a gold outrigger with a dark annular cowling.
+  tube([[1, -17.6, 1.8 * s], [-1.8, -17.2, 5.3 * s]], 0.24, gold);
+  ell([-2, -17.2, 5.3 * s], [2.8, 1.05, 1.1], deep);
+  for (const [x, r] of [[-3, 1.11], [-0.62, 0.99]]) {
+    tube(range(16, (t) => V(x, -17.2 + r * sin(t * TAU), 5.3 * s + r * cos(t * TAU))), 0.16, gold);
   }
+  ell([0.57, -17.2, 5.3 * s], [0.64, 0.47, 0.47], light);
 }
-ell([0.1, -10.64, 0], [8.4, 0.96, 1.44], deep, 16, 7);
-ell([0.1, -9.85, 0], [8.7, 0.34, 1.58], gold, 16, 6);
-for (let x of [-4.6, 1, 6]) {
-  ell([x, -9.6, 0], [1.42, 0.97, 1.21], ivory);
-  ell([x, -8.77, 0], [0.3, 0.72, 0.3], gold, 7, 4);
-}
-tube(
-  [
-    [-13, -9.66, 0],
-    [-15, -8.03, 0],
-    [-16, -7.1, 0],
-  ],
-  (t) => 0.3 - 0.23 * t,
-  gold,
-);
-tube(
-  [
-    [10, -11, 0],
-    [17, -9.6, 0],
-    [21, -8.2, 0],
-  ],
-  (t) => 0.29 - 0.2 * t,
-  gold,
-);
-cable([21, -8.2, 0], [18, -4.8, 0], 0.067, bronze, 0.12);
-cable([20, -8.6, 0], [10, -6.4, 0], 0.055, bronze, 0.15);
-ell([21, -8.2, 0], [0.3, 0.3, 0.3], light);
-for (let [x, f] of [
-  [-11, 0.6],
-  [-4.1, 1.05],
-  [4, 0.88],
-  [11, 0.46],
-]) {
-  let y = hull((x + 14) / 31, 0.75).y;
-  tube(
-    [
-      [x, y, 0],
-      [x, y - 1.4 * f, 0],
-    ],
-    0.075,
-    bronze,
-    4,
-  );
-  ell([x, y - 1.7 * f, 0], [0.31 * f, 0.85 * f, 0.31 * f], gold, 6, 5);
-}
-for (let [x, y, z] of [
-  [-30.73, 12.6, 0],
-  [-30.78, -9.25, 0],
-  [-16, -7.1, 0],
-])
-  ell([x, y, z], [0.36, 0.29, 0.29], gold, 7, 4);
-for (let a of [-0.162, -0.215])
-  for (let side of [-1, 1]) {
-    tube(
-      range(25, (t) => hull(t, side > 0 ? a : 0.5 - a, 0.066)),
-      a === -0.162 ? 0.081 : 0.052,
-      a === -0.162 ? light : gold,
-      5,
-    );
-  }
-for (let s of [-1, 1]) {
-  for (let i of [-1, 1])
-    tube(
-      range(15, (t) => {
-        let x = 2 + t * 16;
-        return skin(x, -Math.PI * 0.5 + s * (0.03 + 0.125 * t + 0.1 * i * sin(t * PI)), 0.021);
-      }),
-      0.078,
-      gold,
-      5,
-    );
+ell([2, -16.2, 0], [8.1, 1.23, 1.84], deep, 16, 7);
+ell([2, -15.45, 0], [8.4, 0.46, 1.94], gold, 16, 6);
+for (let x of [-3.9, 2, 7.9]) {
+  ell([x, -15.3, 0], [1.37, 0.92, 1.25], ivory);
+  const bottom = hull((x + 9) / 22, 0.75).y;
+  tube([[x, bottom, 0], [x, bottom - 1.15, 0]], 0.092, bronze, 4);
+  ell([x, bottom - 1.26, 0], [0.32, 0.6, 0.32], gold, 6, 5);
 }
 // White-and-blue streaming silk. st.x is flexible distance along cloth (metres). st.y is phase.
 for (let [x, y, z, len, width, phase] of [
-  [-30.55, 12.65, 0, 20, 1.08, 0.3],
-  [-30.55, 12.65, 0, 15, 0.53, 2],
-  [-30.84, -9.22, 0, 15, 0.78, 5],
-  [-16, -7.1, 0, 13, 0.67, 1.5],
+  [-29.65, 15.4, 0, 13, 1.08, 0.3],
+  [-29.65, 15.4, 0, 9, 0.53, 2],
+  [-29.65, -13.2, 0, 10, 0.78, 5],
 ]) {
   for (let [a, b, col] of [
     [0, 0.17, gold],
