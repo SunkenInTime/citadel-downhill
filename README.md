@@ -31,11 +31,13 @@ The game is written in TypeScript on Three.js (`three/webgpu` with TSL node mate
 
 Rails are stone slides on a coping as wide as the stone. Land on a parapet where your tyres actually meet it (there is no magnet) and the bike rolls on fast and straight, wherever across the top it came down. `A`/`D` throw the rear sideways into a slide, the same keys that drift on the ground and whip in the air, while the front tyre carves across the stone toward that side. Let go and it snaps back square for a speed boost, or swap keys quickly to fishtail and weave inside the coping. Hold one side and the bike rides off that edge and lands crooked into a whip slide. `W` pedals, `S` brakes and the trick button holds a manual, as on the grass. `Space` hops off the rail and back onto it, or off the end as an end pop; `Space` or the spin button with `A`/`D` hops across to a twin wall. Hold `S` in the air to stay off a rail.
 
+On a phone or tablet the game puts up touch controls as soon as a finger touches the screen. The left thumb gets a stick that appears wherever it lands: up pedals, down brakes, sideways steers, and down with a side is the power-slide. In the air the stick picks the trick's direction, as the keys do. The right thumb has four buttons, Hop, Pump, Trick and Spin, and it can roll from one onto the next without lifting. Restart and the mode list are in the top corner. Android goes fullscreen and landscape when a run starts; an iPhone plays whichever way you hold it. Pressing a key puts the touch controls away.
+
 Connect a controller and a live Xbox-style pad visualizer appears above the score, showing your sticks, triggers and buttons.
 
 ## Browser support
 
-The game needs WebGPU. Current Chrome and Edge on desktop work best. Safari and Firefox have shipped WebGPU on some platforms, and results there vary. Without WebGPU the page shows a message instead of the game.
+The game needs WebGPU. Current Chrome and Edge on desktop work best. Chrome on Android and Safari on iOS 26 have WebGPU too, and a recent phone is needed to hold a good frame rate. Safari and Firefox have shipped WebGPU on some platforms, and results there vary. Without WebGPU the page shows a message instead of the game.
 
 ## Running it locally
 
@@ -59,8 +61,8 @@ src/
   world/      course layout, heightfield terrain, Endless generation
   render/     WebGPU renderer, TSL materials, camera, post-processing
   audio/      sample playback and mixing (recordings only, no synthesis)
-  input/      keyboard and gamepad
-  ui/         HUD and the pad visualizer
+  input/      keyboard, mouse, gamepad and touch
+  ui/         HUD, touch controls and the pad visualizer
   config/     tuning and look constants
   debug/      posed shots and telemetry for the verify scripts
 public/assets/

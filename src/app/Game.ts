@@ -85,7 +85,7 @@ export class Game {
   private ride: RideFrame = { mode: 'ground', airT: 0, speed: 0, chain: [], live: -1, manual: false, drift: -1, driftStage: 0, lineOpen: false, mult: 1, rail: -1, railStage: 0 };
 
   constructor(readonly canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
-    this.hud = new Hud(hudRoot);
+    this.hud = new Hud(hudRoot, this.input);
     // Tab or ? brings the quick-controls strip back (or puts it away) at any point in a run
     addEventListener('keydown', (e) => {
       if (e.code === 'Enter' && this.state === 'title') e.preventDefault();
@@ -150,6 +150,7 @@ export class Game {
     }
     this.input.onAction = (a) => this.onAction(a);
     this.hud.onStart = (m) => this.beginRun(m);
+    this.hud.onResult = (a) => this.onAction(a === 'again' ? 'confirm' : 'pause');
     this.hud.setLoading(null);
     telemetry.ready = true;
     this.last = performance.now();
@@ -250,6 +251,8 @@ export class Game {
     this.audio.start();
     // the run-start whoosh (title or results -> the start line); R's restart plays its own
     this.audio.ui('transition');
+    // a rider on the touch controls gets the whole screen, sideways, where the browser allows
+    this.hud.touch.immerse();
     // from the title card the run is a cut, not a move: the rider was waiting 2.4 km down the hill
     if (this.state === 'title') this.hud.flashWipe();
     if (m === 'endless' && this.course.kind !== 'endless') {
@@ -444,7 +447,7 @@ export class Game {
         <div class="row">score ${s.score}${sd.bestScore ? ` · best ${sd.bestScore}` : ''}</div>
         ${this.mode === 'timeAttack' && medal ? `<div class="row medal">${medal.toLowerCase()} medal</div>` : ''}
         ${pb ? '<div class="row medal">personal best</div>' : ''}
-        <div class="row" style="opacity:.7;font-size:13px;margin-top:12px">enter to ride again · esc for modes</div>`);
+`);
     }, 2600);
   }
 
@@ -523,6 +526,7 @@ export class Game {
     this.input.pollPad();
     // the mouse buttons are trick buttons only during a run: on the title and results cards a click is a click
     this.input.gameplayMouse = this.state === 'run';
+    this.hud.touch.setLive(this.state === 'run' && !this.shot);
 
     if (this.state === 'run' && !this.frozen) {
       const tStart = performance.now();
@@ -716,8 +720,7 @@ export class Game {
     if (dist > sd.bestEndless) sd.bestEndless = dist;
     writeSave(sd);
     this.state = 'results';
-    this.hud.showResults(`<h2>THE WIND DIED</h2><div class="row">${dist} m · score ${s.score}</div><div class="row">best ${sd.bestEndless} m</div>
-      <div class="row" style="opacity:.7;font-size:13px;margin-top:12px">enter to ride again · esc for modes</div>`);
+    this.hud.showResults(`<h2>THE WIND DIED</h2><div class="row">${dist} m · score ${s.score}</div><div class="row">best ${sd.bestEndless} m</div>`);
   }
 
   private isNaN(s: RiderSnapshot) {

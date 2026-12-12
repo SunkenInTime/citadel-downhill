@@ -1,5 +1,5 @@
-// Keyboard + mouse buttons + gamepad -> one InputFrame per sim tick (edge flags latched until consumed).
-import { KEYS, MOUSE, PAD, type Action } from '../config/controls';
+// Keyboard + mouse buttons + gamepad + touch -> one InputFrame per sim tick (edge flags latched until consumed).
+import { KEYS, MOUSE, PAD, TOUCH, type Action } from '../config/controls';
 import { emptyInput, type InputFrame } from '../sim/RiderState';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -41,7 +41,10 @@ export interface PadView {
  * A click that belongs to the page, not the ride: anything a player can press or type into, and
  * any full-screen card (title, results) that is up.
  */
-const UI_TARGET = 'button, a, input, select, textarea, label, .screen:not(.off)';
+const UI_TARGET = 'button, a, input, select, textarea, label, .screen:not(.off), .tc';
+/** 0 below `from`, 1 at `full`. */
+const ramp = (v: number, from: number, full: number) => clamp01((v - from) / (full - from));
+
 const onUi = (t: EventTarget | null) => t instanceof Element && !!t.closest(UI_TARGET);
 
 export class Input {
@@ -49,6 +52,14 @@ export class Input {
   /** Mouse buttons held as game inputs (only ever pressed while `gameplayMouse` was on). */
   private mouseDown = new Set<Action>();
   private mouseLive = false;
+  /** On-screen buttons held (ui/TouchControls). */
+  private touchDown = new Set<Action>();
+  /** The on-screen stick: its throw -1..1 (y down, as a pad reports it), and whether a thumb is on it. */
+  private stickX = 0;
+  private stickY = 0;
+  private stickOn = false;
+  /** When a finger last touched the screen: the mouse events a browser makes up after a tap are not the mouse. */
+  private touchAt = -1e9;
   private pressed = new Set<Action>();
   private released = new Set<Action>();
   private actionsByCode = new Map<string, Action[]>();
@@ -93,7 +104,7 @@ export class Input {
     // title (or anything on the results) never throws a trick on the first tick of the run.
     addEventListener('mousedown', (e) => {
       const a = MOUSE[e.button];
-      if (!a || !this.mouseLive || onUi(e.target)) return;
+      if (!a || !this.mouseLive || onUi(e.target) || performance.now() - this.touchAt < 1200) return;
       e.preventDefault();
       if (this.mouseDown.has(a)) return;
       this.mouseDown.add(a);
@@ -107,7 +118,36 @@ export class Input {
     });
     // the right button is the spin: during a run it never opens the browser's context menu
     addEventListener('contextmenu', (e) => { if (this.mouseLive && !onUi(e.target)) e.preventDefault(); });
-    addEventListener('blur', () => { this.down.clear(); this.releaseMouse(); });
+    addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.touchAt = performance.now(); }, { capture: true, passive: true });
+    addEventListener('pointerup', (e) => { if (e.pointerType === 'touch') this.touchAt = performance.now(); }, { capture: true, passive: true });
+    addEventListener('blur', () => { this.down.clear(); this.releaseMouse(); this.releaseTouch(); });
+  }
+
+  /** An on-screen button went down or came up: the same edges a key makes. */
+  touchAction(a: Action, down: boolean) {
+    if (down) {
+      if (this.touchDown.has(a)) return;
+      this.touchDown.add(a);
+      this.anyInput = true;
+      this.pressed.add(a);
+      this.onAction?.(a);
+    } else if (this.touchDown.delete(a)) this.released.add(a);
+  }
+
+  /** The on-screen stick's throw, -1..1 on each axis inside the unit circle (y down); `on` false is the thumb lifted. */
+  touchStick(x: number, y: number, on: boolean) {
+    this.stickX = on ? x : 0;
+    this.stickY = on ? y : 0;
+    this.stickOn = on;
+    if (on) this.anyInput = true;
+  }
+
+  /** Let go of everything the touch controls hold (they were hidden, or the page lost focus). */
+  releaseTouch() {
+    for (const a of this.touchDown) this.released.add(a);
+    this.touchDown.clear();
+    this.stickX = this.stickY = 0;
+    this.stickOn = false;
   }
 
   /** Mouse buttons drive the ride only while this is on (Game: during a run). Turning it off lets go of any held. */
@@ -126,7 +166,7 @@ export class Input {
   held(a: Action): boolean {
     if (this.scripted && this.scripted[a] !== undefined) return !!this.scripted[a];
     for (const c of KEYS[a]) if (this.down.has(c)) return true;
-    if (this.mouseDown.has(a)) return true;
+    if (this.mouseDown.has(a) || this.touchDown.has(a)) return true;
     return this.padHeld(a);
   }
 
@@ -222,6 +262,17 @@ export class Input {
       // never a whip: X only counts while it is the stick's main direction.
       const wx = axis(p.axes[PAD.weightAxes[0]] ?? 0);
       bikeX = Math.abs(wx) > Math.abs(axis(wy)) * PAD.whipDominance ? Math.sign(wx) * Math.pow(Math.abs(wx), PAD.steerCurve) : 0;
+    }
+    if (this.stickOn) {
+      // the thumb stick is W A S D as one analog throw: sideways steers, up pedals, down brakes,
+      // and in the air its up / down leans the bike and picks the trick's direction
+      const m = Math.hypot(this.stickX, this.stickY);
+      const k = m <= TOUCH.deadzone ? 0 : Math.min(1, (m - TOUCH.deadzone) / (1 - TOUCH.deadzone)) / m;
+      const tx = this.stickX * k, ty = this.stickY * k;
+      if (tx !== 0) steer = Math.sign(tx) * Math.pow(Math.min(1, Math.abs(tx) / TOUCH.steerFull), TOUCH.steerCurve);
+      up = Math.max(up, ramp(-ty, TOUCH.pedalFrom, TOUCH.pedalFull));
+      down = Math.max(down, ramp(ty, TOUCH.pedalFrom, TOUCH.pedalFull));
+      if (ty !== 0) pitch = Math.sign(ty) * ramp(Math.abs(ty), 0, TOUCH.pedalFull);
     }
     if (this.scripted) steer += this.scriptedSteer;
     out.steer = Math.max(-1, Math.min(1, steer));

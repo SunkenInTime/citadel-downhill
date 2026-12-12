@@ -66,3 +66,24 @@ export const PAD = {
   /** Right stick X is the whip only while it beats this share of the stick's Y (a pull or a flick is not a whip). */
   whipDominance: 0.8,
 } as const;
+
+/**
+ * Touch: the left thumb is a floating stick that stands in for W A S D (it appears wherever the
+ * thumb lands and follows a thumb that drags past its rim), the right thumb has the four buttons.
+ * Stick up pedals and down brakes, so down-and-sideways is the power-slide and, in the air, the
+ * stick picks the trick's direction exactly as the keys do.
+ */
+export const TOUCH = {
+  /** Stick throw, css px from its centre to the rim. */
+  radius: 56,
+  /** Share of the throw around the centre that is rest. */
+  deadzone: 0.14,
+  /** Sideways throw at which the steer is full, and its response exponent (above 1 is finer near centre). */
+  steerFull: 0.76,
+  steerCurve: 1.25,
+  /** Up / down throw where the pedal or brake starts, and where it is fully in: the band between -pedalFrom and +pedalFrom is steering alone. */
+  pedalFrom: 0.28,
+  pedalFull: 0.65,
+  /** Milliseconds of buzz when a button goes down (where the device has a motor). */
+  buzz: 8,
+} as const;
