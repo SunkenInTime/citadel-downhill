@@ -87,5 +87,26 @@ export function paintMap(course: Course, r0: number, r1: number, o: PaintOpts) {
       }
     }
   }
+  // the turf under a drystone course or a cairn standing on the meadow: none inside the stone (no
+  // blade through the coping), cropped short and flowerless for half a metre round its foot
+  for (const c of course.colliders) {
+    if (c.kind !== 'box' || (c.name !== 'parapet' && c.name !== 'cairn')) continue;
+    const zr = Math.max(c.halfX, c.halfZ) + 1;
+    if (hf.zToRow(c.z + zr) >= r1 || hf.zToRow(c.z - zr) < r0) continue;
+    // (an aqueduct's parapets stand on its deck, high over the ravine: not on the meadow)
+    if (Math.abs(hf.heightAt(c.x, c.z) - (c.y0 + 0.6)) > 0.6) continue;
+    for (let lz = -c.halfZ - 0.6; lz <= c.halfZ + 0.6; lz += 0.5) {
+      for (let lx = -c.halfX - 0.6; lx <= c.halfX + 0.6; lx += 0.5) {
+        const x = c.x + lx * c.cos + lz * c.sin, z = c.z - lx * c.sin + lz * c.cos;
+        const cc = Math.round(hf.xToCol(x)), rr = Math.round(hf.zToRow(z));
+        if (rr < r0 || rr >= r1 || cc < 0 || cc >= hf.nx) continue;
+        const k = hf.idx(cc, rr) * 4;
+        const inside = Math.abs(lx) <= c.halfX && Math.abs(lz) <= c.halfZ;
+        m[k] = Math.min(m[k], inside ? 0 : 90);
+        m[k + 1] = 0;
+        m[k + 2] = 0;
+      }
+    }
+  }
   hf.version++;
 }

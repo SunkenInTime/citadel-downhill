@@ -2,9 +2,17 @@
 export type GameEvent =
   | { type: 'pop'; crest: 'none' | 'pop' | 'perfect'; speed: number }
   | { type: 'land'; grade: 'butter' | 'clean' | 'heavy' | 'slam' | 'sketchy'; impact: number; stomp: boolean }
-  | { type: 'latch'; clean: boolean; rail: number }
+  /** Onto a rail; `impact` is the drop onto the stone across the rail's line (m/s). */
+  | { type: 'latch'; clean: boolean; rail: number; impact: number }
   | { type: 'unlatch'; endPop: boolean }
-  | { type: 'merlon' }
+  /** A stone joint under the tyres on a rail (a merlon's gap, or a coping stone's), and how deep the slide is (0..1). */
+  | { type: 'railJoint'; merlon: boolean; slide: number }
+  /** A committed stone slide squared back up: the boost (m/s) and the charge it was paid from (0..1). */
+  | { type: 'railSnap'; gain: number; charge: number }
+  /** The tyres tapped a stone in the air (a cairn, a parapet's coping) and bounced off it. */
+  | { type: 'bonk'; x: number; y: number; z: number; parapet: boolean }
+  /** Space + A / D hopped the bike across to a parallel rail. */
+  | { type: 'railTransfer'; dir: number }
   | { type: 'wallStart' }
   | { type: 'wallEnd'; crown: boolean }
   | { type: 'gate'; index: number; chain: number }
@@ -19,7 +27,7 @@ export type GameEvent =
   | { type: 'carveSnap'; gain: number }
   | { type: 'driftStart'; dir: number }
   /** A drift ended without a boost: released too early, stalled, left the ground, or hopped out early. */
-  | { type: 'driftEnd'; reason: 'short' | 'slow' | 'air' | 'hop' }
+  | { type: 'driftEnd'; reason: 'short' | 'slow' | 'air' | 'hop' | 'revert' }
   | { type: 'driftBoost'; gain: number; charge: number; tier: 'boost' | 'super'; stone: boolean }
   | { type: 'driftHop'; dir: number }
   | { type: 'glideStart' }

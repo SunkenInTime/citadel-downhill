@@ -1,9 +1,10 @@
 // Headless rampart sanity run: the real sim (src/sim/step.ts) on the real Descent course, no renderer.
 // 1. Wall rides entered at several points along both wall spans, hands off: every watch turret must be
 //    swelled round and every large turret kicked off from, with no bail and no jolt in the line.
-// 2. Merlon-rail grinds ridden to the rail's end at a large turret, with no exit and with an end
-//    pop. A rail is a balance now: both runs counter-balance it (hands off, the bike slips off the
-//    rail long before the turret, which the grind harness (verify_grind.mjs) covers).
+// 2. Merlon-rail grinds ridden to the rail's end at a large turret: rolled straight hands off (to the
+//    STEP OFF), fishtailed (A / D swung through the line), and an end pop (Space pressed, let go).
+// 3. Wash-offs: a slide held pegged on the merlons from several points before a large turret, both
+//    ways (toward the walk and the meadow), never into the stone.
 // Clearances are measured against the turret models' own radius at the rider's height (pass
 // --models to read another kit, e.g. blender/fortress/v7), not against the colliders.
 // Usage: node scripts/sim_rampart.mjs [--models public/assets/models] [--json out.json]
@@ -46,7 +47,7 @@ try {
   const { createRiderState, emptyInput } = await load('/src/sim/RiderState.ts');
   const { EventBus } = await load('/src/core/events.ts');
   const { DT } = await load('/src/config/tuning.ts');
-  const { WALL_X, MERLON_H } = await load('/src/world/types.ts');
+  const { WALL_X, MERLON_H, BAY } = await load('/src/world/types.ts');
 
   const course = buildDescent();
   const prof = { turretL: stoneProfile('fortress_turret_large.glb'), turretLB: stoneProfile('fortress_turret_large_b.glb'), turretS: stoneProfile('fortress_turret_small.glb') };
@@ -121,8 +122,8 @@ try {
 
   const results = [];
   const base = (z) => course.wallBase(z);
-  /** Hold the balance on a rail (a steady hand: against the lean and its rate). */
-  const balance = (s) => (s.mode === 'grind' ? Math.max(-1, Math.min(1, -3 * s.grindBalance - 0.8 * s.grindBalanceV)) : 0);
+  /** Fishtail on a rail: A / D swung key to key every 0.5 s. */
+  const fishtail = (s, t) => (s.mode === 'grind' ? (Math.floor(t / 0.5) % 2 ? -1 : 1) : 0);
   // 1. wall rides: enter 5 m up the face at a shallow angle, 22 m/s, hands off
   for (const z of [-712, -806, -1000, -1290, -1700, -2100, -2500, -2890]) {
     results.push(run(`wall ride from z=${z}`, { x: WALL_X - 1.4, y: base(z) + 5, z, vx: 5.5, vz: -22, vy: 1 }, null, 14));
@@ -133,14 +134,25 @@ try {
   const rails = course.rails.filter((r) => r.merlon && r.length > 30);
   for (const r of [rails[2], rails[5], rails[Math.min(rails.length - 1, 12)]].filter(Boolean)) {
     const z = r.maxZ - 6;
-    const init = { x: WALL_X + 0.55, y: base(z) + MERLON_H + 0.4, z, vz: -18, vy: -0.5 };
-    results.push(run(`rail grind from z=${z.toFixed(0)} (rail ${r.id}, ${r.length.toFixed(0)} m), balanced, no exit`, init, (s, inp) => { inp.steer = balance(s); }, 12));
+    const init = { x: WALL_X + (BAY.merlonX[0] + BAY.merlonX[1]) / 2, y: base(z) + MERLON_H + 0.4, z, vz: -18, vy: -0.5 };
+    results.push(run(`rail grind from z=${z.toFixed(0)} (rail ${r.id}, ${r.length.toFixed(0)} m), rolled straight, no exit`, init, null, 12));
+    results.push(run(`rail grind from z=${z.toFixed(0)}, fishtailed, no exit`, init, (s, inp, t) => { inp.steer = fishtail(s, t); }, 12));
+    let held = false;
     results.push(run(`rail grind from z=${z.toFixed(0)}, end pop steering to the walk`, init, (s, inp) => {
       const left = s.rail ? (s.railDir > 0 ? s.rail.length - s.railS : s.railS) : 99;
-      inp.steer = s.mode === 'grind' && left < 6 ? -1 : balance(s);
-      inp.light = s.mode === 'grind' && left < 1.6 ? 1 : 0;
-      if (inp.light) s.lightBuffer = 0.1;
+      inp.steer = s.mode === 'grind' && left < 6 ? -1 : 0;
+      // Space pressed with 3 m to go, let go at 1.6 m: the pop
+      const want = s.mode === 'grind' && left < 3 && left >= 1.6;
+      inp.lightPressed = want && !held; inp.light = want; held = want;
     }, 12));
+    // wash-offs: thrown full one way from a few points down the rail, held pegged
+    for (const side of [1, -1]) for (const d of [8, 20, 34]) {
+      if (d > r.length - 8) continue;
+      const zw = r.maxZ - d;
+      // (held from the latch on, through the drop and the landing: the whip carried into the slide)
+      let on = false;
+      results.push(run(`rail wash-off ${side > 0 ? 'toward the walk' : 'toward the meadow'} from z=${zw.toFixed(0)} (rail ${r.id})`, { ...init, z: zw, y: base(zw) + MERLON_H + 0.4 }, (s, inp) => { on = on || s.mode === 'grind'; inp.steer = on && s.mode !== 'ground' ? side : 0; }, 6));
+    }
   }
   for (const r of results) {
     console.log(`${r.bail ? 'BAIL(' + r.bail + ')' : 'ok  '} ${r.label}${r.laterBail ? ` [later: ${r.laterBail}]` : ''}: wall ${r.wallDist} m, grind ${r.grindDist} m, watch turrets passed ${r.watchPassed}, min stone gap ${r.minStoneGap} m${r.minAt ? ` (${r.minAt.asset} z=${r.minAt.z} h=${r.minAt.h} ${r.minAt.mode})` : ''}, large-turret collider gap after leaving ${r.minTurretCollider ?? 'n/a'} m, max lateral jolt on the face ${r.maxJoltCm} cm/tick²`);

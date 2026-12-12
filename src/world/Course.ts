@@ -4,7 +4,7 @@ import { Heightfield, type SurfaceSample } from './Heightfield';
 import {
   type Collider, type Deck, type Gate, type Placement, type Rail, type Ring, type Updraft,
   type WallSpan, type Zone, type CameraHint, type ShadowCaster, type NamedGap, type JumpInfo, type WallBay,
-  type RockPiece, WALL_X, WALKWAY_H, MERLON_H, BAY, CLIFF_KIT,
+  type RockPiece, COPING_WIDTH, WALL_X, WALKWAY_H, MERLON_H, BAY, CLIFF_KIT,
 } from './types';
 import type { TrackSpine, SeatReport } from './spline';
 import { WALL } from '../config/tuning';
@@ -551,37 +551,62 @@ export class Course {
     return out;
   }
 
-  /** Nearest rail point to p within maxDist (3D). */
-  nearestRail(x: number, y: number, z: number, maxDist: number, out: RailHit): boolean {
-    const rs = Course.get(this.railB, z);
-    if (!rs) return false;
-    let best = maxDist;
-    let found = false;
-    for (let i = 0; i < rs.length; i++) {
-      const r = rs[i];
-      if (x < r.minX - maxDist || x > r.maxX + maxDist || z < r.minZ - maxDist || z > r.maxZ + maxDist) continue;
-      if (y > r.maxY + maxDist + 2) continue;
-      const p = r.pts;
-      for (let k = 0; k < p.length / 3 - 1; k++) {
-        const ax = p[k * 3], ay = p[k * 3 + 1], az = p[k * 3 + 2];
-        const bx = p[k * 3 + 3], by = p[k * 3 + 4], bz = p[k * 3 + 5];
-        const ex = bx - ax, ey = by - ay, ez = bz - az;
-        const el2 = ex * ex + ey * ey + ez * ez;
-        let t = ((x - ax) * ex + (y - ay) * ey + (z - az) * ez) / el2;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        const qx = ax + ex * t, qy = ay + ey * t, qz = az + ez * t;
-        const d = Math.sqrt((x - qx) ** 2 + (y - qy) ** 2 + (z - qz) ** 2);
-        if (d < best) {
-          best = d;
-          found = true;
-          const el = Math.sqrt(el2);
-          out.rail = r; out.seg = k; out.s = r.cum[k] + t * el; out.dist = d;
-          out.px = qx; out.py = qy; out.pz = qz;
-          out.tx = ex / el; out.ty = ey / el; out.tz = ez / el;
-        }
+  /** Nearest point of one rail to p, if it is closer than maxDist (3D): written to `out`. */
+  nearestOnRail(r: Rail, x: number, y: number, z: number, maxDist: number, out: RailHit): boolean {
+    if (x < r.minX - maxDist || x > r.maxX + maxDist || z < r.minZ - maxDist || z > r.maxZ + maxDist) return false;
+    if (y > r.maxY + maxDist + 2) return false;
+    let best = maxDist, found = false;
+    const p = r.pts;
+    for (let k = 0; k < p.length / 3 - 1; k++) {
+      const ax = p[k * 3], ay = p[k * 3 + 1], az = p[k * 3 + 2];
+      const bx = p[k * 3 + 3], by = p[k * 3 + 4], bz = p[k * 3 + 5];
+      const ex = bx - ax, ey = by - ay, ez = bz - az;
+      const el2 = ex * ex + ey * ey + ez * ez;
+      let t = ((x - ax) * ex + (y - ay) * ey + (z - az) * ez) / el2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = ax + ex * t, qy = ay + ey * t, qz = az + ez * t;
+      const d = Math.sqrt((x - qx) ** 2 + (y - qy) ** 2 + (z - qz) ** 2);
+      if (d < best) {
+        best = d;
+        found = true;
+        const el = Math.sqrt(el2);
+        out.rail = r; out.seg = k; out.s = r.cum[k] + t * el; out.dist = d;
+        out.px = qx; out.py = qy; out.pz = qz;
+        out.tx = ex / el; out.ty = ey / el; out.tz = ez / el;
       }
     }
     return found;
+  }
+
+  /** Rails whose bucket covers z (the transfer's search: a parallel rail is never far). */
+  railsNear(z: number): readonly Rail[] {
+    return Course.get(this.railB, z) ?? NO_RAILS;
+  }
+
+  /**
+   * A stone top the tyres are just over (a cairn, a parapet's coping): the footprint grown by
+   * `margin`, the tyres between `below` under its top and `reach` over it. Stones in `skip` (already
+   * tapped this flight) are passed over. Returns the stone and its top under the tyres, or null.
+   */
+  stoneTop(x: number, y: number, z: number, margin: number, below: number, reach: number, skip: ReadonlySet<Collider>, out: { c: Collider | null; top: number }) {
+    out.c = null; out.top = -Infinity;
+    const cs = Course.get(this.colB, z);
+    if (!cs) return out;
+    let best = Infinity;
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (c.kind !== 'box' || (c.name !== 'cairn' && c.name !== 'parapet') || skip.has(c)) continue;
+      const dx = x - c.x, dz = z - c.z;
+      const lx = dx * c.cos - dz * c.sin;
+      const lz = dx * c.sin + dz * c.cos;
+      if (Math.abs(lx) > c.halfX + margin || Math.abs(lz) > c.halfZ + margin) continue;
+      // (a sloped parapet's coping rises along it: the top under the tyres, held at its ends)
+      const top = c.y1 - (c.shear ? c.shear * Math.max(-c.halfZ, Math.min(c.halfZ, lz)) : 0);
+      const dy = y - top;
+      if (dy < -below || dy > reach) continue;
+      if (Math.abs(dy) < best) { best = Math.abs(dy); out.c = c; out.top = top; }
+    }
+    return out;
   }
 
   /** Point + tangent at arc length s along a rail. */
@@ -623,8 +648,9 @@ export class Course {
 }
 
 const scratchHit: GroundHit = { h: 0, nx: 0, ny: 1, nz: 0, stone: false, deck: null, walkway: false };
+const NO_RAILS: readonly Rail[] = [];
 
-export function makeRail(id: number, name: string, pts: number[], merlon = false): Rail {
+export function makeRail(id: number, name: string, pts: number[], merlon = false, halfWidth = COPING_WIDTH / 2, deck = false): Rail {
   const n = pts.length / 3;
   const cum = new Float32Array(n);
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxY = -Infinity;
@@ -637,5 +663,5 @@ export function makeRail(id: number, name: string, pts: number[], merlon = false
       cum[i] = cum[i - 1] + Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
   }
-  return { id, name, pts: new Float32Array(pts), cum, length: cum[n - 1], merlon, minX, maxX, minZ, maxZ, maxY };
+  return { id, name, halfWidth, pts: new Float32Array(pts), cum, length: cum[n - 1], merlon, deck, minX, maxX, minZ, maxZ, maxY };
 }

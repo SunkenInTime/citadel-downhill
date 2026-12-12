@@ -16,10 +16,10 @@ The game is written in TypeScript on Three.js (`three/webgpu` with TSL node mate
 |---|---|---|
 | Pedal (in the air: nose down) | `W` / `↑` | RT |
 | Brake (in the air: nose up) | `S` / `↓` | LT |
-| Steer and carve (on a rail: balance) | `A` `D` / `←` `→` | Left stick |
+| Steer and carve (on a rail: carve across and slide) | `A` `D` / `←` `→` | Left stick |
 | Power-slide (let go of brake to boost) | `S` + `A`/`D` | LT + left stick |
 | Hop (tap pops, hold preloads) | `Space` | A, or pull the right stick down and flick it up |
-| Crouch and pump, tuck on a rail | `Shift` | LB or B, or hold the right stick down |
+| Crouch and pump | `Shift` | LB or B, or hold the right stick down |
 | Bike trick (+ direction: barspin, tailwhip, tabletop) | `E` | X |
 | Spin or flip (+ direction: 360, backflip, frontflip) | `F` | Y |
 | Restart | `R` | View |
@@ -29,7 +29,7 @@ The game is written in TypeScript on Three.js (`three/webgpu` with TSL node mate
 | Controls card | `Tab` | |
 | Pause | `Esc` | Menu |
 
-Grinding is a balance game. Land on a rampart parapet and the bike starts to wander. Push against the lean with steer to stay on, and the HUD shows a balance pip. `E` on a rail is a smith grind and `F` switches sides. Hop at the rail's end for an end pop.
+Rails are stone slides on a coping as wide as the stone. Land on a parapet where your tyres actually meet it (there is no magnet) and the bike rolls on fast and straight, wherever across the top it came down. `A`/`D` throw the rear sideways into a slide, the same keys that drift on the ground and whip in the air, while the front tyre carves across the stone toward that side. Let go and it snaps back square for a speed boost, or swap keys quickly to fishtail and weave inside the coping. Hold one side and the bike rides off that edge and lands crooked into a whip slide. `W` pedals, `S` brakes and the trick button holds a manual, as on the grass. `Space` hops off the rail and back onto it, or off the end as an end pop; `Space` or the spin button with `A`/`D` hops across to a twin wall. Hold `S` in the air to stay off a rail.
 
 Connect a controller and a live Xbox-style pad visualizer appears above the score, showing your sticks, triggers and buttons.
 
