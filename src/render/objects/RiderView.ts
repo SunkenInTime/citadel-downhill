@@ -13,10 +13,10 @@
 // follows it in stages through second-order springs. Eyes, shoulders and bars go first, the bike
 // rolls over after them with its own inertia, the hips and the outside pedal arrive last, and the
 // rider goes light across the top and settles into the new side.
-// On a rail the bike tips with the sim's balance and the rider counter-balances it: chest and
-// hips thrown the other way, the high-side elbow and knee out. A Smith pivots the frame on its
-// rear tyre so the front wheel hangs off the coping and dips; a Feeble pivots on the front and
-// hangs the rear. The tyres (and the crank, kicked over) throw sparks back off the stone.
+// On a rail the bike is low and square over the coping, knocking over every stone joint. Thrown
+// into a stone slide (the sim's railYaw) the rear swings out about the front tyre like a
+// power-slide and the rider sinks into the drift's stance with it; only a slide scrapes, so only a
+// slide throws sparks (a bright burst on the snap); rolled straight the tyres lift a little dust.
 import {
   Group, Object3D, Mesh, SkinnedMesh, Vector3, Quaternion, Matrix4, CircleGeometry, MeshBasicNodeMaterial, DoubleSide, Euler,
   type Material, type Texture,
@@ -119,29 +119,20 @@ const RAIL = {
   hipOut: 0.13,
   /** Stance: hips down and back, chest forward, knees bent. */
   crouch: [0.055, 0.03, 0.17] as const,
-  /** High-side elbow and knee out with the balance, the low side tucked. */
-  elbowHigh: 0.6,
-  elbowLow: 0.1,
-  kneeHigh: 0.36,
-  kneeLow: 0.05,
-  /** Shoulders turned against the balance, and the chest held to the line while the frame is kicked across it (share of the kick). */
-  twist: 0.2,
-  square: 0.6,
-  /** The wheel hung off the coping drops: the nose dips into a Smith, the tail into a Feeble (rad). */
-  dip: 0.13,
-  /** Rail switch: hop height, the frame's flick and nose-up (rad), the bars' tap. */
-  hop: 0.24,
-  flick: 0.3,
-  hopPitch: 0.1,
-  barTap: 1.0,
-  /** Stone joints: the bike knocks over each one (m, rad) under hips the legs hold still. */
-  knock: 0.011,
-  knockPitch: 0.012,
-  /** Sparks per second at rest and per m/s, and what the Smith, the tuck and the lock multiply them by. */
-  sparks: [14, 1.5] as const,
-  sparkSmith: 2.3,
-  sparkTuck: 2.4,
-  sparkLock: 0.3,
+  /** The slide's stance (the drift's own) is full by this railYaw (rad). */
+  slideFull: 30 * (Math.PI / 180),
+  /** Swung out past the coping's edge the rear wheel drops: the frame noses up about the front tyre this far (rad) at `GRIND.yawMax`. */
+  dip: 0.08,
+  /** Stone joints: the bike knocks over each one (m, rad) under hips the legs hold still, a third harder across the stone in a slide. */
+  knock: 0.03,
+  knockPitch: 0.03,
+  knockSlide: 0.35,
+  /** Only a slide scrapes: sparks from `sparkFrom` rad of railYaw, per second per m/s at full slide, and the snap's burst. */
+  sparkFrom: 10 * (Math.PI / 180),
+  sparks: 2.6,
+  snapBurst: 34,
+  /** Rolled straight, rubber on stone: a little dust per second per m/s. */
+  dust: 0.5,
 };
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** |x| with its corner rounded off over `e` (and still 1 at 1): a signed blend built on it has no kink through zero. */
@@ -231,11 +222,12 @@ export class RiderView {
   private posed = false;
   /** Paused live frames (dt 0) keep the springs and every smoothed value where they are, instead of snapping them to their targets as a posed still does. Verification captures set this. */
   hold = false;
-  /** Rail: smoothed 0..1 on it, stone joints passed (fractional), sparks owed, and whether the last frame was mid-hop. */
+  /** Rail: smoothed 0..1 on it, stone joints passed (fractional), sparks and dust owed, and the snap's flash last frame. */
   private grindK = 0;
   private joint = 0;
   private sparkAcc = 0;
-  private hopWas = false;
+  private dustAcc = 0;
+  private snapWas = 0;
   /** Shoulder-to-grip length of a straight arm (m), from the rig. */
   private armLen = 0.63;
   /** Where the axles are along the bike (m, + = back from the bike's origin), from the rig. */
@@ -245,8 +237,8 @@ export class RiderView {
     bikeRoll: 0, hipRoll: 0, chestRoll: 0, chestPitch: 0, headRoll: 0, armL: 0, armR: 0, hipX: 0, hipY: 0, hipZ: 0, handGap: 0,
     /** The staged signals themselves (rad, + = right): eyes, shoulders, bars, the bike's roll, the hips; and the knees' opening L / R. */
     look: 0, shoulder: 0, twist: 0, bars: 0, roll: 0, hip: 0, kneeL: 0, kneeR: 0, elbowL: 0, elbowR: 0, light: 0,
-    /** Rail: the frame's yaw across the coping (rad, + = nose right), the hop (m), sparks thrown this frame. */
-    railYaw: 0, railHop: 0, sparks: 0,
+    /** Rail: the stone slide's yaw across the coping (rad, + = nose right), sparks thrown this frame. */
+    railYaw: 0, sparks: 0,
   };
 
   constructor(gltf: GLTF | undefined, dyn: SunMap) {
@@ -576,38 +568,34 @@ export class RiderView {
     const kick = s.wallKick > 0 ? Math.sin(Math.PI * Math.min(1, (1 - s.wallKick) * 1.1)) : 0;
     const rot = Math.max(Math.abs(s.trickPitch), Math.abs(s.trickYaw), Math.abs(s.trickRoll) * 0.7);
 
-    // ---- rail. A Smith (kick > 0) turns the frame nose-right about its rear tyre, which stays on
-    // the coping: the front wheel swings off the stone and dips, and the crank comes down on the
-    // edge. A Feeble (kick < 0) is the same turn about the front tyre: the rear hangs off the
-    // other side and drops. The rail switch is a hop: up, the frame flicked round, down on the
-    // other wheel. And the bike knocks over every stone joint.
-    const cross = s.grindKick;
-    const hop = s.grindHop, flick = s.grindWhip;
-    const kickYaw = Math.abs(cross) * GRIND.smithYaw, kickZ = cross >= 0 ? this.axle.rear : this.axle.front;
-    const dip = Math.abs(cross) * RAIL.dip;
-    const railYaw = kickYaw + flick * RAIL.flick;
+    // ---- rail: the stone slide (the sim's railYaw, + nose right like the slip angle) and the knock
+    // over every stone joint, harder across the stone in a slide
+    const railYaw = s.railYaw;
+    const railSlide = grind * Math.min(1, Math.abs(railYaw) / RAIL.slideFull);
     if (dt > 0) this.joint += (speed * dt) / GRIND.jointPitch;
     const knockT = this.joint - Math.floor(this.joint);
     // (a knock: sharp up, eased down)
-    const knock = grind * (1 - hop) * Math.exp(-knockT * 5) * Math.sin(Math.min(1, knockT * 6) * Math.PI);
+    const knock = grind * (1 + RAIL.knockSlide * railSlide) * Math.exp(-knockT * 5) * Math.sin(Math.min(1, knockT * 6) * Math.PI);
 
     // power-slide: the body yaws off the travel direction by the slip angle about a point just ahead
     // of the bottom bracket, so the rear wheel swings out to the outside of the turn while the front
-    // stays on the line. On the rampart the bike is also carried sideways onto the stone itself.
-    const slip = s.heading - s.driftAngle + s.wallYaw;
-    const yaw = slip - railYaw;
-    const pf = DRIFT.pivotFwd;
-    // (the kick's pivot wheel stays where it was: on the rail's line, at the rail's height)
+    // stays on the line. On the coping the pivot is the front tyre itself, still on the stone. On the
+    // rampart the bike is also carried sideways onto the stone itself.
+    const slip = s.heading - s.driftAngle - railYaw + s.wallYaw;
+    const yaw = slip;
+    const pf = mix(DRIFT.pivotFwd, -this.axle.front, grind);
+    // (the rear swung off the stone drops a little, the front tyre held on it)
+    const dip = grind * RAIL.dip * Math.min(1, Math.abs(railYaw) / GRIND.yawMax);
     r.position.set(
-      s.x - pf * Math.sin(s.heading) + pf * Math.sin(slip) + s.wallFace + kickZ * (Math.sin(slip) - Math.sin(slip - kickYaw)),
-      s.y + hop * RAIL.hop + knock * RAIL.knock - Math.abs(kickZ) * Math.sin(dip),
-      s.z - pf * Math.cos(s.heading) + pf * Math.cos(slip) + kickZ * (Math.cos(slip) - Math.cos(slip - kickYaw)),
+      s.x - pf * Math.sin(s.heading) + pf * Math.sin(slip) + s.wallFace,
+      s.y + knock * RAIL.knock + this.axle.front * Math.sin(dip),
+      s.z - pf * Math.cos(s.heading) + pf * Math.cos(slip),
     );
     // Roll about the tyres' contact line. Leaning into a turn tips the top of the bike toward the
     // inside; on the wall the tyres are on the stone (+X) and the rider is out over the meadow, so
     // the bank turns the other way: WALL.bank from upright, a little short of square to the face.
     r.rotation.set(
-      s.pitch * (0.85 + 0.15 * wall) - cross * RAIL.dip + flick * RAIL.hopPitch + (knockT < 0.5 ? knock : -knock) * RAIL.knockPitch,
+      s.pitch * (0.85 + 0.15 * wall) + dip + (knockT < 0.5 ? knock : -knock) * RAIL.knockPitch,
       yaw,
       -carve + bank * WALL.bank * (1 - 0.14 * float),
     );
@@ -630,18 +618,17 @@ export class RiderView {
     for (const d of this.discs) d.visible = this.spokeAlpha.value > 0.002;
     const last = this.last;
     last.look = lookLean; last.shoulder = shoulder; last.bars = bars; last.roll = roll; last.hip = hip; last.light = light - settle;
-    last.railYaw = railYaw; last.railHop = hop * RAIL.hop; last.sparks = 0;
+    last.railYaw = railYaw; last.sparks = 0;
     // the shoulders turn with the bars, and a touch ahead of them with the hands at low speed
     const groundK = (1 - this.airK) * (1 - wall) * (1 - this.driftK) * (1 - grind);
     const twistBars = springTo(this.twistS, (s.steerAngle * BODY.barTwist - s.steer * BODY.steerTwist * (1 - fast)) * groundK, MOTION.twist[0], MOTION.twist[1], dt, hold);
     last.twist = twistBars;
     // through a corner the inside knee opens toward the turn and the outside one tucks to the
     // frame, the outside elbow lifts and the inside arm pushes the bike down into it. The knees
-    // go with the hips, the arms with the shoulders; on a rail both go to the high side.
+    // go with the hips, the arms with the shoulders.
     const kneeBy = sat(hip / 0.55) * groundK, armBy = sat(shoulder / 0.55) * groundK;
-    const gb = s.grindBal * grind;
-    const kneeOpen = (sg: number) => sided(sg * kneeBy, 0.34, -0.07) + sided(-sg * gb, RAIL.kneeHigh, RAIL.kneeLow);
-    const elbowOpen = (sg: number) => sided(sg * armBy, -0.1, 0.3) + sided(-sg * gb, RAIL.elbowHigh, RAIL.elbowLow);
+    const kneeOpen = (sg: number) => sided(sg * kneeBy, 0.34, -0.07);
+    const elbowOpen = (sg: number) => sided(sg * armBy, -0.1, 0.3);
     last.kneeL = kneeOpen(-1); last.kneeR = kneeOpen(1); last.elbowL = elbowOpen(-1); last.elbowR = elbowOpen(1);
     if (!this.ok) { r.updateMatrixWorld(true); return; }
     this.reset();
@@ -663,9 +650,9 @@ export class RiderView {
     // steering (the sim's bars: path curvature, the shown steer command and the counter-steer flick)
     // + barspin / x-up; in a slide the fork counter-steers back toward the travel direction (a
     // positive turn about the steer axis points the front wheel left, toward +heading)
-    const counter = s.driftAngle * DRIFT.forkFollow;
-    // (and tap round and back through a rail switch)
-    if (n.ForkGroup) n.ForkGroup.quaternion.multiply(q1.setFromAxisAngle(STEER_AXIS, bars + s.trickFork + counter - whip * 0.3 + hop * RAIL.barTap));
+    // (on the coping too: the front wheel is pointed down the rail while the rear swings out)
+    const counter = (s.driftAngle + railYaw) * DRIFT.forkFollow;
+    if (n.ForkGroup) n.ForkGroup.quaternion.multiply(q1.setFromAxisAngle(STEER_AXIS, bars + s.trickFork + counter - whip * 0.3));
     // tailwhip: frame spins about the head tube (approximate about vertical through the fork)
     if (n.FrameGroup && Math.abs(s.trickFrame) > 1e-3) {
       const pivot = v1.set(0, 0.6, -0.35);
@@ -681,8 +668,9 @@ export class RiderView {
     const stand = (1 - this.pedK) * (1 - this.manK); // coasting
     const air = this.airK * (1 - wall);
     const curl = s.trickCurl;
-    const slide = this.driftK;
-    const inside = Math.sign(s.driftAngle) || 1; // + = sliding through a right-hander
+    // (a stone slide takes the drift's stance with it, as deep as it is thrown)
+    const slide = Math.max(this.driftK, railSlide);
+    const inside = Math.sign(s.driftAngle + railYaw) || 1; // + = sliding through a right-hander
     const brake = this.brakeK * (1 - slide);
     const chute = this.chuteK * (1 - this.manK);
     // how athletic the neutral stance is: sat up tall at a standstill, the attack position at speed
@@ -720,7 +708,7 @@ export class RiderView {
     py -= 0.07 * curl; pz += 0.03 * curl; torsoPitch -= 0.25 * curl;
     // slide: weight back and low, shoulders squared to the line
     py -= 0.03 * slide; pz += 0.05 * slide; px -= 0.03 * inside * slide; torsoPitch -= 0.06 * slide;
-    torsoYaw += s.driftAngle * 0.3;
+    torsoYaw += (s.driftAngle + railYaw) * 0.3;
     // manual: hips behind the saddle, arms long
     py -= 0.03 * this.manK; pz += 0.2 * this.manK; torsoPitch += 0.2 * this.manK;
     // hard on the brakes: hips off the back of the saddle and low, heels down, arms long; the chest
@@ -750,13 +738,9 @@ export class RiderView {
     // outside shoulder comes forward and down into the turn
     const ground = (1 - this.airK) * (1 - wall) * (1 - slide) * (1 - grind);
     twist += twistBars;
-    // rail: low over the bike, knees bent; the chest held to the line while the frame is kicked
-    // across it, the shoulders turned against the balance
-    py -= RAIL.crouch[0] * grind * (1 - 0.6 * tuck); pz += RAIL.crouch[1] * grind; torsoPitch -= RAIL.crouch[2] * grind * (1 - 0.5 * tuck);
-    torsoYaw += railYaw * RAIL.square * grind;
-    twist -= gb * RAIL.twist;
-    // the hop of a rail switch: the bike comes up under the rider, who stretches out of it on the way down
-    py -= 0.05 * hop * grind; torsoPitch += 0.07 * flick * grind;
+    // rail: low over the bike, knees bent (rolling straight; the slide's stance above takes over as it is thrown)
+    const square = grind * (1 - railSlide);
+    py -= RAIL.crouch[0] * square * (1 - 0.6 * tuck); pz += RAIL.crouch[1] * square; torsoPitch -= RAIL.crouch[2] * square * (1 - 0.5 * tuck);
     // air whip: the bike is thrown out sideways, the shoulders stay with the line
     torsoYaw += whip * PHYS.whipYaw * (1 - scrubK) * 0.55;
     hipRoll += whip * PHYS.whipRoll * 0.5;
@@ -903,43 +887,34 @@ export class RiderView {
     if (n.RiderRoot) { last.hipX = px; last.hipY = py; last.hipZ = pz; }
 
     const fx = Particles.active;
-    // ---- the rail: sparks thrown back off the stone from where the bike is on it. Riding it
-    // square, a thin stream off both tyres; kicked over for a Smith / Feeble the crank is down on
-    // the coping and throws a heavy fan off the side it hangs over; the tuck loads the tyres and
-    // showers them. Nothing in the air of a rail switch, and a burst where the bike comes back down.
+    // ---- the rail. Only a slide scrapes: the rear tyre dragged across the coping throws sparks
+    // back and out to the side it swings to, more the deeper and faster it goes, and a bright
+    // burst as it snaps back square. Rolled straight, rubber on stone lifts a little dust.
     if (fx && dt > 0 && s.grind > 0.5 && n.RearWheel && n.FrontWheel) {
-      const inHop = hop > 0.12;
-      const smith = Math.abs(cross);
-      this.sparkAcc += inHop ? 0 : dt * (RAIL.sparks[0] + RAIL.sparks[1] * speed) * (1 + (RAIL.sparkSmith - 1) * smith) * (1 + (RAIL.sparkTuck - 1) * tuck) * (1 + RAIL.sparkLock * s.grindLock);
-      if (this.hopWas && !inHop) this.sparkAcc += 26;
-      this.hopWas = inHop;
-      const count = Math.floor(this.sparkAcc);
-      this.sparkAcc -= count;
+      const scrape = Math.max(0, Math.abs(railYaw) - RAIL.sparkFrom) / (GRIND.yawMax - RAIL.sparkFrom);
+      this.sparkAcc += dt * RAIL.sparks * speed * Math.min(1, scrape);
+      if (s.railSnap > this.snapWas + 0.3) this.sparkAcc += RAIL.snapBurst;
+      this.dustAcc += dt * RAIL.dust * speed * (1 - Math.min(1, scrape));
+      const count = Math.floor(this.sparkAcc), dusts = Math.floor(this.dustAcc);
+      this.sparkAcc -= count; this.dustAcc -= dusts;
+      const fwx = -Math.sin(s.heading), fwz = -Math.cos(s.heading), rx = -fwz, rz = fwx;
+      const down = v8.set(0, -0.345, 0).applyQuaternion(bikeQ);
+      const rear = n.RearWheel.getWorldPosition(v7).add(down);
       if (count > 0) {
         last.sparks = count;
-        // along the rail (the sim's heading), not along the kicked frame: the stream trails the line
-        const fwx = -Math.sin(s.heading), fwz = -Math.cos(s.heading), rx = -fwz, rz = fwx;
-        const down = v8.set(0, -0.345, 0).applyQuaternion(bikeQ);
-        const rear = n.RearWheel.getWorldPosition(v7).add(down);
-        const front = n.FrontWheel.getWorldPosition(v9).add(down);
-        // thrown back at a share of the bike's speed and out to the side the bike is tipping off
-        // (kicked over: the side the crank hangs to, right in a Smith, left in a Feeble), fanning up
-        const side = smith > 0.2 ? Math.sign(cross) : Math.sign(s.grindBal) || 1;
-        const along = speed * 0.42, out = 1.6 + 2.2 * Math.max(smith, tuck), up = 1.5 + 1.6 * Math.max(smith, tuck);
-        const hot = s.grindLock > 1.2 || smith > 0.5;
+        // the rear swings out to the left in a slide to the right (nose right, + railYaw)
+        const side = -Math.sign(railYaw) || 1;
+        const hot = s.railSnap > 0.5 || scrape > 0.7;
+        const along = speed * 0.4, out = 1.4 + 2.6 * scrape, up = 1.3 + 1.4 * scrape;
         for (let i = 0; i < count; i++) {
-          const pick = Math.random();
-          // (kicked over, most of them come off the crank between the wheels, the rest off the
-          // tyre still on the stone)
-          const on = cross >= 0 ? rear : front;
-          const at = smith > 0.2 ? (pick < 0.6 ? v10.copy(rear).lerp(front, 0.44 + Math.random() * 0.1) : on) : pick < 0.8 ? rear : front;
-          fx.spray(hot && Math.random() < 0.75 ? 'ember' : 'spark', at.x, at.y + 0.01, at.z, 1,
-            fwx * along + rx * side * out, up, fwz * along + rz * side * out, 1.1 + 1.2 * Math.max(smith, tuck), 0.025);
+          fx.spray(hot && Math.random() < 0.6 ? 'ember' : 'spark', rear.x, rear.y + 0.01, rear.z, 1,
+            fwx * along + rx * side * out, up, fwz * along + rz * side * out, 1.1 + 1.3 * scrape, 0.025);
         }
-        if (Math.random() < 0.25 + 0.5 * smith) fx.spray('dust', rear.x, rear.y, rear.z, 1, fwx * along * 0.5, 0.5, fwz * along * 0.5, 0.6, 0.05);
-        if (Math.random() < 0.06 + 0.2 * smith) fx.spray('chip', rear.x, rear.y, rear.z, 1, fwx * along * 0.6 + rx * side, 1.6, fwz * along * 0.6 + rz * side, 1.2, 0.03);
+        if (Math.random() < 0.3 + 0.4 * scrape) fx.spray('chip', rear.x, rear.y, rear.z, 1, fwx * along * 0.6 + rx * side, 1.6, fwz * along * 0.6 + rz * side, 1.2, 0.03);
       }
-    } else if (s.grind < 0.5) { this.sparkAcc = 0; this.hopWas = false; }
+      if (dusts > 0) fx.spray('dust', rear.x, rear.y, rear.z, dusts, fwx * speed * 0.2, 0.4, fwz * speed * 0.2, 0.5, 0.05);
+      this.snapWas = s.railSnap;
+    } else if (s.grind < 0.5) { this.sparkAcc = 0; this.dustAcc = 0; this.snapWas = 0; }
 
     // ---- the tyres on the masonry: stone dust streaming off the rear, a lighter veil off the
     // front, and now and then a spark where a knob catches a joint

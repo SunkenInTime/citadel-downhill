@@ -723,7 +723,7 @@ export function drystoneWall(ctx: LevelCtx, z0: number, o: { len: number; offset
 /**
  * Twin walls: two drystone walls `gap` m apart (2.6-3.2, centre to centre) side by side for `len`
  * m (60-110), on one shared bed, the second staggered `stagger` m down-course (negative: the left
- * one is). Ride one, F across to the other (sim/step railTransfer), and back.
+ * one is). Ride one, Space + A / D across to the other (sim/step railTransfer), and back.
  */
 export function parallelRails(ctx: LevelCtx, z0: number, o: { len: number; offset: number; gap?: number; stagger?: number; name?: string }): ModuleSpan {
   const lead = 12;

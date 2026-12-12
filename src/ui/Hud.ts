@@ -32,12 +32,12 @@ const caps = (list: Cap[]) => list.map(cap).join('');
 // buttons, no pointer lock, or J / K). E / F still work, unlisted.
 const CONTROLS: { k: Cap[]; p: Cap[]; what: string; sub?: string }[] = [
   { k: ['k:W', '/', 'k:S'], p: ['t:RT', '/', 't:LT'], what: 'pedal / brake', sub: 'air · tilt nose down / up' },
-  { k: ['k:A', 'k:D'], p: ['t:LS', 't:RS'], what: 'steer, carve & whip', sub: 'rail · balance · air · hold to whip, land crooked to slide' },
-  { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], what: 'power-slide', sub: 'let go of S for a boost' },
-  { k: ['k:Space'], p: ['p:A'], what: 'hop & tyre tap', sub: 'tap pops · hold charges · tap over a stone mid-air to bounce' },
-  { k: ['k:Shift'], p: ['t:LB'], what: 'crouch, pump & scrub', sub: 'pump: hold going down bumps, let go going up<br>hold + A/D over a lip to scrub low · dive in air · tuck on rails' },
-  { k: ['k:LMB', '/', 'k:J'], p: ['p:X'], what: 'bike trick & smith', sub: 'air + A/D barspin · W tailwhip · S tabletop · alone x-up<br>rail: smith / feeble · ground: manual' },
-  { k: ['k:RMB', '/', 'k:K'], p: ['p:Y'], what: 'spin, flip & transfer', sub: 'air + A/D tap 180 revert, hold 360+ · S backflip · W frontflip<br>twin rails: hop across · solo rail: switch' },
+  { k: ['k:A', 'k:D'], p: ['t:LS', 't:RS'], what: 'steer, carve & whip', sub: 'steer & carve · air whip · rail slide (let go to snap boost)<br>hold a whip to land crooked into a slide' },
+  { k: ['k:S', '+', 'k:A/D'], p: ['t:LT', '+', 't:LS'], what: 'power-slide', sub: 'let go of S for a boost · S in the air: refuse a rail' },
+  { k: ['k:Space'], p: ['p:A'], what: 'hop & tyre tap', sub: 'hop · tap over stone to bounce · rail + A/D: transfer across twin walls<br>tap pops · hold charges' },
+  { k: ['k:Shift'], p: ['t:LB'], what: 'crouch, pump & scrub', sub: 'pump: hold going down bumps, let go going up<br>hold + A/D over a lip to scrub low · dive in air' },
+  { k: ['k:LMB', '/', 'k:J'], p: ['p:X'], what: 'bike trick', sub: 'air + A/D barspin · W tailwhip · S tabletop · alone x-up<br>ground: manual' },
+  { k: ['k:RMB', '/', 'k:K'], p: ['p:Y'], what: 'spin & flip', sub: 'air + A/D tap 180 revert, hold 360+ · S backflip · W frontflip' },
 ];
 const UTILITY: [Cap, string][] = [['k:C', 'camera'], ['k:R', 'restart'], ['k:H', 'hide hud'], ['k:Tab', 'controls']];
 
@@ -57,19 +57,15 @@ const PROMPT_CUE: Record<string, string> = { 'hold w to pedal': 'pedal', 'hold s
 /** Seconds the run-start strip stays up at the least, and how long the rider must be moving. */
 const KEYS_MIN = 7;
 
-/** What a rail is for: shown under the balance line on the first few grinds. */
+/** What a rail is for: shown under the rail chip on the first few grinds. */
 const RAIL_HINT: Record<'k' | 'p', [Cap[], string][]> = {
-  k: [[['k:A', 'k:D'], 'balance'], [['k:LMB'], 'smith'], [['k:Shift'], 'tuck'], [['k:RMB'], 'transfer'], [['k:Space'], 'pop']],
-  p: [[['t:LS'], 'balance'], [['p:X'], 'smith'], [['t:LB'], 'tuck'], [['p:Y'], 'transfer'], [['p:A'], 'pop']],
+  k: [[['k:A', 'k:D'], 'slide'], [['k:Space'], 'hop']],
+  p: [[['t:LS'], 'slide'], [['p:A'], 'hop']],
 };
 /** The first jumps' air hint: the two trick buttons, and that a direction picks the trick. */
 const AIR_HINT: Record<'k' | 'p', [Cap, Cap]> = { k: ['k:LMB', 'k:RMB'], p: ['p:X', 'p:Y'] };
 /** Grinds the hint is shown for. */
 const RAIL_HINT_GRINDS = 3;
-/** The stance on the rail, by RideFrame.grindMove. */
-const GRIND_NAMES = ['50-50 GRIND', 'SMITH GRIND', 'FEEBLE GRIND', 'TUCK GRIND', 'RAIL SWITCH'];
-/** Past this the balance is close to gone: the pip warms to crimson. */
-const BALANCE_EDGE = 0.7;
 
 // ------------------------------------------------------------------ trick & line indicator
 
@@ -89,13 +85,13 @@ export interface RideFrame {
   driftStage: number;
   lineOpen: boolean;
   mult: number;
-  /** On a rail: the balance (-1 slipping off left .. +1 right), the stance (index into GRIND_NAMES), and the lock (0, 1 locked in, 2 perfect). */
-  grindBal: number;
-  grindMove: number;
-  grindLock: number;
+  /** -1 off the rail; on it, 0 rolling, or a stone slide's charge (0..1). */
+  rail: number;
+  /** In a stone slide: 0 building, 1 committed (letting go snaps for a boost). */
+  railStage: number;
 }
 
-type Tone = 'butter' | 'clean' | 'heavy' | 'slam' | 'sketchy' | 'boost' | 'super' | 'crown' | 'bail' | 'lock' | 'perfect';
+type Tone = 'butter' | 'clean' | 'heavy' | 'slam' | 'sketchy' | 'boost' | 'super' | 'crown' | 'bail';
 interface TrickView {
   chips: string[];
   live: number;
@@ -110,15 +106,12 @@ interface TrickView {
   /** A held ground state with no charge (wall ride, manual): the hairline shows, empty. */
   track?: boolean;
   stage?: number;
-  /** A rail: the balance -1..1, shown as a pip on the hairline over its sweet-spot notch, and the lock (0, 1, 2). */
-  balance?: number;
-  lock?: number;
 }
 
 /** Callout texts the bottom indicator owns; Game keeps them out of the floating callouts. */
 export const PILL_CALLOUTS = new Set([
   'BUTTER', 'BUTTER STOMP', 'SKETCHY', 'MANUAL', 'WALL RIDE', 'RAMPART CROWN', 'BAIL',
-  'RAIL SWITCH', 'LOCKED IN', 'PERFECT', 'END POP', 'SLIPPED OFF', 'RAIL TRANSFER', 'TYRE TAP',
+  'RAIL SNAP', 'END POP', 'WASH OFF', 'RAIL TRANSFER', 'TYRE TAP',
 ]);
 
 /** Seconds a landing / boost result holds before it fades. */
@@ -165,16 +158,11 @@ export class Hud {
   private shownKey = '';
   private shownChips: string[] = [];
   private barEl: HTMLElement | null = null;
-  // the rail's balance line
-  private balEl: HTMLElement | null = null;
-  private pipEl: HTMLElement | null = null;
-  private balTone = '';
+  // the rail
   private grinds = 0;
   private railPad = false;
   /** The rail hint is on screen: the one-line nudge keeps out of its way. */
   private railUp = false;
-  /** What the last rail switch paid, shown beside its name while the hop lasts. */
-  private switchScore = 0;
   selected = 0;
   /** Where moment callouts sit (screen fraction), set each frame from the rider's projected position. */
   readonly anchor = { x: 0.5, y: 0.72 };
@@ -388,6 +376,9 @@ export class Hud {
         this.lastAirChain = [];
         this.airMax = 0;
         break;
+      case 'railSnap':
+        this.showResult({ chips: [], live: -1, badge: 'rail snap', tone: 'boost', score: `+${e.gain.toFixed(1)} m/s` });
+        break;
       case 'driftBoost':
         this.showResult({
           chips: [], live: -1, badge: e.tier === 'super' ? 'super whip' : 'drift boost', tone: e.tier === 'super' ? 'super' : 'boost',
@@ -396,9 +387,8 @@ export class Hud {
         break;
       case 'callout':
         if (e.text === 'RAMPART CROWN') this.showResult({ chips: [], live: -1, badge: 'rampart crown', tone: 'crown', score: e.value ? `+${e.value}` : undefined });
-        else if (e.text === 'RAIL SWITCH') this.switchScore = e.value ?? 0;
         else if (e.text === 'END POP') this.showResult({ chips: [], live: -1, badge: 'end pop', tone: 'boost', score: e.value ? `+${e.value}` : undefined });
-        else if (e.text === 'SLIPPED OFF') this.showResult({ chips: [], live: -1, badge: 'slipped off', tone: 'heavy' });
+        else if (e.text === 'WASH OFF') this.showResult({ chips: [], live: -1, badge: 'wash off', tone: 'heavy' });
         else if (e.text === 'RAIL TRANSFER' || e.text === 'TYRE TAP') {
           this.showResult({ chips: [], live: -1, badge: e.text.toLowerCase(), tone: 'boost', score: e.value ? `+${e.value}` : undefined });
         }
@@ -455,15 +445,8 @@ export class Hud {
     else {
       let ground: TrickView | null = null;
       if (ride.mode === 'wall') ground = { chips: ['WALL RIDE'], live: 0, track: true };
-      else if (ride.mode === 'grind') {
-        // the stance's name over the balance line; locked in, the grade joins it
-        const sw = ride.grindMove === 4;
-        ground = {
-          chips: [GRIND_NAMES[ride.grindMove] ?? GRIND_NAMES[0]], live: 0, balance: ride.grindBal, lock: ride.grindLock,
-          badge: ride.grindLock >= 2 ? 'perfect' : ride.grindLock >= 1 ? 'locked in' : undefined, tone: ride.grindLock >= 2 ? 'perfect' : 'lock',
-          score: sw && this.switchScore > 0 ? `+${this.switchScore}` : undefined,
-        };
-      }
+      // a rail: RAIL rolling; thrown into a slide, RAIL SLIDE over the drift's own charge bar
+      else if (ride.mode === 'grind') ground = ride.rail > 0 ? { chips: ['RAIL SLIDE'], live: 0, bar: ride.rail, stage: ride.railStage } : { chips: ['RAIL'], live: 0 };
       else if (ride.drift >= 0) ground = { chips: ['DRIFT'], live: 0, bar: ride.drift, stage: ride.driftStage };
       else if (ride.manual) ground = { chips: ['MANUAL'], live: 0, track: true };
       if (ground && ride.lineOpen) ground.mult = ride.mult;
@@ -483,7 +466,7 @@ export class Hud {
       if (this.shownKey !== '') { this.shownKey = ''; this.pill.classList.remove('show'); }
       return;
     }
-    const key = `${v.chips.join('|')}#${v.live}#${v.lost ? 1 : 0}#${v.badge ?? ''}#${v.score ?? ''}#${v.mult?.toFixed(1) ?? ''}#${v.stage ?? ''}#${v.balance !== undefined ? 'b' : ''}`;
+    const key = `${v.chips.join('|')}#${v.live}#${v.lost ? 1 : 0}#${v.badge ?? ''}#${v.score ?? ''}#${v.mult?.toFixed(1) ?? ''}#${v.stage ?? ''}`;
     if (key !== this.shownKey) {
       // chips already on screen stay put; only the new ones pop in
       let same = 0;
@@ -498,9 +481,7 @@ export class Hud {
         if (i >= same) cls.push('pop');
         const hasBar = (v.bar !== undefined || v.track) && i === 0;
         if (hasBar) cls.push(`s${v.stage ?? 0}`);
-        let bar = hasBar ? `<b class="tk-bar s${v.stage ?? 0}"><b></b></b>` : '';
-        // a rail: the same hairline, a sweet-spot notch at its centre and the balance pip riding it
-        if (v.balance !== undefined && i === 0) { cls.push('bal'); bar = '<b class="tk-bar tk-bal"><i class="tk-sweet"></i><i class="tk-pip"></i></b>'; }
+        const bar = hasBar ? `<b class="tk-bar s${v.stage ?? 0}"><b></b></b>` : '';
         parts.push(`<span class="${cls.join(' ')}">${c}${bar}</span>`);
       });
       if (v.badge) parts.push(`<span class="tk-badge t-${v.tone}${wasShown && this.shownKey.includes('#' + v.badge + '#') ? '' : ' pop'}">${v.badge}</span>`);
@@ -511,18 +492,8 @@ export class Hud {
       this.shownKey = key;
       this.shownChips = v.chips.slice();
       this.barEl = this.pill.querySelector('.tk-bar > b');
-      this.balEl = this.pill.querySelector('.tk-bal');
-      this.pipEl = this.pill.querySelector('.tk-pip');
-      this.balTone = '';
     }
     if (this.barEl && v.bar !== undefined) this.barEl.style.width = `${Math.round(Math.min(1, Math.max(0, v.bar)) * 100)}%`;
-    if (this.pipEl && this.balEl && v.balance !== undefined) {
-      const b = Math.min(1, Math.max(-1, v.balance));
-      this.pipEl.style.left = `${(50 + b * 50).toFixed(1)}%`;
-      // white in hand, warm gold locked in, crimson-amber as it goes
-      const tone = Math.abs(b) > BALANCE_EDGE ? 'edge' : (v.lock ?? 0) >= 2 ? 'perfect' : (v.lock ?? 0) >= 1 ? 'lock' : '';
-      if (tone !== this.balTone) { this.balEl.className = `tk-bar tk-bal${tone ? ' ' + tone : ''}`; this.balTone = tone; }
-    }
   }
 }
 

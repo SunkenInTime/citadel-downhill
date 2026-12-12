@@ -6,9 +6,9 @@
 //  2. Riding the walk: a lane-kept cruise, slides into the merlon breastwork and the rear curb, and
 //     charged hops over each, in the bay's own frame.
 //  3. Turrets: collider radius against the GLB's stone at every height, walkway clearance, roofs.
-//  4. Endless curving wall: wall rides, Rampart Crown onto the walk, merlon grinds to STEP OFF / SLIPPED OFF
-//     (and the seed-1234 regressions: a balanced grind from z -818 at 14 m/s, a slip toward the walk from
-//     z -434 at 25 m/s), a slide into the merlons / curb leaning away from them, a bail tumble kept outside them.
+//  4. Endless curving wall: wall rides, Rampart Crown onto the walk, merlon grinds to STEP OFF / WASH OFF
+//     (and the seed-1234 regressions: a grind rolled straight from z -818 at 14 m/s, a slide washed out toward
+//     the walk from z -434 at 25 m/s), a slide into the merlons / curb leaning away from them, a bail tumble kept outside them.
 //  5. Aqueduct and standalone parapets, bastion ramp toes / flanks / backs, the escarpment's rock against
 //     the cliff GLBs' own triangles (including the Descent's upper terrace at z -388.5).
 // Usage: node scripts/sim_collision.mjs [--seed 1234] [--json out.json]
@@ -438,7 +438,7 @@ try {
             `heading vs velocity on the face ${headErr.toExponential(1)} rad${crowned ? `, Crown landing ${crownLand ? `bay x ${f2(crownLand.lx)}, ${f2(crownLand.dy * 100)} cm off the paving, heading ${f2(crownLand.head * 57.3)}° off the wall line` : 'none'}` : ''}${r.bail ? `, bail (${r.s.bailReason}) at ${r.bail.t}s${wallBail ? ' ON THE FEATURE' : ', hands off long after'}` : ''} [${evs(r.log)}]`);
         }
       }
-      // merlon grinds: balanced to the STEP OFF before a large turret, and hands off to a SLIPPED OFF
+      // merlon grinds: rolled straight to the STEP OFF before a large turret, and held in a slide to a WASH OFF
       const rails = course.rails.filter((r) => r.merlon && r.length > 40 && clearOfHead(r.minZ)).sort((a, b) => b.maxZ - a.maxZ).slice(0, 4);
       for (const rail of rails) {
         const k = 3; // a few metres into the rail
@@ -446,11 +446,10 @@ try {
         const l = Math.hypot(q[0] - p[0], q[2] - p[2]);
         const t = [(q[0] - p[0]) / l, (q[2] - p[2]) / l];
         const init = { x: p[0], y: p[1] + 0.4, z: p[2], vx: 18 * t[0], vz: 18 * t[1], vy: -0.5, mode: 'air', speed: 18 };
-        const balance = (s) => (s.mode === 'grind' ? Math.max(-1, Math.min(1, -3 * s.grindBalance - 0.8 * s.grindBalanceV)) : 0);
-        for (const hands of ['balanced', 'hands off']) {
+        for (const hands of ['rolled straight', 'washed out']) {
           let walkLand = null;
-          const r = ride(course, init, (s, inp) => { if (hands === 'balanced') inp.steer = balance(s); }, 10);
-          const off = r.log.find((e) => e.text === 'STEP OFF' || e.text === 'SLIPPED OFF');
+          const r = ride(course, init, (s, inp) => { if (hands === 'washed out') inp.steer = s.mode === 'grind' ? 1 : 0; }, 10);
+          const off = r.log.find((e) => e.text === 'STEP OFF' || e.text === 'WASH OFF');
           const land = off && r.log.find((e) => e.type === 'land' && e.t > off.t);
           if (land && course.bayAt(land.x, land.z, bh)) walkLand = { lx: bh.lx, dy: land.y - bh.foot - WALKWAY_H };
           const bailNear = r.bail && off && r.bail.t - off.t < 1.2;
@@ -626,19 +625,17 @@ try {
       }
       return gap;
     };
-    for (const [z0, v, hands, want] of [[-818, 14, 'balanced', 'STEP OFF'], [-818, 25, 'balanced', 'STEP OFF'], [-434, 25, 'tipped to the walk', 'SLIPPED OFF'], [-434, 14, 'tipped to the walk', 'SLIPPED OFF'], [-434, 25, 'tipped to the meadow', 'SLIPPED OFF']]) {
+    for (const [z0, v, hands, want] of [[-818, 14, 'rolled straight', 'STEP OFF'], [-818, 25, 'rolled straight', 'STEP OFF'], [-434, 25, 'washed to the walk', 'WASH OFF'], [-434, 14, 'washed to the walk', 'WASH OFF'], [-434, 25, 'washed to the meadow', 'WASH OFF']]) {
       const course = endlessAt(z0);
       let off = null, gap = Infinity;
       const r = ride(course, latch(course, z0, v), (s, inp) => {
         if (s.mode !== 'grind') return;
-        if (hands === 'balanced') inp.steer = Math.max(-1, Math.min(1, -3 * s.grindBalance - 0.8 * s.grindBalanceV));
-        else inp.steer = hands === 'tipped to the walk' ? 1 : -1;
+        if (hands !== 'rolled straight') inp.steer = hands === 'washed to the walk' ? 1 : -1;
       }, 8, (s, t) => {
         if (off === null && s.mode === 'air' && s.rail === null && s.t > 0.1) off = t;
         if (off !== null && t - off < 1.5 && (s.mode === 'air' || s.mode === 'ground')) gap = Math.min(gap, drums(course, s));
       });
-      // (which side the balance went decides which way "tipped" goes; both are checked)
-      const ev = r.log.find((e) => e.text === 'STEP OFF' || e.text === 'SLIPPED OFF');
+      const ev = r.log.find((e) => e.text === 'STEP OFF' || e.text === 'WASH OFF');
       const land = ev && r.log.find((e) => e.type === 'land' && e.t > ev.t);
       const lxL = land && course.bayAt(land.x, land.z, bh) ? bh.lx : null;
       const bailNear = r.bail && ev && r.bail.t - ev.t < 1.5;

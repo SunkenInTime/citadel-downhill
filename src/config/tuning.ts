@@ -338,27 +338,33 @@ export const GLIDE = {
 };
 
 /**
- * Grinding. A rail is ridden on a balance point, not a lock: `grindBalance` (-1 tipping left .. +1
- * tipping right of travel) wanders and, left alone, falls away from centre; A / D (the stick) push
- * it back. Held inside the sweet spot it locks in (speed and score ramp); past +-1 for `tipGrace` s
- * the bike slips off that side of the rail, a drop to the deck or the meadow, never a bail.
- * E is the Smith / Feeble (frame kicked across the coping), Shift the tuck (it drives the bike down
- * the rail), F the rail switch (a hop back onto the same rail that re-centres the balance) and
- * Space the exit, an End Pop inside the last few metres.
+ * Grinding: the stone slide. The keys keep their meaning: the ground has the drift angle, the air
+ * the whip, and the coping the slide (`railYaw`), all on A / D. Rolled straight a rail is fast and
+ * clean (the rail's own slope with the hill's rush, a little friction, the air, a raised soft cap).
+ * A / D throw the bike across the coping into a slide that scrubs a little and charges; squared
+ * back up it snaps for a boost, and swung key to key it fishtails, snapping at every pass through
+ * the line. Held pegged at the edge it washes out into the air, its yaw carried on as the whip (a
+ * WHIP SLIDE on the grass). Space is a real hop (preload, pop, re-land on the same rail; with A / D
+ * beside a twin rail, a transfer; in the last metres, an End Pop). Shift is only the crouch, and S
+ * held in the air refuses a rail.
  */
 export const GRIND = {
   lookAhead: 0.35,
+  /**
+   * The magnet: a rail the predicted arc passes within `radiusBase + radiusPerSpeed * speed` m of
+   * (at most `radiusMax`) bends the arc onto it at up to `maxCorrection` m/s^2. Crisp, not a tractor
+   * beam: a line that misses by a bike's width still latches, one across the meadow does not.
+   */
   radiusBase: 1.2,
   radiusPerSpeed: 0.05,
-  radiusMax: 2.6,
+  radiusMax: 1.4,
   maxAngle: 50 * D,
-  maxCorrection: 30,
+  maxCorrection: 14,
   cleanDist: 0.3,
   cleanAngle: 15 * D,
   cleanBonus: 0.03,
   /** An angled latch is turned onto the rail, not projected onto it: it keeps at least this share of the horizontal speed. */
   latchKeep: 0.96,
-  crouchGain: 0.4,
   /** Down a rail the hill's rush pulls as it does on the ground (PHYS.gravRush); a climbing rail is plain gravity. */
   gravRush: PHYS.gravRush,
   /** Rolling resistance on the rail (m/s^2): a flat rail is never a brake. */
@@ -367,10 +373,19 @@ export const GRIND = {
   capRaise: 3,
   capCarry: 2.5,
   dropSpeed: 5,
-  exitUp: 5.5,
-  exitAim: 25 * D,
   /**
-   * End Pop: Space inside the last `endPopDist` m of the rail (or `endPopTime` s of travel, when
+   * Space on the rail is a real hop: pressed it preloads (as on the ground), let go it pops
+   * `exitUp` m/s (plus up to `hopCharge` m/s from a full preload) off the coping into the air,
+   * carrying `popSpeed` m/s more along the exit, A / D aiming it up to `exitAim` off the line.
+   * Square on a straight rail it comes back down on the same one: the magnet keeps off rails for
+   * `hopLock` s only.
+   */
+  exitUp: 5.5,
+  hopCharge: 1.6,
+  exitAim: 25 * D,
+  hopLock: 0.16,
+  /**
+   * End Pop: the hop inside the last `endPopDist` m of the rail (or `endPopTime` s of travel, when
    * that is longer: the window does not shrink to a few frames at speed) adds `endPopSpeed` m/s
    * along the exit and `endPopUp` m/s of extra height.
    */
@@ -378,85 +393,85 @@ export const GRIND = {
   endPopTime: 0.16,
   endPopSpeed: 3.5,
   endPopUp: 1.6,
-  /** A Space pop anywhere else along the rail still carries this much (m/s) along the exit. */
+  /** A hop anywhere else along the rail still carries this much (m/s) along the exit. */
   popSpeed: 1.2,
   chalkLen: 20,
   /**
-   * Balance, in units of the balance itself per second (per second squared for accelerations).
-   * The wander is two slow sines (`balPeriod` s) of `balDrift`; `balFall` is how hard an off-centre
-   * bike keeps falling; `balDamp` steadies it; `balControl` is a full A / D push, worth up to
-   * `balCounter` more from `balCounterFrom` out to the edge when it pushes against the lean (a
-   * late save is still a save). Nothing wanders for `balGrace` s after the latch, then it comes in
-   * over `balRamp` s; speed makes it `balSpeedLive` livelier by `balSpeedFull` m/s.
-   * Tuned against scripted players 0.22 - 0.4 s late (an offline sweep harness): tapping against
-   * small leans and holding against big ones keeps a 50-50 in the sweet spot 60 - 80% of the time
-   * and never slips off; holding the key until the pip looks centred swings +-0.6 but stays on;
-   * hands off, the bike slips off after about 3.4 s (2.2 - 5.8).
+   * The stone slide (`railYaw`, rad, + nose right of the line as the drift's slip angle and the
+   * air whip). A / D throw the bike across the coping: to `yawFast` in about `yawFastT` s, then it
+   * creeps deeper toward `yawMax` over `yawDeepT` s more. Let go, it squares up at `yawReturn` x
+   * its own angle per second (never slower than `yawReturnMin` rad/s, about 0.25 s from 30
+   * degrees); the other key swings it through the line at `yawCounter` rad/s and on into the other
+   * side. A pad's right stick X sets the depth (a half throw holds half the angle).
    */
-  balDrift: 4,
-  balPeriod: [2.6, 1.15] as const,
-  balFall: 5.5,
-  balDamp: 4,
-  balControl: 6.5,
-  balCounter: 1.2,
-  balCounterFrom: 0.55,
-  /** Share of `balFall` left at dead centre (it comes in from 0.6 x the sweet spot to 0.75), and how much calmer a locked-in grind is. */
-  balFallCentre: 0.75,
-  balLockCalm: 0.3,
-  balGrace: 0.4,
-  balRamp: 0.5,
-  balSpeedLive: 0.2,
-  balSpeedFrom: 14,
-  balSpeedFull: 34,
-  /** A sloppy latch starts off-balance: up to `latchTilt` at `latchTiltSpeed` m/s of sideways arrival. A clean one keeps `latchClean` of that and a head start on the lock. */
-  latchTilt: 0.45,
-  latchTiltSpeed: 6,
-  latchClean: 0.35,
-  latchCleanLock: 0.4,
-  /** The sweet spot: |balance| under `sweet`. Held `lockTime` s it is LOCKED IN, `perfectTime` s PERFECT; outside it the hold drains `sweetDecay` times faster than it built. */
-  sweet: 0.28,
-  lockTime: 1.0,
-  perfectTime: 2.6,
-  sweetDecay: 2.5,
-  /** What the lock pays: m/s^2 down the rail, and score multiplier added, at LOCKED IN and again by PERFECT. */
-  lockAccel: 1.4,
-  perfectAccel: 1.2,
-  lockScore: 0.5,
-  perfectScore: 0.5,
-  /** Pegged at +-1 for this long, the bike slips off: `tipOut` m/s sideways, `tipUp` up, keeping `tipKeep` of its speed, and the magnet ignores rails for `tipLock` s. */
-  tipGrace: 0.16,
-  tipOut: 3.4,
-  tipUp: 1.4,
-  tipKeep: 0.96,
-  tipLock: 0.7,
-  /** On the merlons within this many seconds of travel of a large turret's drum, a slip goes to the wall-walk (at `walkOut`), never into the stone. */
-  tipTurretLook: 1.7,
-  /** No slip inside the last this-many seconds of a rail: the bike hangs on to its end. */
-  tipEndLook: 1,
-  /** Smith / Feeble (E): score and Flow ticks x `smithScore`, the balance `smithLive` livelier, the frame kicked `smithYaw` across the rail at `smithRate` (1/s). */
-  smithScore: 1.6,
-  smithLive: 1.25,
-  smithYaw: 24 * D,
-  smithRate: 13,
-  /** Tuck (Shift): drives the bike down the rail (m/s^2), the balance a little livelier. */
-  tuckAccel: 2.6,
-  tuckLive: 1.12,
-  /** The tuck's drive and the lock's ramp fade out over this many m/s below the rail's raised soft cap: over the raise itself, full drive up to the normal cap. */
-  capFade: 3,
-  /** Rail switch (F): a `switchTime` s hop back onto the rail, at most every `switchCooldown` s; the balance keeps `switchCenter` of itself and stays calm for `switchCalm` s. */
-  switchTime: 0.36,
-  switchCooldown: 0.75,
-  switchCenter: 0.2,
-  switchCalm: 0.45,
+  yawFast: 30 * D,
+  yawFastT: 0.2,
+  yawMax: 55 * D,
+  yawDeepT: 0.6,
+  yawReturn: 4,
+  yawReturnMin: 2.1,
+  yawCounter: 6,
+  /** Steer under this (abs) is no throw: the bike squares up. */
+  yawDead: 0.15,
+  /** Past `slideFrom` it is a slide: it scrubs `scrub * sin|railYaw|` m/s^2 and builds `railSlideCharge` (to 1 in `chargeTime` s at `yawFast`, deeper faster). */
+  slideFrom: 10 * D,
+  scrub: 3,
+  chargeTime: 0.9,
   /**
-   * Rail transfer (F beside a parallel rail): the search looks `transferLook` s ahead for another
-   * rail `transferLat` m to the side being steered (either side with the stick inside
-   * `transferSteer`), within `transferDy` m of height and `transferAngle` of the line. The hop pops
-   * `transferUp` m/s, carries `transferCarry` m/s more along, and is aimed at the target: while it
-   * flies the magnet sees only that rail, `transferMagnet` times wider, and the rail left behind
-   * stays invisible to it for `transferIgnore` s after the hop would have landed. A hop that would
-   * come down on the target (falling onto it in the rails' own frame) in under `transferMinT` s, or
-   * need more than `transferLatMax` m/s sideways to reach it, is not a transfer: F is a rail switch.
+   * The snap: a slide held `snapCommit` s or more and squared back inside `snapAngle` (let go, or
+   * swung through the line onto the other side) pays `snapMin` .. `snapMax` m/s by its charge,
+   * Flow `snapFlow`, and a cosmetic flash of `snapShow` s. The rear tyre needs a moment to bite
+   * again: a snap within `snapRecover` s of the last pays that share of the time since (a fast
+   * fishtail is a rhythm, not a rocket).
+   */
+  snapAngle: 8 * D,
+  snapCommit: 0.3,
+  snapMin: 2.0,
+  snapMax: 3.5,
+  snapFlow: [3, 5] as const,
+  snapShow: 0.45,
+  snapRecover: 2.0,
+  /**
+   * Pegged within `washBand` of `yawMax` for `washTime` s the slide washes out: the bike drops off
+   * the side its nose is over, `washOut` m/s sideways and `washUp` up, keeping `washKeep` of its
+   * speed, its yaw carried into the air whip (lands crooked: a WHIP SLIDE), the magnet off rails for
+   * `washLock` s, the drop a hard landing at worst.
+   */
+  washBand: 3 * D,
+  washTime: 0.25,
+  washOut: 3.4,
+  washUp: 1.4,
+  washKeep: 0.96,
+  washLock: 0.7,
+  /** On the merlons within this many seconds of travel of a large turret's drum, a wash-off goes to the wall-walk (at `walkOut`), never into the stone. */
+  washTurretLook: 1.7,
+  /** No wash-off inside the last this-many seconds of a rail: the bike hangs on to its end. */
+  washEndLook: 1,
+  /**
+   * The latch keeps the rider's attitude. The bike's yaw off the rail's line (its travel, whip and
+   * spin) under `latchSquare` rolls on straight; out to `latchSlideMax` it lands already sliding at
+   * that angle, `latchCharge` charge per radian to start; a half-turn (TRICK.halfWindow) lands a
+   * stone revert, seeded at `revertYaw` the way it was spinning with `revertCharge`.
+   */
+  latchSquare: 8 * D,
+  latchSlideMax: 60 * D,
+  latchCharge: 0.5,
+  revertYaw: 40 * D,
+  revertCharge: 0.35,
+  /** Heading and pitch shown on the rail are damped toward the rail's chord at these rates (1/s): its 5 m knots never snap the bike or the camera. */
+  headingRate: 14,
+  pitchRate: 12,
+  /** The bike is seen to lean into the slide this far (rad) at `yawMax`. */
+  leanShow: 14 * D,
+  /**
+   * Rail transfer (Space with A / D beside a parallel rail): the search looks `transferLook` s
+   * ahead for another rail `transferLat` m to the side being steered (at least `transferSteer`),
+   * within `transferDy` m of height and `transferAngle` of the line. The hop pops `transferUp` m/s,
+   * carries `transferCarry` m/s more along, and is aimed at the target: while it flies the magnet
+   * sees only that rail, `transferMagnet` times wider, and the rail left behind stays invisible to
+   * it for `transferIgnore` s after the hop would have landed. A hop that would come down on the
+   * target (falling onto it in the rails' own frame) in under `transferMinT` s, or need more than
+   * `transferLatMax` m/s sideways to reach it, is not a transfer: it is a plain hop.
    */
   transferLook: 0.28,
   transferMinT: 0.14,
@@ -469,12 +484,11 @@ export const GRIND = {
   transferCarry: 1.0,
   transferMagnet: 1.4,
   transferIgnore: 0.25,
-  /** The bike is seen to tip this far (rad) at full balance. */
-  leanShow: 17 * D,
-  /** Stone joints the tyres knock over (m apart): merlons, and the coping stones of a parapet. */
+  /** Stone joints the tyres knock over (m apart): merlons, and the coping stones of a parapet. The knees take `jointKick`, `jointSlide` x more at full slide. */
   merlonPitch: 2.2,
   jointPitch: 3,
-  jointKick: 1.5,
+  jointKick: 1.2,
+  jointSlide: 1.5,
   /**
    * A stretch of merlon rail ends at a large turret. The grind steps off ahead of it, onto the
    * wall-walk behind the merlons, with a hop of `walkUp`: timed to be down on the paving, in the
@@ -739,12 +753,12 @@ export const FLOW = {
   gain: {
     butter: 6, crestPop: 4, perfect: 6, grindPerS: 5, wallPerS: 6,
     gate: 4, ring: 2, trickMin: 3, trickMax: 10, carveSnap: 2, rhythm: 5,
-    driftPerS: 2.5, driftBoost: 4, superWhip: 7, speedPerS: 0.9, railSwitch: 2, lockedIn: 3,
+    driftPerS: 2.5, driftBoost: 4, superWhip: 7, speedPerS: 0.9,
     /** A popped air landed Clean, and each pumped roller (the rhythm pays again every third). */
     clean: 2, pump: 1,
     /** A lip scrub, a half-turn landed into a revert, a whip landed crooked into a slide. */
     scrub: 3, revert: 4, whipSlide: 4,
-    /** F across to a parallel rail, and a tyre tap off a stone. */
+    /** Space across to a parallel rail, and a tyre tap off a stone. */
     railTransfer: 4, bonk: 4,
   },
   /**
@@ -774,7 +788,9 @@ export const SCORE = {
   airPerS: 10,
   crestPop: 50, perfect: 100,
   butter: 150, clean: 50,
-  grindPerS: 30, cleanLatch: 50, endPop: 75, railSwitch: 150, railTransfer: 200, lockedIn: 100, perfectGrind: 200, bonk: 120,
+  grindPerS: 30, cleanLatch: 50, endPop: 75, railTransfer: 200, railSnap: 120, bonk: 120,
+  /** A stone slide scores this many times the rolling grind per second at full depth. */
+  railSlideScore: 1.6,
   wallPerS: 60, crown: 200,
   gateBase: 100, ringBase: 75,
   thread: 100, threadDist: 1.2, threadSpeed: 18,

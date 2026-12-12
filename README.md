@@ -19,7 +19,7 @@ The game is written in TypeScript on Three.js (`three/webgpu` with TSL node mate
 | Steer and carve (on a rail: balance) | `A` `D` / `←` `→` | Left stick |
 | Power-slide (let go of brake to boost) | `S` + `A`/`D` | LT + left stick |
 | Hop (tap pops, hold preloads) | `Space` | A, or pull the right stick down and flick it up |
-| Crouch and pump, tuck on a rail | `Shift` | LB or B, or hold the right stick down |
+| Crouch and pump | `Shift` | LB or B, or hold the right stick down |
 | Bike trick (+ direction: barspin, tailwhip, tabletop) | `E` | X |
 | Spin or flip (+ direction: 360, backflip, frontflip) | `F` | Y |
 | Restart | `R` | View |
@@ -29,7 +29,7 @@ The game is written in TypeScript on Three.js (`three/webgpu` with TSL node mate
 | Controls card | `Tab` | |
 | Pause | `Esc` | Menu |
 
-Grinding is a balance game. Land on a rampart parapet and the bike starts to wander. Push against the lean with steer to stay on, and the HUD shows a balance pip. `E` on a rail is a smith grind and `F` switches sides. Hop at the rail's end for an end pop.
+Rails are stone slides. Land on a parapet and the bike rolls on fast and straight. `A`/`D` throw it sideways across the coping, the same keys that drift on the ground and whip in the air. Let go and it snaps back square for a speed boost, or swing from one key to the other to fishtail. Hold a slide too deep and the bike washes off the side and lands crooked into a whip slide. `Space` hops off the rail and back onto it, across to a twin wall when you hold `A`/`D` toward it, or off the end as an end pop. Hold `S` in the air to stay off a rail.
 
 Connect a controller and a live Xbox-style pad visualizer appears above the score, showing your sticks, triggers and buttons.
 

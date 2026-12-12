@@ -4,11 +4,11 @@ import {
 } from '../config/tuning';
 import type { Rail } from '../world/types';
 import type { EventBus } from '../core/events';
-import { clamp, dampRate, invLerp, lerp, smoothstep, wrapAngle } from '../core/math';
+import { clamp, dampAngle, dampRate, invLerp, lerp, smoothstep, wrapAngle } from '../core/math';
 import { type Course, type GroundHit, type RailHit, type CollideHit, type BayHit, drumRadius } from '../world/Course';
 import { WALL_X, MERLON_H, WALKWAY_H, BAY, type Collider } from '../world/types';
 import { WATCH_OUT } from '../world/placement';
-import { grindLock, type InputFrame, type RiderState } from './RiderState';
+import type { InputFrame, RiderState } from './RiderState';
 import { addFlow, bankLine, lineAction, lineTick, loseLine, updateLine } from './flow';
 import { predictArc, newPrediction, type Prediction } from './trajectory';
 import { trickInput, updateTrick, landTricks, updateManual, resetTricks, rotating, bodyYaw, whipYaw } from './tricks';
@@ -119,8 +119,8 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
   const heavy = inp.heavy > 0.5;
   const wasHeavy = s.heavyHeld > 0;
   if (heavy) s.heavyHeld += dt;
-  // a Space preload on the ground compresses the rider into the bike just like Shift
-  const crouch = heavy || (s.mode === 'ground' && s.preloadArmed && inp.light);
+  // a Space preload on the ground or a rail compresses the rider into the bike just like Shift
+  const crouch = heavy || ((s.mode === 'ground' || s.mode === 'grind') && s.preloadArmed && inp.light);
   s.tuck = crouch ? Math.min(1, s.tuck + dt / PHYS.tuckEngage) : Math.max(0, s.tuck - dt / PHYS.tuckRelease);
   const heavyReleased = wasHeavy && !heavy;
   const chargeHeld = s.heavyHeld;
@@ -148,6 +148,8 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
   s.bellT += dt;
   s.shake = Math.max(0, s.shake - dt * 1.6);
   s.driftBoostT = Math.max(0, s.driftBoostT - dt);
+  s.railSnapT = Math.max(0, s.railSnapT - dt);
+  s.railSnapAgo += dt;
   s.wallKickT = Math.max(0, s.wallKickT - dt);
   s.wallSeek = Math.max(0, s.wallSeek - dt);
   // W is the pedal and S the brake, and both are the lean in the air: one held through a take-off
@@ -172,12 +174,8 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
   // skip over a bump: brief unpopped airtime keeps the slide and its charge alive
   if (s.drifting && s.mode !== 'ground' && !(s.mode === 'air' && !s.popped && s.airT < DRIFT.airGrace)) endDrift(s, ev, 'air');
   if (!s.drifting) s.driftAngle = dampRate(s.driftAngle, 0, DRIFT.snapRate, dt);
-  // off the rail the frame squares up again
-  if (s.mode !== 'grind') {
-    s.grindKick = dampRate(s.grindKick, 0, GRIND.smithRate, dt);
-    if (Math.abs(s.grindKick) < 1e-4) s.grindKick = 0;
-    s.grindSwitchT = 0;
-  }
+  // (off the rail its slide has been handed on to the whip as it left: nothing is held over)
+  if (s.mode !== 'grind') { s.railSlideT = 0; s.railSlideCharge = 0; s.railWashT = 0; s.railYawV = 0; s.railSteerLatch = 0; }
   updateTrick(s, inp, dt, ev);
 
   // suspension: one spring carries the crouch, the pop and the landing (the render reads `squash`)
@@ -277,6 +275,11 @@ function whipBike(s: RiderState, inp: InputFrame, dt: number) {
     s.scrubT = Math.max(0, s.scrubT - dt);
     target = Math.abs(s.lean) > 0.05 ? Math.sign(s.lean) : Math.sign(s.steerCmd) || 1;
     build = 1 / TRICK.scrubSnap;
+  } else if (s.mode === 'air' && s.takeoffMode === 'grind' && !s.transferRail && (s.airT <= 0.08 || !s.popped)) {
+    // Off a rail its slide is the whip from the first tick, held while the hands decide. A step
+    // down off the merlons onto the wall-walk (not popped) stays as it left: square, to come down
+    // along the lane.
+    target = s.whip;
   } else if (s.mode === 'air' && s.airT > 0.08 && (s.popped || s.airT > PHYS.skimTime) && !s.transferRail) {
     // (a rail transfer's hop is a step across, the bike kept square to land on the coping)
     // (a spin's direction key is the spin, and stays so while it coasts: A / D still held after a
@@ -461,6 +464,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
     if (hit.deck && hit.deck.kind === 'ramp') s.lastRamp = 0; else s.lastRamp += dt;
   }
   if (s.mode !== 'ground') return;
+  if (s.softLand && s.landedT > 0.3) s.softLand = false;
   s.pitch = dampRate(s.pitch, Math.atan(slopeF) + (manual ? 0.32 : 0), 20, dt);
   if (s.drifting) {
     // charge builds faster the deeper the slide; a clean slide keeps the line alive and feeds Flow
@@ -758,6 +762,8 @@ function takeOff(s: RiderState, ctx: SimContext, popped: boolean) {
   s.mode = 'air';
   s.airT = 0;
   s.popped = popped;
+  // (a hop of the rider's own is no longer the drop off a rail)
+  if (popped) s.softLand = false;
   s.entrySpeed = Math.hypot(s.vx, s.vz);
   s.takeoffX = s.x; s.takeoffZ = s.z; s.takeoffMode = 'ground';
   s.wallFromRamp = s.lastRamp < 0.3 ? 0 : 9;
@@ -805,8 +811,9 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   let hs = Math.hypot(s.vx, s.vz);
   s.vy -= (s.diving ? PHYS.gravDive : s.vy > 0 ? PHYS.gravRise : PHYS.gravFall) * dt;
   // air control. Skimming a crest (short, unpopped) the tyres still brush the grass and the carve
-  // carries on; a spin's direction key is the spin, not the line
-  if (hs > 0.5) {
+  // carries on; a spin's direction key is the spin, not the line. A step down off the merlons onto
+  // the wall-walk (off a rail, not popped) is aimed at the lane past the turrets: it flies as aimed.
+  if (hs > 0.5 && !(s.takeoffMode === 'grind' && !s.popped)) {
     const rx = -s.vz / hs, rz = s.vx / hs; // right vector of travel... (rotate fwd by -90 deg)
     const a = (skim ? PHYS.skimSteer : PHYS.airSteer) * (spin && (rotating(s.trick) || Math.abs(inp.steer) > 0.4) ? 0 : inp.steer);
     s.vx += rx * a * dt; s.vz += rz * a * dt;
@@ -852,7 +859,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
 
   // grind magnet: bend the arc toward a rail the path passes near
   s.magnet = Math.max(0, s.magnet - dt * 3);
-  if (inp.down < 0.3 && s.airT > 0.05 && s.railLock <= 0) magnet(s, ctx, dt);
+  if (inp.down < 0.3 && s.airT > 0.05 && s.railLock <= 0) magnet(s, ctx, dt, inp);
   if (s.mode !== 'air') return;
 
   // move
@@ -869,7 +876,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   }
 }
 
-function magnet(s: RiderState, ctx: SimContext, dt: number) {
+function magnet(s: RiderState, ctx: SimContext, dt: number, inp: InputFrame) {
   const course = ctx.course;
   const p = ctx.pred;
   // a transfer's hop sees only the rail it is aimed at (a little wider); the rail it left, nothing
@@ -879,7 +886,7 @@ function magnet(s: RiderState, ctx: SimContext, dt: number) {
   if (course.nearestRail(s.x, s.y, s.z, 0.55 * wide, rh, skip, only) && s.y >= rh.py - 0.35 && s.vy <= 2.5) {
     const hs = Math.hypot(s.vx, s.vz) || 1;
     const ang = Math.acos(clamp(Math.abs((s.vx * rh.tx + s.vz * rh.tz) / hs), 0, 1));
-    if (ang < GRIND.maxAngle) { latch(s, ctx, rh, ang); return; }
+    if (ang < GRIND.maxAngle) { latch(s, ctx, rh, ang, inp); return; }
   }
   for (let i = 0; i < p.count; i++) {
     const t = p.path[i * 4 + 3];
@@ -903,7 +910,14 @@ function magnet(s: RiderState, ctx: SimContext, dt: number) {
   }
 }
 
-function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number) {
+/**
+ * Onto the coping. The rider's attitude is kept: the bike's yaw off the rail's line as it arrives
+ * (its travel, the whip and the spin) under GRIND.latchSquare rolls on straight; out to
+ * GRIND.latchSlideMax it lands already sliding at that angle with a starter charge; a half-turn
+ * lands a stone revert (sliding the way it was spinning, the 180 paid); grossly sideways is
+ * Sketchy, and past that a bail. The knees take what the drop onto the stone actually was.
+ */
+function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number, inp: InputFrame) {
   const ev = ctx.ev;
   const along = s.vx * r.tx + s.vy * r.ty + s.vz * r.tz;
   s.railDir = along >= 0 ? 1 : -1;
@@ -913,31 +927,67 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number) {
   const hs = Math.hypot(s.vx, s.vz);
   const clean = r.dist < GRIND.cleanDist && ang < GRIND.cleanAngle;
   const v = clean ? Math.max(Math.abs(along), hs) * (1 + GRIND.cleanBonus) : Math.max(Math.abs(along), hs * GRIND.latchKeep);
+  // the drop onto the stone, across the rail's own line (what the knees take)
+  const impact = Math.max(0, -(s.vy - along * r.ty));
+  const transfer = s.transferRail === r.rail;
+  // The bike's yaw off the rail's line, + nose left (a transfer's hop is aimed across: its travel
+  // is not an attitude, only its whip and spin are)
+  const tdx = r.tx * s.railDir, tdz = r.tz * s.railDir;
+  const lineH = Math.atan2(-tdx, -tdz);
+  const travelOff = transfer || hs < 0.5 ? 0 : wrapAngle(s.heading - lineH);
+  const spinDir = s.trick.lastSpinDir || Math.sign(s.trick.yawV);
+  // (the yaw is read with the travel folded in: landTricks judges the bike against the rail, not its arc)
+  const heading0 = s.heading;
+  s.heading = lineH;
+  s.trick.yaw += travelOff;
+  const o0 = wrapAngle(bodyYaw(s));
+  const touch = landTricks(s, ev, true);
+  s.heading = heading0;
   s.speed = Math.max(v, GRIND.dropSpeed + 1);
   s.mode = 'grind';
   s.rail = r.rail;
   s.railS = r.s;
   s.railT = 0;
   s.merlonAcc = 0;
-  // The balance starts where the arrival left it: sideways speed carries the rider's weight on
-  // over the rail. A clean latch lands nearly centred, with a head start on the lock.
-  const tdx = r.tx * s.railDir, tdz = r.tz * s.railDir;
-  const vLat = s.vx * -tdz + s.vz * tdx; // + = arriving from the left, moving right
-  s.grindBalance = clamp(vLat / GRIND.latchTiltSpeed, -1, 1) * GRIND.latchTilt * (clean ? GRIND.latchClean : 1);
-  // a transfer's hop is aimed: it comes down across the coping as a clean latch does
-  const transfer = s.transferRail === r.rail;
-  if (transfer) s.grindBalance = clamp(vLat / GRIND.latchTiltSpeed, -1, 1) * GRIND.latchTilt * GRIND.latchClean;
+  s.railHeading = lineH;
+  s.railPitch = Math.atan2(r.ty * s.railDir, Math.hypot(r.tx, r.tz));
   s.transferRail = null; s.transferT = 0;
   s.scrubbed = false; s.scrubT = 0; s.scrubOwed = false; s.lipWindUp = 0;
-  s.grindBalanceV = 0;
-  s.grindSweetT = clean ? GRIND.lockTime * GRIND.latchCleanLock : 0;
-  s.grindTier = 0; s.grindEdgeT = 0; s.grindSmith = false;
-  s.grindSwitchT = 0; s.grindSwitchCd = 0; s.grindCalm = 0;
-  s.grindPhase = r.rail.id * 2.399 + r.s * 0.37;
   s.softLand = false;
-  if (landTricks(s, ev, false) === 'crash' && s.immune <= 0) { doBail(s, ctx, 'trick'); return; }
-  s.squashV += 4;
-  ev.emit({ type: 'latch', clean, rail: r.rail.id });
+  s.preloadArmed = false; s.preload = 0; s.lightBuffer = 0;
+  s.railSlideT = 0; s.railSlideCharge = 0; s.railWashT = 0; s.railYawV = 0; s.railSteerLatch = 0;
+  s.whip = 0; s.whipV = 0;
+  if (touch === 'crash' && s.immune <= 0) { s.mode = 'air'; s.rail = null; doBail(s, ctx, 'trick'); return; }
+  // what the bike is drawn at goes on through the latch: a slide seeded from it, the rest unwinding (revertYaw)
+  let o = o0;
+  if (touch === 'revert') {
+    const dir = spinDir || -Math.sign(o) || 1;
+    if (Math.sign(o) === dir) o -= dir * Math.PI * 2;
+    s.railYaw = dir * GRIND.revertYaw;
+    s.railSlideCharge = GRIND.revertCharge;
+    addFlow(s, FLOW.gain.revert, ev);
+    lineAction(s, 'revert', SCORE.revert, ev);
+    ev.emit({ type: 'callout', text: 'REVERT' });
+  } else if (Math.abs(o) >= GRIND.latchSquare) {
+    // crooked onto the stone: already sliding (Sketchy lands at the edge of it, about to wash out)
+    const slip = Math.min(Math.abs(o), touch === 'sketchy' ? GRIND.yawMax : GRIND.latchSlideMax);
+    s.railYaw = -Math.sign(o) * Math.min(slip, GRIND.yawMax);
+    s.railSlideCharge = Math.min(1, GRIND.latchCharge * Math.abs(s.railYaw));
+  } else {
+    s.railYaw = 0;
+    // A / D still held from the approach is not a slide until it has been let go
+    if (Math.abs(inp.steer) > 0.4) s.railSteerLatch = Math.sign(inp.steer);
+  }
+  s.revertYaw = o + s.railYaw;
+  if (touch === 'sketchy') {
+    // (the tyres are still scrabbling for the stone: nothing is charged, and the rear has yet to bite)
+    s.railSlideCharge = 0; s.railSnapAgo = 0;
+    s.speed *= 1 - TRICK.sketchyLoss;
+    addFlow(s, FLOW.sketchy, ev);
+    ev.emit({ type: 'callout', text: 'SKETCHY' });
+  }
+  s.squashV += 1 + impact * PHYS.suspLand * 0.8;
+  ev.emit({ type: 'latch', clean, rail: r.rail.id, impact });
   if (transfer) {
     const worth = repeatWorth(s, 'railTransfer', SCORE.railTransfer);
     lineAction(s, 'railTransfer', SCORE.railTransfer, ev, false);
@@ -1064,7 +1114,8 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
   }
   s.pitch = surfPitch;
   s.diving = false;
-  s.softLand = false;
+  // (softLand holds until the tyres have stayed down a moment: a touch on a sliver of cornice on
+  // the way down the wall is not the end of the drop; ground() lets it go)
   s.scrubbed = false;
   s.lipWindUp = 0;
   s.transferRail = null; s.transferT = 0;
@@ -1099,7 +1150,8 @@ function landSlide(s: RiderState, ev: EventBus, body: number, whipPart: number, 
     addFlow(s, FLOW.gain.revert, ev);
     lineAction(s, 'revert', SCORE.revert, ev);
     ev.emit({ type: 'callout', text: 'REVERT' });
-  } else if (whipPart * o > 0 && Math.abs(whipPart) >= Math.max(TRICK.whipSlideMin, TRICK.whipSlideShare * Math.abs(o)) && s.airT > 0.3) {
+  } else if (whipPart * o > 0 && Math.abs(whipPart) >= Math.max(TRICK.whipSlideMin, TRICK.whipSlideShare * Math.abs(o)) && (s.airT > 0.3 || s.takeoffMode === 'grind')) {
+    // (a stone slide washed out or popped off is a whip however short the drop to the grass)
     addFlow(s, FLOW.gain.whipSlide, ev);
     lineAction(s, 'whipSlide', SCORE.whipSlide, ev);
     ev.emit({ type: 'callout', text: 'WHIP SLIDE' });
@@ -1122,12 +1174,6 @@ function checkGap(s: RiderState, ctx: SimContext) {
 const repeatWorth = (s: RiderState, kind: string, value: number) =>
   Math.round(value * Math.pow(0.7, s.line.open ? s.line.repeats.get(kind) ?? 0 : 0));
 
-/**
- * A rail is ridden, not sat on. The balance wanders and falls away from centre; A / D bring it
- * back. Inside the sweet spot the grind locks in (speed and score); pegged at the edge it slips
- * off that side. E kicks the frame across the coping (Smith / Feeble: more score, livelier), Shift
- * tucks and drives the bike down the rail, F hops and re-centres, Space pops off.
- */
 const walkV: [number, number, number] = [0, 0, 0];
 const near: Collider[] = [];
 
@@ -1146,19 +1192,42 @@ function dropTime(vy0: number, vr: number, drop: number) {
 /**
  * Off the merlons onto the wall-walk past a large turret, into `out` (vx, vy, vz): the bike touches
  * down `dropTime` later, a run of `v` on, in the lane between the drum's shaft and the rear curb
- * (the corbelled crown overhangs it, but above a rider down on the paving). False with no bay there.
+ * (the corbelled crown overhangs it, but above a rider down on the paving). With no turret (`c`
+ * null), in the lane between the merlons and the curb, outside every watch turret's drum the run
+ * meets in the next second and a half: false if a large turret stands in that run (the step-off
+ * takes the bike past it), or the touchdown is not on the paving's open lane. False with no bay.
  */
-function walkOff(s: RiderState, course: Course, c: Collider, v: number, ux: number, uz: number, vr: number, up: number, out: [number, number, number]) {
-  if (!course.bayAt(c.x, c.z, bayHit)) return false;
-  const shaft = drumRadius(c, bayHit.foot + WALKWAY_H);
-  const lo = bayHit.lx + shaft + 0.35 + 0.1, hi = BAY.curbX[0] - 0.35 - 0.05;
-  const lx = lo < hi ? (lo + hi) / 2 : hi;
+function walkOff(s: RiderState, course: Course, c: Collider | null, v: number, ux: number, uz: number, vr: number, up: number, out: [number, number, number]) {
   const tf = dropTime(vr + up, vr, MERLON_H - WALKWAY_H);
+  let inner: number = BAY.merlonX[1];
+  if (c) {
+    if (!course.bayAt(c.x, c.z, bayHit)) return false;
+    inner = bayHit.lx + drumRadius(c, bayHit.foot + WALKWAY_H);
+  } else {
+    const reach = v * (tf + 1.5);
+    for (const w of course.colliders) {
+      if (w.name !== 'watch' && w.name !== 'turret') continue;
+      const ahead = (w.x - s.x) * ux + (w.z - s.z) * uz;
+      if (ahead < -w.r || ahead > reach + w.r || Math.abs((w.z - s.z) * ux - (w.x - s.x) * uz) > w.r + 8) continue;
+      if (w.name === 'turret') return false;
+      if (course.bayAt(w.x, w.z, bayHit)) inner = Math.max(inner, bayHit.lx + drumRadius(w, bayHit.foot + WALKWAY_H));
+    }
+  }
+  const lo = inner + 0.35 + 0.1, hi = BAY.curbX[0] - 0.35 - 0.05;
+  const lx = lo < hi ? (lo + hi) / 2 : hi;
   const gx = s.x + ux * v * tf, gz = s.z + uz * v * tf;
   if (!course.bayAt(gx, gz, bayHit)) return false;
   const b = bayHit.bay!;
-  out[0] = (b.x + lx * b.cos - bayHit.f * b.sin - s.x) / tf;
-  out[2] = (b.z - lx * b.sin - bayHit.f * b.cos - s.z) / tf;
+  const tx = b.x + lx * b.cos - bayHit.f * b.sin, tz = b.z - lx * b.sin - bayHit.f * b.cos;
+  if (!c) {
+    // (the lane itself, open paving at the walk's own height: not a stair, a plinth or a drum's foot)
+    const g = course.groundAt(tx, tz, bayHit.foot + WALKWAY_H + 0.6, hit2);
+    if (!g.walkway || Math.abs(g.h - (bayHit.foot + WALKWAY_H)) > 0.15) return false;
+    course.collide(tx, g.h, tz, 0.45, ch2);
+    if (ch2.hit) return false;
+  }
+  out[0] = (tx - s.x) / tf;
+  out[2] = (tz - s.z) / tf;
   out[1] = vr + up;
   return true;
 }
@@ -1182,15 +1251,18 @@ function slipClear(s: RiderState, course: Course, vx: number, vy: number, vz: nu
       y += w * dt;
       // (down onto the paving or the meadow, not the merlons it leaves from: the rail's line falls at vr)
       const g = course.groundAt(x, z, y + 0.4, hit2).h;
-      if (y <= g && g < s.y + vr * t - 0.5) { y = g; landed = t; }
+      if (y <= g && g < s.y + vr * t - 0.5) {
+        y = g; landed = t;
+      }
     } else {
       if (t - landed > 0.3) break;
       y = course.groundAt(x, z, y + 0.4, hit2).h;
     }
     for (let i = 0; i < near.length; i++) {
       const c = near[i];
-      if (y > c.y1 - 0.15 || y + 1.6 < c.y0) continue;
-      const R = drumRadius(c, y) + 0.35 + 0.1;
+      // (skimming a drum's roof is as good as meeting it: the bike comes down on it or off its edge)
+      if (y > c.y1 + 0.4 || y + 1.6 < c.y0) continue;
+      const R = drumRadius(c, Math.min(y, c.y1 - 0.2)) + 0.35 + 0.1;
       const dx = x - c.x, dz = z - c.z;
       if (dx * dx + dz * dz < R * R) return false;
     }
@@ -1198,158 +1270,196 @@ function slipClear(s: RiderState, course: Course, vx: number, vy: number, vz: nu
   return true;
 }
 
+/**
+ * The stone slide's angle for this tick (GRIND.yaw*). A / D throw the bike across the coping (a
+ * pad's right stick X, on its own axis, sets how deep); let go it squares up; the other key swings
+ * it through the line and on into the other side.
+ */
+function slideYaw(s: RiderState, steer: number, dt: number) {
+  const y = s.railYaw, a = Math.abs(y);
+  let next: number;
+  if (Math.abs(steer) > GRIND.yawDead) {
+    const want = Math.sign(steer);
+    const depth = Math.min(1, (Math.abs(steer) - GRIND.yawDead) / (0.85 - GRIND.yawDead));
+    if (y !== 0 && Math.sign(y) !== want) next = y + want * GRIND.yawCounter * dt;
+    else {
+      const fastTo = GRIND.yawFast * depth, maxTo = GRIND.yawMax * depth;
+      let m = a;
+      if (m < fastTo) m = Math.min(fastTo, m + (GRIND.yawFast / GRIND.yawFastT) * dt);
+      else if (m < maxTo) m = Math.min(maxTo, m + ((GRIND.yawMax - GRIND.yawFast) / GRIND.yawDeepT) * dt);
+      // (a stick eased back from a deeper throw settles to its shallower angle)
+      else m = Math.max(maxTo, m - Math.max(GRIND.yawReturnMin, m * GRIND.yawReturn) * dt);
+      next = want * m;
+    }
+  } else {
+    const d = Math.max(GRIND.yawReturnMin, a * GRIND.yawReturn) * dt;
+    next = a <= d ? 0 : y - Math.sign(y) * d;
+  }
+  s.railYawV = (next - y) / dt;
+  s.railYaw = next;
+}
+
+/**
+ * Hand the stone slide on as the bike leaves the rail: its angle becomes the air whip (it lands
+ * crooked, the WHIP SLIDE), past the whip's reach the rest unwinds as drawn yaw; `square` (a step
+ * off to the wall-walk, a transfer) lets it all unwind instead. A change of heading as the bike
+ * leaves (an aimed exit) is drawn the same way: the body turns onto it, it does not jump.
+ */
+function shedSlide(s: RiderState, square: boolean, headingWas: number) {
+  const w = square ? 0 : clamp(s.railYaw / PHYS.whipYaw, -1, 1);
+  s.whip = w; s.whipV = 0;
+  s.revertYaw += w * PHYS.whipYaw - s.railYaw + wrapAngle(headingWas - s.heading);
+  s.railYaw = 0; s.railYawV = 0;
+}
+
+/**
+ * The snap: a committed slide squared back up (let go, or swung through the line) bites and pays
+ * GRIND.snapMin .. snapMax m/s by its charge, Flow and a line action. Returns the speed gained.
+ */
+function railSnap(s: RiderState, ev: EventBus): number {
+  const committed = s.railSlideT >= GRIND.snapCommit;
+  const charge = s.railSlideCharge;
+  s.railSlideT = 0; s.railSlideCharge = 0;
+  if (!committed) return 0;
+  const gain = lerp(GRIND.snapMin, GRIND.snapMax, charge) * Math.min(1, s.railSnapAgo / GRIND.snapRecover);
+  s.railSnapAgo = 0;
+  s.railSnapT = GRIND.snapShow;
+  s.squashV -= 2.5;
+  addFlow(s, lerp(GRIND.snapFlow[0], GRIND.snapFlow[1], charge), ev);
+  const worth = repeatWorth(s, 'railSnap', SCORE.railSnap);
+  lineAction(s, 'railSnap', SCORE.railSnap, ev);
+  ev.emit({ type: 'railSnap', gain, charge });
+  ev.emit({ type: 'callout', text: 'RAIL SNAP', value: worth });
+  return gain;
+}
+
+/**
+ * On the stone. Rolling straight the rail is fast and clean: the rail's own slope (down it, the
+ * hill's rush as on the ground), a little friction, the soft cap raised. A / D throw the bike into
+ * a slide across the coping (`slideYaw`): it scrubs a little and charges, and squared back up it
+ * snaps for a boost (`railSnap`); fishtailed key to key it snaps at every swing through the line.
+ * Held pegged at the edge it washes out, off the side the nose is over, into the air with its yaw
+ * as the whip. Space is a real hop (preloaded while held, as on the ground; with A / D beside a
+ * twin rail, a transfer). Shift is only the crouch.
+ */
 function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   const ev = ctx.ev;
   const course = ctx.course;
   const r = s.rail!;
   course.railPoint(r, s.railS, rh);
   const dir = s.railDir;
-  const steer = clamp(inp.steer, -1, 1);
   s.railT += dt;
-  s.grindSwitchT = Math.max(0, s.grindSwitchT - dt);
-  s.grindSwitchCd = Math.max(0, s.grindSwitchCd - dt);
-  s.grindCalm = Math.max(0, s.grindCalm - dt);
-
-  // ---- stance. E: the frame kicks across the coping, to the side being steered (D Smith, A Feeble)
-  // or the side it was on last.
-  if (inp.trick && !s.grindSmith && Math.abs(steer) > 0.4) s.grindSide = Math.sign(steer);
-  s.grindSmith = inp.trick;
-  // F beside a parallel rail: a rail transfer, a hop across onto it. Otherwise a rail switch: a hop
-  // straight back onto this rail, the frame crossed to the other side, the balance gathered back
-  // toward centre and calm for a moment.
-  if (inp.stylePressed && s.grindSwitchCd <= 0 && s.railT > 0.1) {
-    if (railTransfer(s, ctx, r, dir, steer)) return;
-    s.grindSwitchT = GRIND.switchTime;
-    s.grindSwitchCd = GRIND.switchCooldown;
-    s.grindCalm = GRIND.switchCalm;
-    s.grindBalance *= GRIND.switchCenter;
-    s.grindBalanceV = 0;
-    s.grindEdgeT = 0;
-    s.grindSide = -s.grindSide;
-    s.squashV -= PHYS.suspPop * 0.45;
-    const worth = repeatWorth(s, 'railSwitch', SCORE.railSwitch);
-    lineAction(s, 'railSwitch', SCORE.railSwitch, ev, false);
-    addFlow(s, FLOW.gain.railSwitch, ev);
-    ev.emit({ type: 'pop', crest: 'none', speed: s.speed });
-    ev.emit({ type: 'callout', text: 'RAIL SWITCH', value: worth });
+  const rawSteer = clamp(inp.steer, -1, 1);
+  let steer = Math.abs(inp.bikeX) > PHYS.whipStick ? clamp(inp.bikeX, -1, 1) : rawSteer;
+  if (s.railSteerLatch !== 0) {
+    if (Math.abs(steer) < 0.3 || Math.sign(steer) !== s.railSteerLatch) s.railSteerLatch = 0;
+    else steer = 0;
   }
-  const switching = s.grindSwitchT > 0;
-  s.grindKick = dampRate(s.grindKick, s.grindSmith ? s.grindSide : 0, GRIND.smithRate, dt);
 
-  // ---- balance (the hop is airborne: nothing moves it)
-  if (!switching) {
-    // (locked in, the bike has found its groove: the balance is that much calmer)
-    const live = (s.grindSmith ? GRIND.smithLive : 1) * lerp(1, GRIND.tuckLive, s.tuck)
-      * (1 + GRIND.balSpeedLive * invLerp(GRIND.balSpeedFrom, GRIND.balSpeedFull, s.speed))
-      * (1 - GRIND.balLockCalm * Math.min(1, s.grindSweetT / GRIND.lockTime));
-    const wake = smoothstep(GRIND.balGrace, GRIND.balGrace + GRIND.balRamp, s.railT) * (1 - s.grindCalm / GRIND.switchCalm);
-    const w0 = (Math.PI * 2) / GRIND.balPeriod[0], w1 = (Math.PI * 2) / GRIND.balPeriod[1];
-    const wander = GRIND.balDrift * (0.7 * Math.sin(w0 * s.railT + s.grindPhase) + 0.3 * Math.sin(w1 * s.railT + s.grindPhase * 1.7));
-    // near the edge a push back against the lean is worth more: a late save is still a save
-    const push = steer * GRIND.balControl * (steer * s.grindBalance < 0 ? 1 + GRIND.balCounter * smoothstep(GRIND.balCounterFrom, 1, Math.abs(s.grindBalance)) : 1);
-    // near centre the bike barely falls (the wander is all there is to hold); further out it goes in earnest
-    const fall = GRIND.balFall * s.grindBalance * lerp(GRIND.balFallCentre, 1, smoothstep(GRIND.sweet * 0.6, 0.75, Math.abs(s.grindBalance)));
-    s.grindBalanceV += ((wander + fall) * live * wake + push - GRIND.balDamp * s.grindBalanceV) * dt;
-    s.grindBalance += s.grindBalanceV * dt;
-    if (Math.abs(s.grindBalance) >= 1) {
-      // pegged: it hangs there for a moment (a push back still saves it), then the bike slips off
-      s.grindBalance = Math.sign(s.grindBalance);
-      if (s.grindBalanceV * s.grindBalance > 0) s.grindBalanceV = 0;
-      s.grindEdgeT += dt;
-    } else s.grindEdgeT = 0;
-    // the sweet spot: held, it locks in; left, the hold drains (a blip outside it costs a little, not everything)
-    // (it only counts once the balance is alive: nothing is earned in the latch's moment of grace)
-    if (Math.abs(s.grindBalance) < GRIND.sweet) s.grindSweetT = Math.min(GRIND.perfectTime + 0.4, s.grindSweetT + dt * wake);
-    else s.grindSweetT = Math.max(0, s.grindSweetT - dt * GRIND.sweetDecay);
+  // ---- the slide, and the snap as it squares up
+  const prevYaw = s.railYaw;
+  slideYaw(s, steer, dt);
+  const ay = Math.abs(s.railYaw);
+  const through = prevYaw !== 0 && Math.sign(s.railYaw) !== Math.sign(prevYaw);
+  if (s.railSlideT > 0 && (through || (Math.abs(prevYaw) >= GRIND.snapAngle && ay < GRIND.snapAngle))) s.speed += railSnap(s, ev);
+  if (ay > GRIND.slideFrom) {
+    s.railSlideT += dt;
+    s.railSlideCharge = Math.min(1, s.railSlideCharge + (dt / GRIND.chargeTime) * Math.min(1.6, ay / GRIND.yawFast));
   }
-  const lockAll = grindLock(s.grindSweetT);
-  const lock = Math.min(1, lockAll), perfect = Math.max(0, lockAll - 1);
-  const tier = s.grindSweetT >= GRIND.perfectTime ? 2 : s.grindSweetT >= GRIND.lockTime ? 1 : 0;
-  if (tier > s.grindTier) {
-    s.grindTier = tier;
-    const kind = tier === 2 ? 'perfectGrind' : 'lockedIn', base = tier === 2 ? SCORE.perfectGrind : SCORE.lockedIn;
-    const worth = repeatWorth(s, kind, base);
-    lineAction(s, kind, base, ev, false);
-    addFlow(s, FLOW.gain.lockedIn, ev);
-    ev.emit({ type: 'callout', text: tier === 2 ? 'PERFECT' : 'LOCKED IN', value: worth });
-  } else if (s.grindSweetT <= 0) s.grindTier = 0;
+  const depth = Math.min(1, ay / GRIND.yawMax);
 
-  // ---- speed: the rail's own slope (down it, the hill's rush as on the ground), the tuck driving
-  // down it, the lock's ramp; the soft cap as on the ground, raised while on the rail
+  // ---- speed: the rail's own slope (down it, the hill's rush as on the ground), a little
+  // friction and the air (the rail stance is the tuck's: rolled straight, a rail runs as fast as
+  // the grass tucked beside it); a slide scrubs; the soft cap as on the ground, raised on the rail
   s.railBoostT = GRIND.capCarry;
   const ty = rh.ty * dir;
   let slopePull = -G * ty;
   if (slopePull > 0) slopePull *= GRIND.gravRush;
-  // (the tuck's drive and the lock's fade out over the last `GRIND.capFade` m/s below the rail's
-  // raised cap: they take the bike up to it, only the rail's own slope takes it past)
   const cap = speedCap(s);
-  const drive = (GRIND.tuckAccel * s.tuck + GRIND.lockAccel * lock + GRIND.perfectAccel * perfect) * (1 - invLerp(cap - GRIND.capFade, cap, s.speed));
-  let a = slopePull * (1 + GRIND.crouchGain * s.tuck) - GRIND.friction + drive;
+  let a = slopePull - GRIND.friction - PHYS.dragTuck * flowDraft(s) * s.speed * s.speed - GRIND.scrub * Math.sin(ay);
   const over = s.speed - cap;
   if (over > 0) a -= PHYS.softCapDrag * over * over;
   s.speed += a * dt;
   const remaining = dir > 0 ? r.length - s.railS : s.railS;
-  const smith = s.grindSmith && !switching;
-  const pay = smith ? GRIND.smithScore : 1;
-  lineTick(s, smith ? 'smith' : 'grind', SCORE.grindPerS * (s.speed / 20) * pay * (1 + GRIND.lockScore * lock + GRIND.perfectScore * perfect), dt);
-  addFlow(s, FLOW.gain.grindPerS * pay * dt, ev);
-  // stone joints under the tyres: the merlons' gaps, a parapet's coping stones. The knees take them.
+  const sliding = ay > GRIND.slideFrom;
+  lineTick(s, sliding ? 'railSlide' : 'grind', SCORE.grindPerS * (s.speed / 20) * (1 + (SCORE.railSlideScore - 1) * depth), dt);
+  addFlow(s, FLOW.gain.grindPerS * dt, ev);
+  // stone joints under the tyres: the merlons' gaps, a parapet's coping stones. The knees take
+  // them, harder across the stone in a slide.
   s.merlonAcc += s.speed * dt;
-  if (s.merlonAcc > (r.merlon ? GRIND.merlonPitch : GRIND.jointPitch)) {
-    s.merlonAcc = 0;
-    if (!switching) s.squashV += GRIND.jointKick;
-    if (r.merlon) ev.emit({ type: 'merlon' });
+  const pitch = r.merlon ? GRIND.merlonPitch : GRIND.jointPitch;
+  if (s.merlonAcc > pitch) {
+    s.merlonAcc -= pitch;
+    s.squashV += GRIND.jointKick * (1 + GRIND.jointSlide * depth);
+    ev.emit({ type: 'railJoint', merlon: !!r.merlon, slide: depth });
   }
-  s.shake = Math.max(s.shake, 0.15);
-  const leave = (vx: number, vy: number, vz: number, popped: boolean, endPop: boolean) => {
+  const headingWas = s.heading;
+  const leave = (vx: number, vy: number, vz: number, popped: boolean, endPop: boolean, square = false) => {
     s.vx = vx; s.vy = vy; s.vz = vz;
     s.mode = 'air';
-    s.airT = 0; s.popped = popped; s.coyote = popped ? PHYS.coyote : 0;
+    s.airT = 0; s.popped = popped; s.coyote = 0;
     s.entrySpeed = Math.hypot(vx, vz); s.takeoffZ = s.z; s.takeoffX = s.x; s.takeoffMode = 'grind';
     s.rail = null;
+    if (Math.hypot(vx, vz) > 0.5) s.heading = Math.atan2(-vx, -vz);
+    shedSlide(s, square, headingWas);
     ev.emit({ type: 'unlatch', endPop });
   };
   const exitTo = (up: number, add: number, endPop = false) => {
     const tx = rh.tx * dir, tz = rh.tz * dir;
-    const aim = steer * GRIND.exitAim;
+    const aim = rawSteer * GRIND.exitAim;
     const c = Math.cos(-aim), sn = Math.sin(-aim);
     const ex = tx * c + tz * sn, ez = -tx * sn + tz * c;
     const v = s.speed + add;
     leave(ex * v, rh.ty * dir * v + up, ez * v, up > 0, endPop);
-    s.coyote = PHYS.coyote;
   };
-  // Space: pop off the rail, A / D aiming the exit, carrying a little speed out with it. In the
-  // last metres of the rail it is an End Pop: more speed, more height.
-  if (s.lightBuffer > 0 && s.railT > 0.08) {
-    s.lightBuffer = 0;
+
+  // ---- Space: a real hop. Pressed it preloads (the crouch), let go it pops; Shift already
+  // crouched pops at once. Beside a twin rail with A / D toward it, it is a transfer across.
+  if (inp.lightPressed) { s.preloadArmed = true; s.preload = 0; }
+  else if (!s.preloadArmed && inp.light && s.lightBuffer > 0) { s.preloadArmed = true; s.preload = 0; }
+  if (s.preloadArmed && inp.light) s.preload += dt;
+  const shiftCharge = inp.heavy > 0.5 && s.heavyHeld >= PHYS.chargeMinHold ? Math.min(1, s.heavyHeld / PHYS.chargeTime) : 0;
+  const released = s.preloadArmed && !inp.light;
+  if ((released || (inp.lightPressed && shiftCharge > 0)) && s.railT > 0.08) {
+    const charge = released ? preloadCharge(s.preload) : shiftCharge;
+    s.preloadArmed = false; s.preload = 0; s.lightBuffer = 0;
+    // a committed slide snaps as the tyres leave the stone (paid along the exit)
+    if (s.railSlideT > 0) s.speed += railSnap(s, ev);
+    if (Math.abs(rawSteer) >= GRIND.transferSteer && railTransfer(s, ctx, r, dir, rawSteer)) return;
     const endPop = remaining < Math.max(GRIND.endPopDist, s.speed * GRIND.endPopTime);
     if (endPop) {
       lineAction(s, 'endPop', SCORE.endPop, ev);
       ev.emit({ type: 'callout', text: 'END POP', value: SCORE.endPop });
-      s.squashV -= PHYS.suspPop * 0.6;
     }
-    exitTo(GRIND.exitUp + (endPop ? GRIND.endPopUp : 0), endPop ? GRIND.endPopSpeed : GRIND.popSpeed, endPop);
+    s.squashV -= PHYS.suspPop * (0.6 + 0.4 * charge);
+    exitTo(GRIND.exitUp + GRIND.hopCharge * charge + (endPop ? GRIND.endPopUp : 0), endPop ? GRIND.endPopSpeed : GRIND.popSpeed, endPop);
+    s.coyote = 0;
+    s.railLock = Math.max(s.railLock, GRIND.hopLock);
     ev.emit({ type: 'pop', crest: 'none', speed: s.speed });
     return;
   }
-  // The balance is gone: the bike slips off the side it fell to, down to the deck or the meadow.
-  // It keeps its speed and its line (the score so far stays in hand); the drop is never a bail.
-  if (s.grindEdgeT >= GRIND.tipGrace) {
-    const side = Math.sign(s.grindBalance);
+  if (released) { s.preloadArmed = false; s.preload = 0; }
+
+  // ---- Washed out: pegged at the edge of the slide for GRIND.washTime, the bike drops off the side
+  // its nose is over, down to the deck or the meadow, its yaw carried into the whip: it lands
+  // crooked, into a WHIP SLIDE. It keeps its speed and its line; the drop is never a bail.
+  if (ay >= GRIND.yawMax - GRIND.washBand) s.railWashT += dt; else s.railWashT = 0;
+  if (s.railWashT >= GRIND.washTime) {
+    const side = Math.sign(s.railYaw);
     const tx = rh.tx * dir, tz = rh.tz * dir;
-    const v = s.speed * GRIND.tipKeep;
-    // On the merlons with a large turret close ahead, a slip to either side would carry the bike
-    // into the drum before the rider could do anything about it. There it goes off to the
-    // wall-walk whichever way the balance went, wide enough to pass behind the turret (the same
-    // way out as the step-off further down).
+    const v = s.speed * GRIND.washKeep;
+    // On the merlons with a large turret close ahead, a wash-off to either side would carry the
+    // bike into the drum before the rider could do anything about it. There it hangs on, pegged,
+    // for the step-off below to take it down onto the wall-walk past the turret, square.
     // And the rail runs over the crown of every slim watch turret: over one, or about to be, the
-    // slip waits the moment it takes to be past it (dropping onto its drum is the same bail).
-    // Nor does it slip in the last second of a rail: what lies past a rail's end (an aqueduct's
-    // gap) is met off the end of the rail, with the pop still in hand, not from the deck beside it.
-    let toWalk: Collider | null = null, wait = remaining < s.speed * GRIND.tipEndLook;
+    // wash-off waits the moment it takes to be past it (dropping onto its drum is the same bail).
+    // Nor does it wash out in the last second of a rail: what lies past a rail's end (an
+    // aqueduct's gap) is met off the end of the rail, with the pop still in hand, not from the
+    // deck beside it.
+    let toWalk: Collider | null = null, wait = remaining < s.speed * GRIND.washEndLook, walk = false;
     const vr = rh.ty * dir * v;
     // right of travel is (-tz, tx)
-    let vx = tx * v - tz * side * GRIND.tipOut, vz = tz * v + tx * side * GRIND.tipOut, vy = vr + GRIND.tipUp;
+    let vx = tx * v - tz * side * GRIND.washOut, vz = tz * v + tx * side * GRIND.washOut, vy = vr + GRIND.washUp;
     if (r.merlon) {
       const ul = Math.hypot(tx, tz) || 1, ux = tx / ul, uz = tz / ul;
       for (const c of course.colliders) {
@@ -1357,27 +1467,32 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
         const ahead = (c.x - s.x) * ux + (c.z - s.z) * uz;
         if (Math.abs((c.z - s.z) * ux - (c.x - s.x) * uz) > c.r + 2.5) continue;
         // (the drop is still to come: a drum whose top is below the rail here may not be by the time the bike reaches it)
-        if (ahead > 0 && ahead <= c.r + s.speed * GRIND.tipTurretLook) toWalk = c;
+        if (ahead > 0 && ahead <= c.r + s.speed * GRIND.washTurretLook) toWalk = c;
       }
-      if (toWalk && walkOff(s, course, toWalk, v, ux, uz, vr, GRIND.walkUp, walkV)) { vx = walkV[0]; vy = walkV[1]; vz = walkV[2]; }
-      else if (toWalk) {
-        // (no bay under the turret: square into the wall at walkOut)
+      if (toWalk) wait = true;
+      // every drum the wash-off would pass on its way down (a watch turret's crown under the rail,
+      // or the drum it stands against further down) is waited out: the bike stays on until it is
+      // past (dropping onto it, or glancing off it into the curb, is a bail)
+      else {
+        // Washed out toward the wall-walk: the walk is a lane between the merlons and the curb, no
+        // place for a slide. The bike drops into the lane and touches down square along it.
+        // Where the lane is not open (a large turret ahead, a stair, a drum's foot), it hangs on.
         const ws = course.wallSlope(s.z), inv = 1 / Math.hypot(1, ws);
-        vx = tx * v + GRIND.walkOut * inv; vz = tz * v - GRIND.walkOut * ws * inv; vy = vr + GRIND.walkUp;
+        if ((-tz * side) * inv + (tx * side) * (-ws * inv) > 0) {
+          if (walkOff(s, course, null, v, ux, uz, vr, GRIND.walkUp, walkV)) { walk = true; vx = walkV[0]; vy = walkV[1]; vz = walkV[2]; }
+          else wait = true;
+        }
+        if (!slipClear(s, course, vx, vy, vz, vr)) wait = true;
       }
-      // every drum the slip would pass on its way down (a watch turret's crown under the rail, or
-      // the drum it stands against further down) is waited out: the bike stays on until it is past
-      // (dropping onto it, or glancing off it into the curb, is a bail)
-      else if (!slipClear(s, course, vx, vy, vz, vr)) wait = true;
     }
-    if (!wait || toWalk) {
-      leave(vx, vy, vz, false, false);
-      s.railLock = Math.max(s.railLock, GRIND.tipLock);
+    if (!wait) {
+      leave(vx, vy, vz, !walk, false, walk);
+      s.railLock = Math.max(s.railLock, GRIND.washLock);
       s.immune = Math.max(s.immune, 0.6);
       s.softLand = true;
-      s.lean = (toWalk ? 1 : side) * 0.25;
-      if (toWalk) s.crownT = 0;
-      ev.emit({ type: 'callout', text: 'SLIPPED OFF' });
+      s.lean = (walk ? 1 : side) * 0.25;
+      if (walk) s.crownT = 0;
+      ev.emit({ type: 'callout', text: 'WASH OFF' });
       return;
     }
   }
@@ -1402,21 +1517,19 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
       const crown = Math.max(drumRadius(c, s.y - (MERLON_H - WALKWAY_H)), drumRadius(c, s.y + 0.2));
       if (ahead <= 0 || ahead > v * tf + crown + 0.35 + GRIND.stepOffMargin) continue;
       if (Math.abs((c.z - s.z) * ux - (c.x - s.x) * uz) > crown + 1) continue;
+      let vx: number, vy: number, vz: number;
       if (walkOff(s, course, c, v, ux, uz, vr, GRIND.walkUp, walkV)) {
-        s.vx = walkV[0]; s.vy = walkV[1]; s.vz = walkV[2];
+        vx = walkV[0]; vy = walkV[1]; vz = walkV[2];
       } else {
         const ws = course.wallSlope(s.z), inv = 1 / Math.hypot(1, ws);
-        s.vx = ux * v + GRIND.walkOut * inv; s.vz = uz * v - GRIND.walkOut * ws * inv; s.vy = vr + GRIND.walkUp;
+        vx = ux * v + GRIND.walkOut * inv; vz = uz * v - GRIND.walkOut * ws * inv; vy = vr + GRIND.walkUp;
       }
-      // it touches down along the walk's line, not angled at the curb
+      // it touches down along the walk's line, not angled at the curb, and square
       s.crownT = 0;
-      s.mode = 'air';
-      s.airT = 0; s.popped = false; s.coyote = 0;
-      s.entrySpeed = v; s.takeoffZ = s.z; s.takeoffX = s.x; s.takeoffMode = 'grind';
-      s.rail = null;
+      leave(vx, vy, vz, false, false, true);
+      s.entrySpeed = v;
       s.railLock = GRIND.walkLock;
       s.immune = Math.max(s.immune, 0.6);
-      ev.emit({ type: 'unlatch', endPop: false });
       ev.emit({ type: 'callout', text: 'STEP OFF' });
       return;
     }
@@ -1430,16 +1543,19 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   course.railPoint(r, s.railS, rh);
   s.x = rh.px; s.y = rh.py; s.z = rh.pz;
   s.vx = rh.tx * dir * s.speed; s.vy = rh.ty * dir * s.speed; s.vz = rh.tz * dir * s.speed;
-  s.heading = Math.atan2(-s.vx, -s.vz);
-  s.pitch = Math.atan2(s.vy, Math.hypot(s.vx, s.vz));
-  // the bike is seen to tip with the balance
-  s.lean = s.grindBalance * GRIND.leanShow;
+  // the line shown is damped onto the rail's chord: its knots never snap the bike or the camera
+  s.railHeading = dampAngle(s.railHeading, Math.atan2(-s.vx, -s.vz), GRIND.headingRate, dt);
+  s.railPitch = dampRate(s.railPitch, Math.atan2(s.vy, Math.hypot(s.vx, s.vz)), GRIND.pitchRate, dt);
+  s.heading = wrapAngle(s.railHeading);
+  s.pitch = s.railPitch;
+  // the bike leans into its slide
+  s.lean = dampRate(s.lean, (s.railYaw / GRIND.yawMax) * GRIND.leanShow, 12, dt);
 }
 
 const tq: RailHit = { rail: null!, seg: 0, s: 0, dist: 0, px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 };
 
 /**
- * F beside a parallel rail: a rail transfer. Looks GRIND.transferLook s down the rail for another
+ * Space with A / D toward a parallel rail: a rail transfer. Looks GRIND.transferLook s down the rail for another
  * one off to the side being steered (either side, the stick near centre) and, if there is one,
  * hops across onto it: up off the coping, carrying a little more speed along, the sideways throw
  * aimed at where the target will be when the hop comes down on it. The magnet then sees only that
@@ -1496,8 +1612,10 @@ function railTransfer(s: RiderState, ctx: SimContext, r: Rail, dir: number, stee
   s.railLock = 0;
   s.transferRail = best; s.transferT = T + 0.25;
   s.skipRail = r; s.skipRailT = T + GRIND.transferIgnore;
-  s.styleLatch = true;
-  s.grindSwitchCd = GRIND.switchCooldown;
+  const headingWas = s.heading;
+  s.heading = Math.atan2(-s.vx, -s.vz);
+  // (the hop across is a step, kept square to come down on the coping: any slide unwinds)
+  shedSlide(s, true, headingWas);
   s.squashV -= PHYS.suspPop * 0.5;
   s.lean = Math.sign(bestLat) * 0.15;
   // (it scores on the latch: a hop that never makes the other rail is not a transfer)
@@ -1762,6 +1880,7 @@ export function doBail(s: RiderState, ctx: SimContext, reason = 'crash') {
   s.bailT = 0;
   s.shake = 0.8;
   s.rail = null;
+  s.railYaw = 0; s.railYawV = 0; s.railSlideT = 0; s.railSlideCharge = 0; s.railWashT = 0;
   resetTricks(s.trick);
   s.revertYaw = 0;
   s.transferRail = null; s.transferT = 0;
@@ -1822,7 +1941,7 @@ function respawn(s: RiderState, ctx: SimContext) {
   s.landedT = 0;
   s.squash = 0; s.squashV = 0; s.whip = 0; s.whipV = 0; s.drifting = false; s.driftAngle = 0;
   s.revertT = 0; s.revertYaw = 0; s.scrubbed = false; s.scrubT = 0; s.scrubOwed = false; s.lipWindUp = 0;
-  s.grindKick = 0; s.softLand = false;
+  s.railYaw = 0; s.railYawV = 0; s.railSlideT = 0; s.railSlideCharge = 0; s.railWashT = 0; s.railSnapT = 0; s.softLand = false;
   s.transferRail = null; s.transferT = 0;
   // (the rings already flown stay flown: riding back through them is not a chain)
   s.ringChain = 0; s.ringLastChain = -1;

@@ -319,7 +319,7 @@ html, body {
 }
 .tk-chip.lost { color: rgba(221, 216, 255, 0.55); text-decoration: line-through; text-decoration-thickness: 1px; }
 .tk-join { font-style: normal; font-size: 15px; opacity: 0.6; }
-/* drift / wall ride / grind / manual: a 2 px hairline under the label, read like the flow meter */
+/* drift / rail slide / wall ride / manual: a 2 px hairline under the label, read like the flow meter */
 .tk-bar {
   position: absolute;
   left: 0;
@@ -335,51 +335,6 @@ html, body {
 /* super whip ready: warm crimson-gold */
 .tk-bar.s2 > b { background: linear-gradient(90deg, #ffd36a, #ff7a4a 60%, #ff4d5e); box-shadow: 0 0 10px rgba(255, 130, 80, 0.75); }
 .tk-chip.s2 { color: #fff3dc; }
-/* a rail: the hairline is the balance. A notch at its centre marks the sweet spot and a luminous
-   pip rides the line: white in hand, warm gold locked in, crimson-amber as the bike goes. */
-.tk-chip.bal { min-width: 172px; text-align: center; }
-.tk-bal { --pip: #fff; --pip-glow: rgba(255, 255, 255, 0.7); --sweet: rgba(255, 255, 255, 0.72); }
-.tk-bal.lock { --pip: #ffe6a0; --pip-glow: rgba(255, 214, 120, 0.9); --sweet: rgba(255, 226, 150, 0.9); }
-.tk-bal.perfect { --pip: #ffd36a; --pip-glow: rgba(255, 190, 80, 1); --sweet: #ffd98a; }
-.tk-bal.edge { --pip: #ff6a4e; --pip-glow: rgba(255, 96, 70, 0.95); }
-/* the sweet spot: the middle 28% of the line a shade brighter, closed by two 6 px ticks */
-.tk-sweet {
-  position: absolute;
-  left: 36%;
-  right: 36%;
-  top: 0;
-  bottom: 0;
-  background: var(--sweet);
-  transition: background 0.3s ease, box-shadow 0.3s ease;
-}
-.tk-sweet::before, .tk-sweet::after {
-  content: '';
-  position: absolute;
-  top: -2px;
-  width: 1px;
-  height: 6px;
-  background: var(--sweet);
-  box-shadow: 0 1px 0 var(--hud-shadow);
-  transition: background 0.3s ease;
-}
-.tk-sweet::before { left: 0; }
-.tk-sweet::after { right: 0; }
-.tk-bal.lock .tk-sweet { box-shadow: 0 0 8px rgba(255, 214, 120, 0.55); }
-.tk-bal.perfect .tk-sweet { box-shadow: 0 0 12px rgba(255, 190, 80, 0.85); }
-.tk-pip {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 3px;
-  height: 12px;
-  margin: -6px 0 0 -1.5px;
-  border-radius: 1.5px;
-  background: var(--pip);
-  box-shadow: 0 1px 0 var(--hud-shadow), 0 0 2px rgba(46, 59, 145, 0.9), 0 0 9px var(--pip-glow), 0 0 18px var(--pip-glow);
-  transition: background 0.25s ease, box-shadow 0.25s ease;
-}
-.tk-bal.edge .tk-pip { animation: tk-edge 0.28s ease-in-out infinite; }
-@keyframes tk-edge { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 /* results: a tinted typographic flash over a thin underline, no fills */
 .tk-badge {
   --tone: #fff;
@@ -406,8 +361,6 @@ html, body {
 .tk-badge.t-boost { --tone: #ffdcb4; --glow: rgba(255, 200, 140, 0.6); }
 .tk-badge.t-super { --tone: #ffc27e; --glow: rgba(255, 120, 60, 0.85); font-weight: 700; }
 .tk-badge.t-crown { --tone: #dcd5ff; --glow: rgba(205, 198, 250, 0.75); }
-.tk-badge.t-lock { --tone: #ffe6a0; --glow: rgba(255, 214, 120, 0.7); }
-.tk-badge.t-perfect { --tone: #ffd36a; --glow: rgba(255, 180, 70, 0.9); font-weight: 700; }
 .tk-score { font-size: 17px; letter-spacing: 0.06em; }
 /* "line ×2.0" behind a 1 px hairline divider, the small-caps of the score corner */
 .tk-mult {

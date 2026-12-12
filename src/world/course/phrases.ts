@@ -115,7 +115,7 @@ export const PHRASES: Record<string, Phrase> = {
     const a = drystoneWall(p, z0, { len, offset: vergeSide(p, z0, len + 30) * r(p, 15, 19), gaps: ri(p, 1, 2), gapLen: r(p, 3.5, 5.5), cairns: true });
     return z0 - a.z1 + 6;
   },
-  /** Twin walls 2.6-3.2 m apart off the line: grind one, F across to the other and back. A pump track beside them. */
+  /** Twin walls 2.6-3.2 m apart off the line: grind one, Space + A / D across to the other and back. A pump track beside them. */
   parallelRails(p, z0) {
     const len = r(p, 60, 110);
     pumpTrack(p, z0 - 10, { count: Math.max(3, Math.floor((len + 10) / 22)), wavelength: 22, amp: 0.45, halfW: 6 });

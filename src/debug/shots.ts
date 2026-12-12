@@ -1,4 +1,4 @@
-// ?shot=establishing|chase|wide|air : deterministic rider + camera placement, time frozen
+// ?shot=establishing|chase|wide|air|rail|railSide : deterministic rider + camera placement, time frozen
 // (GAME_DESIGN §3.5 / §4.3). Sets __telemetry.shotReady once the frame has settled.
 import { Vector3 } from 'three/webgpu';
 import type { Game } from '../app/Game';
@@ -10,6 +10,8 @@ import { WALL_X } from '../world/types';
 
 interface Recipe {
   x: number; z: number; speed: number; heading: number; lean: number; tuck?: number; sim?: boolean;
+  /** Onto the named rail with the real sim, D held from the latch for `slideT` s: a stone slide. */
+  rail?: string; slideT?: number;
   /** Air moving past the rider (world m/s) for the cape in this still; default is the live breeze. */
   air?: readonly [number, number, number];
 }
@@ -26,6 +28,9 @@ export const RECIPES: Record<string, Recipe> = {
   // in open sun between the wall's shadow and the last slalom gate's, so the bike's own shadow and trench read
   wide: { x: -9, z: -2300, speed: 24, heading: 0.01, lean: 0.04 },
   air: { x: -16, z: -2582, speed: 25, heading: 0, lean: 0, sim: true },
+  // a stone slide on the Causeway: thrown right across the coping, the rear swung out round the front tyre
+  rail: { x: 0, z: 0, speed: 20, heading: 0, lean: 0, rail: 'Causeway', slideT: 0.45 },
+  railSide: { x: 0, z: 0, speed: 20, heading: 0, lean: 0, rail: 'Causeway', slideT: 0.45 },
   title: { x: TITLE_VISTA.x, z: TITLE_VISTA.z, speed: 0, heading: TITLE_VISTA.heading, lean: 0 },
 };
 
@@ -47,7 +52,24 @@ export function setupShot(game: Game, name: string) {
   // rear-wheel ground contacts leading up to the still, [x, z, seconds ago, lean]: the furrow in the grass
   const track: [number, number, number, number][] = [];
   const rear = (): [number, number] => [s.x + Math.sin(s.heading) * 0.52, s.z + Math.cos(s.heading) * 0.52];
-  if (r.sim) {
+  if (r.rail) {
+    const rail = c.rails.find((q) => q.name === r.rail)!;
+    // in the air just over the rail 20 m in, moving down it
+    const p = rail.pts, l = Math.hypot(p[3] - p[0], p[5] - p[2]), u = Math.min(1, 20 / l);
+    const tx = (p[3] - p[0]) / l, tz = (p[5] - p[2]) / l;
+    s.x = p[0] + (p[3] - p[0]) * u; s.y = p[1] + (p[4] - p[1]) * u + 0.25; s.z = p[2] + (p[5] - p[2]) * u;
+    s.vx = tx * r.speed; s.vz = tz * r.speed; s.vy = -0.6; s.heading = Math.atan2(-tx, -tz);
+    s.mode = 'air'; s.airT = 0.3; s.pedaling = false;
+    let on = -1;
+    for (let i = 0; i < 120 * 3; i++) {
+      if ((s.mode as string) === 'grind' && on < 0) on = i;
+      inp.steer = on >= 0 ? 1 : 0;
+      step(s, inp, game.ctx, DT);
+      if (on >= 0 && (i - on) * DT >= (r.slideT ?? 0.4)) break;
+    }
+    // (no furrow on stone: one point far behind keeps the trail primed with nothing near the bike)
+    track.push([s.x + Math.sin(s.heading) * 60, s.z + Math.cos(s.heading) * 60, 3, 0], [s.x + Math.sin(s.heading) * 59, s.z + Math.cos(s.heading) * 59, 2.9, 0]);
+  } else if (r.sim) {
     // ride into the kicker with the real physics and freeze at the apex
     let airborne = false;
     let i = 0;
@@ -74,7 +96,7 @@ export function setupShot(game: Game, name: string) {
       track.push([rx + Math.sin(hm) * s.speed * tau, rz + Math.cos(hm) * s.speed * tau, tau, s.lean]);
     }
   }
-  s.pitch = s.mode === 'air' ? Math.atan2(s.vy, Math.hypot(s.vx, s.vz)) * 0.5 : Math.atan(-(s.nx * fx + s.nz * fz) / s.ny);
+  if (s.mode !== 'grind') s.pitch = s.mode === 'air' ? Math.atan2(s.vy, Math.hypot(s.vx, s.vz)) * 0.5 : Math.atan(-(s.nx * fx + s.nz * fz) / s.ny);
   // freeze the pose, then let the cape fly in the live breeze for four seconds so it is caught
   // mid-billow streaming off the rider's right shoulder (never a first-frame droop)
   const snap = emptySnapshot();
@@ -88,7 +110,7 @@ export function setupShot(game: Game, name: string) {
     view.stepCape(snap, { glide: 0, grind: 0, updraft: 0, still: 0, chargeLeft: 1, groundY, shadowed: s.shadowed ? 1 : 0, tier: 2, frozen: true, air: r.air }, DT, i * DT, i === 0);
   }
   view.primeTrail(track, s.speed);
-  view.director.applyShot(name, c, new Vector3(s.x, s.y, s.z));
+  view.director.applyShot(name, c, new Vector3(s.x, s.y, s.z), s.heading);
   game.shotAir = r.air ?? null;
   game.setFrozen(true);
   game.hud.root.style.display = new URLSearchParams(location.search).has('hud') ? '' : 'none';
@@ -99,5 +121,5 @@ export function setupShot(game: Game, name: string) {
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  (window as unknown as { __shot: unknown }).__shot = { name, rider: { x: s.x, y: s.y, z: s.z, mode: s.mode, vy: s.vy, airT: s.airT } };
+  (window as unknown as { __shot: unknown }).__shot = { name, rider: { x: s.x, y: s.y, z: s.z, mode: s.mode, vy: s.vy, airT: s.airT, railYaw: s.railYaw } };
 }

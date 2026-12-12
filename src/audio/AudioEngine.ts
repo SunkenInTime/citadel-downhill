@@ -30,6 +30,8 @@ export interface AudioParams {
   /** Power-slide depth 0..1 (|slip angle| over its max), and whether the tyres are on stone. */
   drift: number;
   stone: boolean;
+  /** On a rail: the stone slide's angle (rad, unsigned), 0 rolling straight. */
+  railYaw: number;
 }
 
 const MASTER = 0.85;
@@ -216,17 +218,33 @@ export class AudioEngine {
       case 'ring': this.bell(Math.min(e.chain, 7) + 5, 0.25, { maxDur: 2.5 }); break;
       // a low bronze toll marks a new zone; kept short and under the bike so it never masks the ride
       case 'zone': this.shot('world/bellDeep', { gain: 0.2, maxDur: 5 }, this.worldBus); break;
-      case 'latch':
+      case 'latch': {
+        // the tyres meet the coping: the landing's own recording, sized (and pitched) by the drop onto it
         this.hush = 0; this.grinding = true;
-        this.shot('bike/landSoft', { gain: e.clean ? 0.35 : 0.55, rate: 1.25 });
+        const imp = clamp01(e.impact / 6);
+        this.shot(imp > 0.55 ? 'bike/landHard' : 'bike/landSoft', { gain: 0.3 + 0.45 * imp, rate: 1.3 - 0.2 * imp + (Math.random() - 0.5) * 0.04, maxDur: 0.6 });
         break;
+      }
       case 'unlatch':
         this.grinding = false;
         if (e.endPop) this.shot('bike/hop', { gain: 0.5, rate: 1.05 });
         break;
-      case 'merlon':
-        if (now - this.lastMerlon > 0.08) { this.lastMerlon = now; this.shot('bike/landSoft', { gain: 0.18, rate: 1.5 + Math.random() * 0.2 }); }
+      case 'railJoint':
+        // a stone joint under the tyres: a short knock, a crisper clack across the stone in a slide
+        if (now - this.lastMerlon > 0.06) {
+          this.lastMerlon = now;
+          this.shot('bike/landHard', { gain: 0.1 + 0.16 * e.slide + (e.merlon ? 0.04 : 0), rate: 1.55 + 0.2 * e.slide + Math.random() * 0.12, maxDur: 0.18 });
+        }
         break;
+      case 'railSnap': {
+        // the rear bites back square: the drift boost's slot (a recorded whoosh) with the hop's snap under it
+        const k = 0.5 + 0.5 * e.charge;
+        if (!this.ui('driftBoost')) this.gust = Math.max(this.gust, 0.4 + 0.4 * k);
+        else this.gust = Math.max(this.gust, 0.25 + 0.25 * k);
+        this.shot('bike/hop', { gain: 0.25 + 0.2 * k, rate: 1.2 + Math.random() * 0.06, maxDur: 0.3 });
+        this.flap = Math.max(this.flap, 0.5 * k);
+        break;
+      }
       case 'wallStart': this.shot('bike/landSoft', { gain: 0.3, rate: 1.2 }); break;
       case 'bonk':
         // the tyres knock the stone: the hard landing's recorded thump, pitched up and short, with the
@@ -302,22 +320,26 @@ export class AudioEngine {
     // tyres: crossfade grass vs stone; the air hush cuts them within ~30 ms.
     // Thick meadow grass damps the roll: a warm ~900-1400 Hz lowpass and a lower level, so the
     // gravel crunch in the recording stays buried. Dressed stone stays open and bright.
-    const tyre = ground && !air && p.mode !== 'grind' ? (0.12 + 0.7 * sp) * live : 0;
-    const stone = p.stone || p.mode === 'wall' ? 1 : 0;
+    // (on a rail the tyres roll on stone too: rolled straight it is their sound, a slide scrapes over it)
+    const rail = p.mode === 'grind';
+    const slideK = rail ? smooth(10 * Math.PI / 180, 45 * Math.PI / 180, p.railYaw) : 0;
+    const tyre = (ground || rail) && !air ? (0.12 + 0.7 * sp) * live * (1 - 0.6 * slideK) : 0;
+    const stone = p.stone || p.mode === 'wall' || rail ? 1 : 0;
     const tyreRate = 0.8 + Math.min(v, 30) / 38;
     const tTau = air ? 0.01 : 0.06;
     L.tireGrass?.set(tyre * (1 - stone) * 0.6, tyreRate * 0.94, now, tTau, 900 + 500 * sp);
     L.tireStone?.set(tyre * stone * 0.9, tyreRate, now, tTau, 1500 + 10000 * sp);
 
-    // skids follow |drift angle| and speed (slide = lateral scrub)
-    const slip = Math.max(p.drift, clamp01(p.slide) * 0.6);
-    const skid = ground && !air ? slip * smooth(2, 10, v) * live : 0;
+    // skids follow |drift angle| and speed (slide = lateral scrub); deep in a stone slide the rear
+    // tyre skids across the coping too
+    const slip = Math.max(p.drift, clamp01(p.slide) * 0.6, rail ? smooth(25 * Math.PI / 180, 50 * Math.PI / 180, p.railYaw) * 0.8 : 0);
+    const skid = (ground || rail) && !air ? slip * smooth(2, 10, v) * live : 0;
     const skidRate = 0.9 + slip * 0.15 + Math.min(v, 25) / 120;
     L.skidDirt?.set(skid * (1 - stone) * 0.6, skidRate * 0.95, now, 0.05, 1000 + 500 * sp);
     L.skidStone?.set(skid * stone * 0.8, skidRate, now, 0.05);
 
-    // parapet grind
-    L.grind?.set(this.grinding ? (0.45 + 0.4 * sp) * live : 0, 0.85 + Math.min(v, 25) / 50, now, 0.03);
+    // the stone scrape: comes in with the slide (rolled straight, it is only the tyres)
+    L.grind?.set(this.grinding ? (0.08 + 0.8 * slideK) * (0.5 + 0.5 * sp) * live : 0, 0.8 + 0.15 * slideK + Math.min(v, 25) / 50, now, 0.04);
 
     // wind: level and brightness with speed; in the air it drops an octave and opens up
     const rush = smooth(0, 26, v + p.boost * 6 + (p.gliding ? 4 : 0));

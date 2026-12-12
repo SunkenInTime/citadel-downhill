@@ -174,28 +174,28 @@ export interface RiderState {
   magnetS: number;
   /** Seconds for which the grind magnet ignores rails (after stepping off one on purpose). */
   railLock: number;
-  /** Balance on the rail: -1 tipping off to the left of travel .. +1 to the right, and its rate (1/s). */
-  grindBalance: number;
-  grindBalanceV: number;
-  /** Seconds held inside the sweet spot (it drains outside it): GRIND.lockTime is LOCKED IN, perfectTime PERFECT. */
-  grindSweetT: number;
-  /** The best lock announced on this hold: 0 none, 1 locked in, 2 perfect. */
-  grindTier: number;
-  /** Seconds pegged at +-1: past GRIND.tipGrace the bike slips off. */
-  grindEdgeT: number;
-  /** Smith / Feeble held (E), the side the frame is kicked to (+1 right: Smith, -1 left: Feeble), and the kick as drawn (-1..1). */
-  grindSmith: boolean;
-  grindSide: number;
-  grindKick: number;
-  /** Rail switch (F): seconds left of the hop, of its cooldown, and of the calm it leaves in the balance. */
-  grindSwitchT: number;
-  grindSwitchCd: number;
-  grindCalm: number;
-  /** Phase of this grind's wander (from the rail and where it was latched): deterministic, different every rail. */
-  grindPhase: number;
-  /** Slipped off a rail: the drop that follows is a hard landing at worst, never a bail. */
+  /**
+   * The stone slide: the bike thrown across the coping (rad, + nose right of the line, as
+   * `driftAngle` and the whip), its rate (1/s), seconds continuously past GRIND.slideFrom, the
+   * charge built while sliding (0..1), seconds pegged at the edge (past GRIND.washTime it washes
+   * out), and the snap's cosmetic flash (counts down from GRIND.snapShow).
+   */
+  railYaw: number;
+  railYawV: number;
+  railSlideT: number;
+  railSlideCharge: number;
+  railWashT: number;
+  railSnapT: number;
+  /** Seconds since the last snap paid (GRIND.snapRecover). */
+  railSnapAgo: number;
+  /** Heading and pitch shown on the rail, damped toward its chord (its knots never snap the bike or the camera). */
+  railHeading: number;
+  railPitch: number;
+  /** A / D held through a square latch (-1, 0, +1): not a slide until it has been let go. */
+  railSteerLatch: number;
+  /** Washed off a rail: the drop that follows is a hard landing at worst, never a bail (held until the tyres have stayed down a moment). */
   softLand: boolean;
-  /** Rail transfer (F beside a parallel rail): the rail the hop is aimed at, and seconds the magnet keeps to it. */
+  /** Rail transfer (Space + A / D beside a parallel rail): the rail the hop is aimed at, and seconds the magnet keeps to it. */
   transferRail: Rail | null;
   transferT: number;
   /** F held through a transfer's take-off: not a spin until it has been let go. */
@@ -281,8 +281,8 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     lipWindUp: 0, scrubbed: false, scrubT: 0, scrubOwed: false, scrubAt: -1e9, revertT: 0, revertYaw: 0,
     predLand: { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, valid: false },
     rail: null, railS: 0, railDir: 1, railT: 0, merlonAcc: 0, magnet: 0, magnetRail: null, magnetS: 0, railLock: 0,
-    grindBalance: 0, grindBalanceV: 0, grindSweetT: 0, grindTier: 0, grindEdgeT: 0, grindSmith: false, grindSide: 1, grindKick: 0,
-    grindSwitchT: 0, grindSwitchCd: 0, grindCalm: 0, grindPhase: 0, softLand: false,
+    railYaw: 0, railYawV: 0, railSlideT: 0, railSlideCharge: 0, railWashT: 0, railSnapT: 0, railSnapAgo: 9, railHeading: heading, railPitch: 0, railSteerLatch: 0,
+    softLand: false,
     transferRail: null, transferT: 0, styleLatch: false, skipRail: null, skipRailT: 0, tapped: new Set(),
     wallT: 0, wallH: 0, wallFromRamp: 9, lastRamp: 9, wallBank: 0, wallBankV: 0, wallFace: 0, wallYaw: 0, wallKickT: 0, wallIn: 0, wallSeek: 0, crownT: 9, wallGrip: 0,
     bailT: 0, bailReason: '', immune: 0, safe: [],
@@ -321,12 +321,8 @@ export interface RiderSnapshot {
   trickHands: number; trickFeet: number; trickCurl: number;
   /** The rider's own inputs, for the body: handlebar command (-1 left .. +1 right) and the brake lever (0..1, straight braking only). */
   steer: number; brake: number;
-  /**
-   * Rail: 0/1 grinding, the balance (-1 left .. +1 right), the frame's kick across the coping
-   * (-1 Feeble .. +1 Smith), the rail switch's hop (0 -> 1 -> 0) and its whip (0 -> 1 -> 0 -> -1 -> 0),
-   * and the lock (0 .. 1 locked in .. 2 perfect).
-   */
-  grind: number; grindBal: number; grindKick: number; grindHop: number; grindWhip: number; grindLock: number;
+  /** Rail: 0/1 on it, the stone slide's angle (rad, + nose right), its charge (0..1), and the snap's flash (1 -> 0). */
+  grind: number; railYaw: number; railCharge: number; railSnap: number;
 }
 
 export const emptySnapshot = (): RiderSnapshot => ({
@@ -335,7 +331,7 @@ export const emptySnapshot = (): RiderSnapshot => ({
   wallRoll: 0, wallOn: 0, wallFace: 0, wallYaw: 0, wallKick: 0, wallGrip: 0,
   driftAngle: 0, drift: 0, driftCharge: 0, driftBoost: 0,
   squash: 0, whip: 0, air: 0, pedal: 0, manual: 0, slide: 0, scrub: 0, revertYaw: 0, trickHands: 0, trickFeet: 0, trickCurl: 0,
-  steer: 0, brake: 0, grind: 0, grindBal: 0, grindKick: 0, grindHop: 0, grindWhip: 0, grindLock: 0,
+  steer: 0, brake: 0, grind: 0, railYaw: 0, railCharge: 0, railSnap: 0,
 });
 
 export function snapshot(s: RiderState, o: RiderSnapshot) {
@@ -356,20 +352,9 @@ export function snapshot(s: RiderState, o: RiderSnapshot) {
   o.steer = s.mode === 'ground' ? s.steerCmd : 0;
   o.brake = s.mode === 'ground' && s.braking ? s.brakeLever : 0;
   const rail = s.mode === 'grind';
-  o.grind = rail ? 1 : 0; o.grindBal = rail ? s.grindBalance : 0; o.grindKick = s.grindKick;
-  // (shaped here, not in the rig: both are 0 at either end of the hop, so a frame interpolated
-  // across its last tick never shows the bike back at the top of it)
-  const hop = rail && s.grindSwitchT > 0 ? 1 - s.grindSwitchT / GRIND.switchTime : 0;
-  o.grindHop = Math.sin(Math.PI * hop); o.grindWhip = Math.sin(2 * Math.PI * hop);
-  o.grindLock = rail ? grindLock(s.grindSweetT) : 0;
+  o.grind = rail ? 1 : 0; o.railYaw = s.railYaw; o.railCharge = rail ? s.railSlideCharge : 0;
+  o.railSnap = s.railSnapT > 0 ? s.railSnapT / GRIND.snapShow : 0;
   return o;
-}
-
-/** The lock a hold in the sweet spot has earned: 0 .. 1 at LOCKED IN .. 2 at PERFECT. */
-export function grindLock(sweetT: number) {
-  const lock = Math.min(1, Math.max(0, sweetT / GRIND.lockTime));
-  const perfect = Math.min(1, Math.max(0, (sweetT - GRIND.lockTime) / (GRIND.perfectTime - GRIND.lockTime)));
-  return lock + perfect;
 }
 
 const lerpA = (a: number, b: number, t: number) => {
@@ -379,9 +364,9 @@ const lerpA = (a: number, b: number, t: number) => {
   return a + d * t;
 };
 
-/** The bike's yaw off the line as drawn (rad, + nose left): the spin, the whip, a landing's leftover past the slip angle, and the slip. */
+/** The bike's yaw off the line as drawn (rad, + nose left): the spin, the whip, a landing's leftover past the slip angle, the slip and the stone slide. */
 export const drawnYaw = (sn: RiderSnapshot) =>
-  sn.trickYaw - sn.whip * PHYS.whipYaw * (1 - sn.scrub * (1 - TRICK.scrubYaw)) + sn.revertYaw - sn.driftAngle;
+  sn.trickYaw - sn.whip * PHYS.whipYaw * (1 - sn.scrub * (1 - TRICK.scrubYaw)) + sn.revertYaw - sn.driftAngle - sn.railYaw;
 
 export function lerpSnapshot(a: RiderSnapshot, b: RiderSnapshot, t: number, o: RiderSnapshot) {
   for (const k in o) {

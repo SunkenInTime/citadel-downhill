@@ -82,7 +82,7 @@ export class Game {
   private perchTop: Partial<Record<'gate' | 'turretL' | 'turretLB', number>> = {};
   private perchCache: { src: unknown; n: number; out: Perch[] } = { src: null, n: -1, out: [] };
   /** What the HUD's trick indicator reads each frame (reused, never reallocated). */
-  private ride: RideFrame = { mode: 'ground', airT: 0, speed: 0, chain: [], live: -1, manual: false, drift: -1, driftStage: 0, lineOpen: false, mult: 1, grindBal: 0, grindMove: 0, grindLock: 0 };
+  private ride: RideFrame = { mode: 'ground', airT: 0, speed: 0, chain: [], live: -1, manual: false, drift: -1, driftStage: 0, lineOpen: false, mult: 1, rail: -1, railStage: 0 };
 
   constructor(readonly canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
     this.hud = new Hud(hudRoot);
@@ -361,11 +361,17 @@ export class Game {
       }
       case 'driftHop': v.particles.spray(s.stone ? 'dust' : 'blade', s.x, s.y + 0.05, s.z, 10, 0, 2, 0, 2, 0.3); break;
       case 'latch': {
-        // the tyres bite the coping: dust, and a first burst of sparks thrown on down the rail
-        v.particles.emit('dust', s.x, s.y, s.z, 8, 0.3);
-        v.particles.spray('ember', s.x, s.y + 0.03, s.z, 16, s.vx * 0.5, 2.2, s.vz * 0.5, 2.4, 0.2);
+        // the tyres bite the coping: dust, as much as the drop onto it; landed already sliding, the
+        // rear scrapes in with a first burst of sparks
+        v.particles.emit('dust', s.x, s.y, s.z, Math.round(4 + Math.min(8, e.impact * 2)), 0.3);
+        if (Math.abs(s.railYaw) > GRIND.slideFrom) v.particles.spray('spark', s.x, s.y + 0.03, s.z, 12, s.vx * 0.4, 1.8, s.vz * 0.4, 2.2, 0.2);
+        v.director.jolt(Math.min(0.9, 0.15 + e.impact * 0.12));
         break;
       }
+      case 'railSnap':
+        // the slide squares up and the rear bites: the lens punches (the spark burst is the rig's own)
+        v.director.fovKick = Math.max(v.director.fovKick, 1.6 + 1.4 * e.charge);
+        break;
       case 'unlatch':
         // an End Pop kicks off the last stone
         if (e.endPop) {
@@ -374,7 +380,11 @@ export class Game {
           v.particles.spray('dust', s.x, s.y - 0.05, s.z, 6, s.vx * 0.2, 0.6, s.vz * 0.2, 1, 0.2);
         }
         break;
-      case 'merlon': v.particles.emit('chip', s.x, s.y, s.z, 2, 0.1); break;
+      case 'railJoint':
+        // a stone joint under the tyres: a knock through the frame, harder across the stone in a slide
+        if (e.merlon || e.slide > 0.2) v.particles.emit('chip', s.x, s.y, s.z, 1 + Math.round(2 * e.slide), 0.1);
+        v.director.jolt(0.12 + 0.4 * e.slide);
+        break;
       case 'bonk':
         // the tyres knock the stone's top: grit and a few pale sparks off the coping, thrown on with the bike
         v.director.fovKick = Math.max(v.director.fovKick, 1.2);
@@ -606,6 +616,7 @@ export class Game {
         // the slide's skid layer, and a lighter rear-brake skid while braking hard at speed
         drift: s.drifting ? Math.min(1, Math.abs(s.driftAngle) / DRIFT.angleMax) : s.braking && grounded && s.speed > 4 ? 0.3 * Math.min(1, s.speed / 16) : 0,
         stone: s.stone,
+        railYaw: s.mode === 'grind' ? Math.abs(s.railYaw) : 0,
       }, dt);
       const r = telemetry.rider;
       r.x = +s.x.toFixed(2); r.y = +s.y.toFixed(2); r.z = +s.z.toFixed(2); r.speed = +s.speed.toFixed(2);
@@ -626,10 +637,10 @@ export class Game {
     r.lineOpen = s.line.open; r.mult = s.line.mult;
     r.drift = s.drifting && s.mode === 'ground' ? Math.min(1, s.driftCharge / DRIFT.chargeCap) : -1;
     r.driftStage = s.driftT >= DRIFT.superT ? 2 : s.driftT >= DRIFT.commitT && s.driftCharge >= DRIFT.commitCharge ? 1 : 0;
-    // the rail: where the balance is, what is being held, and whether it has locked in
-    r.grindBal = s.grindBalance;
-    r.grindMove = s.grindSwitchT > 0 ? 4 : s.grindSmith ? (s.grindSide > 0 ? 1 : 2) : s.tuck > 0.5 ? 3 : 0;
-    r.grindLock = s.mode !== 'grind' ? 0 : s.grindSweetT >= GRIND.perfectTime ? 2 : s.grindSweetT >= GRIND.lockTime ? 1 : 0;
+    // the rail: rolling (0), or a stone slide's charge (0..1) and whether letting go now snaps (1)
+    const sliding = s.mode === 'grind' && (s.railSlideT > 0 || Math.abs(s.railYaw) > GRIND.slideFrom);
+    r.rail = s.mode !== 'grind' ? -1 : sliding ? Math.max(0.02, s.railSlideCharge) : 0;
+    r.railStage = sliding && s.railSlideT >= GRIND.snapCommit ? 1 : 0;
     chain.length = 0;
     r.live = -1;
     if (s.mode === 'air') {
