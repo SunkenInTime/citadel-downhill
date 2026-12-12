@@ -2,8 +2,10 @@
 import './hud.css';
 import type { GameEvent } from '../core/events';
 import { InputViz } from './InputViz';
+import { KeyViz } from './KeyViz';
 import { TouchControls } from './TouchControls';
 import type { Input } from '../input/Input';
+import type { Action } from '../config/controls';
 
 export type ModeId = 'timeAttack' | 'flowScore' | 'endless';
 const MODE_LABELS: [ModeId, string][] = [
@@ -57,6 +59,8 @@ const STRIP_PAD: [Cap[], string][] = [
 
 /** Prompts that, while the strip is up, light the strip's own key instead. */
 const PROMPT_CUE: Record<string, string> = { 'hold w to pedal': 'pedal', 'hold shift': 'pump' };
+/** And the key they pulse on the live key legend. */
+const PROMPT_KEY: Record<string, Action> = { 'hold w to pedal': 'up', 'hold shift': 'heavy' };
 /** The same nudges for a rider on the touch controls. */
 const PROMPT_TOUCH: Record<string, string> = { 'hold w to pedal': 'push the stick up to pedal', 'hold shift': 'hold pump down the dips' };
 
@@ -128,6 +132,10 @@ export class Hud {
   readonly root: HTMLElement;
   /** Live controller, bottom-right (shown while a pad is connected). */
   readonly inputViz: InputViz;
+  /** Live keys and mouse buttons, in the same corner, for a rider on the keyboard. */
+  private keyViz: KeyViz;
+  /** Tab put the key legend away. */
+  private keyVizOff = false;
   private run: HTMLElement;
   private clock: HTMLElement;
   private split: HTMLElement;
@@ -180,7 +188,7 @@ export class Hud {
   /** Thumb stick and buttons, for a rider with no keys. */
   readonly touch: TouchControls;
 
-  constructor(root: HTMLElement, input: Input) {
+  constructor(root: HTMLElement, private input: Input) {
     this.root = root;
     const rows = CONTROLS.map((c) => `
       <div class="cc-row">
@@ -199,6 +207,7 @@ export class Hud {
         <div class="hud-prompt"></div>
         <div class="hud-keys"></div>
         <div class="hud-inputviz"></div>
+        <div class="hud-keyviz"></div>
       </div>
       <div class="hud-wipe"></div>
       <div class="screen title">
@@ -239,6 +248,7 @@ export class Hud {
     this.railHint = q('.tk-rail');
     this.wipe = q('.hud-wipe');
     this.inputViz = new InputViz(q('.hud-inputviz'));
+    this.keyViz = new KeyViz(q('.hud-keyviz'));
     this.touch = new TouchControls(this.run, input);
     this.touch.onMode = () => this.touchChanged();
 
@@ -330,6 +340,8 @@ export class Hud {
   private applyPrompt() {
     const text = this.promptText;
     const stripUp = this.keys.classList.contains('show') && !this.touch.on;
+    // on the keyboard the nudge also pulses its key on the live legend
+    this.keyViz.cue(text ? PROMPT_KEY[text] ?? null : null);
     const cue = text && stripUp ? PROMPT_CUE[text] : undefined;
     const el = cue ? (this.keys.querySelector(`.ks[data-w="${cue}"]`) as HTMLElement | null) : null;
     if (el !== this.cueEl) { this.cueEl?.classList.remove('cue'); el?.classList.add('cue'); this.cueEl = el; }
@@ -359,6 +371,8 @@ export class Hud {
   /** A run begins: the strip shows for at least KEYS_MIN seconds, and until the rider is moving. */
   showKeys() {
     const pad = this.padConnected();
+    // on the keyboard the live key legend is up for the whole run, and says the same
+    if (!pad) { this.keysT = -1; this.keys.classList.remove('show'); this.applyPrompt(); return; }
     if (pad !== this.keysPad) this.renderStrip(pad);
     this.keysT = 0;
     this.keys.classList.add('show');
@@ -367,6 +381,7 @@ export class Hud {
 
   /** Tab / ?: pin the strip on, or put it away. */
   toggleKeys() {
+    if (!this.padConnected()) { this.keyVizOff = !this.keyVizOff; return; }
     const on = this.keys.classList.contains('show');
     this.keysPinned = !on;
     this.keysT = -1;
@@ -484,6 +499,7 @@ export class Hud {
       this.active[i].t -= dt;
       if (this.active[i].t <= 0) { this.active[i].el.remove(); this.active.splice(i, 1); }
     }
+    this.keyViz.update(this.input, !!ride && !this.keyVizOff && this.kind() === 'k');
     if (!ride) return;
 
     // run-start strip: up for KEYS_MIN s, and until the bike is rolling

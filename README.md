@@ -33,6 +33,8 @@ Rails are stone slides on a coping as wide as the stone. Land on a parapet where
 
 On a phone or tablet the game puts up touch controls as soon as a finger touches the screen. The left thumb gets a stick that appears wherever it lands: up pedals, down brakes, sideways steers, and down with a side is the power-slide. In the air the stick picks the trick's direction, as the keys do. The right thumb has four buttons, Hop, Pump, Trick and Spin, and it can roll from one onto the next without lifting. Restart and the mode list are in the top corner. Android goes fullscreen and landscape when a run starts; an iPhone plays whichever way you hold it. Pressing a key puts the touch controls away.
 
+On the keyboard a live key legend sits above the score for the whole run: Shift, W A S D, Space and the two mouse buttons, each labelled with what it does and lit while you hold it. `Tab` puts it away and brings it back.
+
 Connect a controller and a live Xbox-style pad visualizer appears above the score, showing your sticks, triggers and buttons.
 
 ## Browser support

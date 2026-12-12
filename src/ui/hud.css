@@ -422,6 +422,80 @@ html, body {
 /* the first few rails: what the balance line wants, under it */
 .tk-rail { transform: translateY(40px); }
 
+/* ---------------------------------------------------------------- live keys, bottom-right
+   The keyboard rider's counterpart of the pad drawing below: hairline caps laid out as the hands
+   find them, what each does under it, the same warm gold while held. */
+
+.hud-keyviz {
+  position: absolute;
+  right: 36px;
+  bottom: 112px;
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-shadow: 0 1px 0 var(--hud-shadow), 0 0 2px rgba(46, 59, 145, 0.85), 0 0 10px rgba(46, 59, 145, 0.6);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.4s ease, transform 0.4s ease;
+}
+.hud-keyviz.show { opacity: 1; transform: none; }
+.kv-g { display: grid; justify-items: center; gap: 4px; white-space: nowrap; }
+.kv-g > span { opacity: 0.92; line-height: 1.2; }
+.kv-g > span i { font-style: normal; font-weight: 600; font-size: 10px; }
+.kv-row { display: flex; gap: 4px; }
+.kv-k {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 0 0 0.08em;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 4px;
+  background: rgba(9, 22, 66, 0.3);
+  box-shadow: 0 1px 0 rgba(46, 59, 145, 0.7);
+  transition: background 0.07s ease, color 0.07s ease, border-color 0.07s ease, box-shadow 0.07s ease;
+}
+.kv-shift { width: 54px; }
+.kv-space { width: 92px; }
+/* the two mouse buttons: the top of a mouse, split down the middle */
+.kv-mouse { gap: 2px; padding-bottom: 12px; position: relative; }
+.kv-mouse .kv-k { width: 24px; min-width: 0; height: 28px; border-radius: 12px 3px 3px 3px; }
+.kv-mouse .kv-k + .kv-k { border-radius: 3px 12px 3px 3px; }
+.kv-mouse::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+  background: rgba(9, 22, 66, 0.3);
+}
+.kv-k.on {
+  background: #ffd98a;
+  border-color: #ffd98a;
+  color: var(--hud-shadow);
+  text-shadow: none;
+  box-shadow: 0 0 9px rgba(255, 200, 100, 0.8);
+}
+.kv-k.cue:not(.on) { animation: kv-cue 1.3s ease-in-out infinite; }
+@keyframes kv-cue {
+  0%, 100% { box-shadow: 0 1px 0 rgba(46, 59, 145, 0.7); border-color: rgba(255, 255, 255, 0.72); }
+  50% { box-shadow: 0 0 12px rgba(255, 255, 255, 0.95); border-color: #fff; background: rgba(255, 255, 255, 0.3); }
+}
+
 /* ---------------------------------------------------------------- live controller, bottom-right
    Xelu's CC0 Xbox Series X diagram as authored: white line art with the HUD's ink drop, no card.
    Held buttons fill warm gold (their glyph turns ink); analog travel lights white with a lilac fill. */
@@ -641,6 +715,7 @@ html, body {
 }
 
 @media (max-height: 820px) {
+  .hud-keyviz { bottom: 100px; }
   .hud-inputviz { bottom: 108px; transform: scale(.7) translateY(6px); }
   .hud-inputviz.show { transform: scale(.7); }
   .title-card { top: 11%; }
@@ -661,7 +736,7 @@ html, body {
   .title { background: linear-gradient(100deg,#071739bb,transparent 95%); }
   .title-hint { font-size: 11px; gap: 12px; }
   .cc-row { grid-template-columns: 70px auto; }
-  .cc-p, .hud-keys, .hud-inputviz { display: none; }
+  .cc-p, .hud-keys, .hud-inputviz, .hud-keyviz { display: none; }
   .cc-util { flex-wrap: wrap; }
   .tk-chip, .tk-score { font-size: 14px; }
   .tk-badge { font-size: 13px; }
@@ -684,7 +759,7 @@ html, body {
    rider is on them (ui/TouchControls). */
 
 .cc-t, .cc-what .cc-touch { display: none; }
-.touch .cc-k, .touch .cc-p, .touch .cc-what .cc-keys, .touch .cc-util, .touch .th-choose, .touch .hud-keys, .touch .hud-inputviz,
+.touch .cc-k, .touch .cc-p, .touch .cc-what .cc-keys, .touch .cc-util, .touch .th-choose, .touch .hud-keys, .touch .hud-inputviz, .touch .hud-keyviz,
 .touch .title-hint kbd, .touch .res-actions kbd { display: none; }
 .touch .cc-t { display: flex; align-items: baseline; white-space: nowrap; }
 .touch .cc-what .cc-touch { display: block; }
