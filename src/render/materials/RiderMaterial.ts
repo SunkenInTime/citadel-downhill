@@ -13,7 +13,7 @@ import { MeshBasicNodeMaterial, DoubleSide, type Texture } from 'three/webgpu';
 import {
   Fn, normalWorld, positionWorld, positionLocal, positionGeometry, normalLocal, tangentLocal, cameraPosition, normalize, mix, dot, abs, pow,
   float, vec3, faceDirection, smoothstep, attribute, uniform, texture, uv, dFdx, dFdy, cross, inverseSqrt, max, min, sqrt, saturate, sin,
-  clamp, tangentWorld, exp, modelWorldMatrix, vec4, length, asin, cos,
+  clamp, tangentWorld, exp, modelWorldMatrix, vec4, length, asin, cos, select,
 } from 'three/tsl';
 import { RIDER, SUN_COLOR, SUN_DIR } from '../../config/look';
 import { col } from '../tsl/palette';
@@ -207,10 +207,11 @@ function hairMaterial(dyn: SunMap) {
 
   // ---- vertex: minimum on-screen width, then wind
   const sideSign = uv().x.mul(2).sub(1);
-  const sideDir = normalize(cross(normalLocal, tangentLocal.xyz));
+  const sideRaw = cross(normalLocal, tangentLocal.xyz);
+  const sideDir = sideRaw.div(max(length(sideRaw), 1e-5));
   const worldP = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz;
   const camD = length(cameraPosition.sub(worldP));
-  const authored = float(0.000125).add(pow(float(1).sub(t), 1.9).mul(0.001075));
+  const authored = float(0.000125).add(pow(max(float(1).sub(t), 1e-5), 1.9).mul(0.001075));
   const wanted = min(camD.mul(riderUniforms.pxAngle).mul(RIDER.hairMinPx * 0.5), 0.0045).mul(mix(float(1), float(0.3), t.mul(t)));
   const widen = sideDir.mul(sideSign).mul(max(wanted.sub(authored), 0));
   const sp = clamp(riderUniforms.speed.div(26), 0, 1);
@@ -237,7 +238,7 @@ function hairMaterial(dyn: SunMap) {
 
     // melanin: deep chestnut at the root to warm honey-gold at the tip, +/-8% per strand
     const grad = smoothstep(0.02, 0.96, t);
-    const base: N = mix(col(RIDER.hairRoot), col(RIDER.hairTip), pow(grad, 0.85)).mul(id.sub(0.5).mul(0.16).add(1));
+    const base: N = mix(col(RIDER.hairRoot), col(RIDER.hairTip), pow(max(grad, 1e-5), 0.85)).mul(id.sub(0.5).mul(0.16).add(1));
 
     const sinTL = clamp(dot(T, L), -1, 1), sinTV = clamp(dot(T, V), -1, 1);
     const Lp: N = L.sub(T.mul(sinTL)), Vp: N = V.sub(T.mul(sinTV));
@@ -264,7 +265,9 @@ function hairMaterial(dyn: SunMap) {
     const TRT: N = tTRT.mul(hairG(float(r2 * 2), sum.sub(4 * shift)).mul(exp(cosPhi.mul(17).sub(16.78))).mul(float(1).sub(fTRT).mul(float(1).sub(fTRT)).mul(fTRT)));
     // multiple scattering through the body of the hair (Kajiya diffuse blended with a wrapped fake normal)
     const kajiya = float(1).sub(abs(sinTL));
-    const fake: N = normalize(V.sub(T.mul(sinTV)));
+    const fakeRaw: N = V.sub(T.mul(sinTV));
+    const fakeLen: N = length(fakeRaw);
+    const fake: N = select(fakeLen.greaterThan(1e-4), fakeRaw.div(max(fakeLen, 1e-4)), Nn);
     const wrapNL = saturate(dot(fake, L).add(1).mul(0.25));
     const lumB = max(dot(base, LUMA), 1e-3);
     const scatter: N = mix(base, sqrt(base), 0.4).mul(mix(wrapNL, kajiya, 0.33)).mul(pow(base.div(lumB), float(1).sub(vis))).mul(1 / Math.PI);

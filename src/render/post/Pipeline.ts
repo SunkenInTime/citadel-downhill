@@ -7,7 +7,7 @@ import { RenderPipeline, Matrix4, Vector2, Vector3, Color, UnsignedByteType, typ
 import {
   Fn, pass, mrt, output, vec4, vec3, vec2, float, uniform, positionWorld, cameraPosition, screenUV, screenCoordinate, max, min, exp,
   select, smoothstep, length, clamp, mix, sRGBTransferOETF, Loop, luminance, ivec2, floor, normalize, cross, dot, acos,
-  cos, sin, abs, If, rtt, dFdx, dFdy, mod, step, sqrt, saturate,
+  cos, sin, abs, If, rtt, dFdx, dFdy, mod, step, sqrt, saturate, floatBitsToUint, uint,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { POST, AERIAL } from '../../config/look';
@@ -31,6 +31,13 @@ const cover = (w: N): N => clamp(w.add(1), 0, 1);
 const turf = (w: N): N => clamp(w, 0, 1);
 /** Below half coverage a texel counts as sky for sampling. */
 const GEO_MIN = 0.5;
+/** Bit-level IEEE-754 check for NaN or +/-Inf (all 8 exponent bits set); compilers cannot fold it away on Metal/D3D. */
+const isNonFinite = (x: N): N => (floatBitsToUint(x) as N).bitAnd(uint(0x7f800000)).equal(uint(0x7f800000));
+const safeFloat = (x: N, lo: number, hi: number, fallback = lo): N => select(isNonFinite(x), float(fallback), clamp(x, lo, hi));
+const safeVec3 = (v: N, hi = 16): N => {
+  const bad = isNonFinite(v.x).or(isNonFinite(v.y)).or(isNonFinite(v.z));
+  return select(bad, vec3(0, 0, 0), clamp(v, vec3(0, 0, 0), vec3(hi, hi, hi)));
+};
 
 export class Pipeline {
   readonly rp: RenderPipeline;
@@ -95,7 +102,9 @@ export class Pipeline {
       // fragment's position at full float precision: no normal map, no smoothing across a bumpy
       // brick or a moss leaf, so it cannot shimmer as the stone slides under the pixels. (The gbuffer's
       // half-float positions are too coarse to difference: at 20 m their step is ~0.8 of a pixel.)
-      const geoN: N = normalize(cross(dFdx(rel), dFdy(rel)));
+      const geoRaw: N = cross(dFdx(rel), dFdy(rel));
+      const geoLen: N = length(geoRaw);
+      const geoN: N = select(geoLen.greaterThan(1e-6), geoRaw.div(max(geoLen, 1e-6)), vec3(0, 1, 0));
       const targets: Record<string, N> = this.giOn
         ? { output, gbuf: vec4(rel, select(length(positionWorld).lessThan(1.01), float(-1), float(0))), nrm: vec4(geoN.mul(0.5).add(0.5), 1) }
         : { output, gbuf: vec4(rel, 0) };
@@ -126,8 +135,16 @@ export class Pipeline {
     }
 
     const bloomPass = bloom(lit, POST.bloomStrength, POST.bloomRadius, POST.bloomThreshold);
+    // Bit-level finite firewall before Bloom's 5-mip Gaussian pyramid: on Metal/Safari a single NaN/+Inf
+    // pixel in RGBA16F would otherwise bloom across ~700 px into a blinding screen-filling white glow.
+    bloomPass.highPassFn = Fn(({ input, threshold, smoothWidth }: { input: N; threshold: N; smoothWidth: N }) => {
+      const safeIn: N = safeVec3(input.rgb, 8);
+      const v: N = luminance(safeIn);
+      const alpha: N = smoothstep(threshold, threshold.add(smoothWidth), v);
+      return vec4(safeIn.mul(alpha), 1);
+    });
     const litRGB: N = (this.giOn || !this.mbOn) ? lit.sample(screenUV).rgb : (lit as N).rgb;
-    const hdr = litRGB.add((bloomPass as N).rgb.mul(u.bloomOn));
+    const hdr = safeVec3(litRGB, 16).add(safeVec3((bloomPass as N).rgb, 8).mul(u.bloomOn));
 
     const display = Fn(() => {
       const c: N = max(hdr, vec3(0, 0, 0));
@@ -206,28 +223,30 @@ export class Pipeline {
     const pass1 = Fn(() => {
       const st: N = screenUV;
       const base: N = colorTex.sample(st);
-      const out: N = vec4(base.rgb, 0).toVar();
+      const out: N = vec4(safeVec3(base.rgb, 16), 0).toVar();
       If(mb.gain.add(mb.peri).greaterThan(0.0001), () => {
         const g: N = gbufTex.sample(st);
         const tf0: N = step(0.5, g.w);
         out.w.assign(tf0);
-        If(cover(g.w).greaterThanEqual(GEO_MIN), () => {
+        const gOk: N = isNonFinite(g.x).or(isNonFinite(g.y)).or(isNonFinite(g.z)).or(isNonFinite(g.w)).not();
+        If(gOk.and(cover(g.w).greaterThanEqual(GEO_MIN)), () => {
           const { v, len, tf } = streak(st, g);
-          If(len.greaterThan(mb.minFrac), () => {
+          If(isNonFinite(len).not().and(len.greaterThan(mb.minFrac)), () => {
             const dC: N = length(g.xyz);
             const acc: N = vec4(0).toVar();
             Loop(TAPS, ({ i }: { i: N }) => {
               const t: N = float(i).add(0.5).div(TAPS).sub(0.5);
-              const uvi: N = st.sub(v.mul(t));
+              const uvi: N = clamp(st.sub(v.mul(t)), vec2(0, 0), vec2(1, 1));
               const gi: N = gbufTex.sample(uvi).level(0);
               const ci: N = colorTex.sample(uvi).level(0);
+              const ciBad: N = isNonFinite(ci.r).or(isNonFinite(ci.g)).or(isNonFinite(ci.b)).or(isNonFinite(gi.x)).or(isNonFinite(gi.y)).or(isNonFinite(gi.z));
               const same: N = float(1).sub(abs(tf.sub(step(0.5, gi.w))));
               const dd: N = abs(length(gi.xyz).sub(dC)).div(max(dC, 1e-3));
               const near: N = float(1).sub(smoothstep(periDepth * 0.5, periDepth, dd)).mul(step(GEO_MIN, cover(gi.w)));
-              const w: N = same.mul(mix(near, float(1), tf));
-              acc.addAssign(vec4(ci.rgb.mul(w), w));
+              const w: N = select(ciBad, float(0), same.mul(mix(near, float(1), tf)));
+              acc.addAssign(vec4(safeVec3(ci.rgb, 16).mul(w), w));
             });
-            If(acc.w.greaterThan(0.5), () => { out.assign(vec4(acc.rgb.div(acc.w), tf)); });
+            If(acc.w.greaterThan(0.5), () => { out.assign(vec4(safeVec3(acc.rgb.div(acc.w), 16), tf)); });
           });
         });
       });
@@ -239,22 +258,24 @@ export class Pipeline {
     return Fn(() => {
       const st: N = screenUV;
       const a: N = p1.sample(st);
-      const out: N = vec4(a.rgb, 1).toVar();
+      const out: N = vec4(safeVec3(a.rgb, 16), 1).toVar();
       const dbgLen: N = float(0).toVar();
       If(mb.gain.add(mb.peri).greaterThan(0.0001), () => {
         const g: N = gbufTex.sample(st);
-        If(cover(g.w).greaterThanEqual(GEO_MIN), () => {
+        const gOk: N = isNonFinite(g.x).or(isNonFinite(g.y)).or(isNonFinite(g.z)).or(isNonFinite(g.w)).not();
+        If(gOk.and(cover(g.w).greaterThanEqual(GEO_MIN)), () => {
           const { v, len, tf } = streak(st, g);
           dbgLen.assign(len);
-          If(len.greaterThan(mb.minFrac), () => {
+          If(isNonFinite(len).not().and(len.greaterThan(mb.minFrac)), () => {
             const acc: N = vec4(0).toVar();
             Loop(TAPS, ({ i }: { i: N }) => {
               const t: N = float(i).add(0.5).div(TAPS).sub(0.5).div(TAPS);
-              const ai: N = p1.sample(st.sub(v.mul(t))).level(0);
-              const w: N = clamp(float(1).sub(abs(tf.sub(ai.a)).mul(2)), 0, 1);
-              acc.addAssign(vec4(ai.rgb.mul(w), w));
+              const ai: N = p1.sample(clamp(st.sub(v.mul(t)), vec2(0, 0), vec2(1, 1))).level(0);
+              const aiBad: N = isNonFinite(ai.r).or(isNonFinite(ai.g)).or(isNonFinite(ai.b));
+              const w: N = select(aiBad, float(0), clamp(float(1).sub(abs(tf.sub(ai.a)).mul(2)), 0, 1));
+              acc.addAssign(vec4(safeVec3(ai.rgb, 16).mul(w), w));
             });
-            If(acc.w.greaterThan(0.25), () => { out.assign(vec4(acc.rgb.div(acc.w), 1)); });
+            If(acc.w.greaterThan(0.25), () => { out.assign(vec4(safeVec3(acc.rgb.div(acc.w), 16), 1)); });
           });
         });
       });
@@ -301,9 +322,13 @@ export class Pipeline {
 
     /** World normal at a full-res texel, facing the camera, bent toward up on grass/turf. */
     const normalAt = (ip: N, Pw: N, ground: N) => {
-      const n0: N = normalize(nrmTex.load(ip).xyz.mul(2).sub(1));
+      const nRaw: N = nrmTex.load(ip).xyz.mul(2).sub(1);
+      const nLen: N = length(nRaw);
+      const n0: N = select(nLen.greaterThan(1e-4), nRaw.div(max(nLen, 1e-4)), vec3(0, 1, 0));
       const n1: N = select(dot(n0, Pw).greaterThan(0), n0.negate(), n0);
-      return normalize(mix(n1, vec3(0, 1, 0), ground.mul(canopy)));
+      const nMix: N = mix(n1, vec3(0, 1, 0), ground.mul(canopy));
+      const mLen: N = length(nMix);
+      return select(mLen.greaterThan(1e-4), nMix.div(max(mLen, 1e-4)), vec3(0, 1, 0));
     };
     /** Weight of a texel as solid surface: 0 for sky and for silhouette texels mostly sky, 1 when fully covered. */
     const solidW = (w: N) => smoothstep(GEO_MIN, 0.95, cover(w));
@@ -326,9 +351,10 @@ export class Pipeline {
       const Pc: N = g.xyz.toVar();
       const d: N = length(Pc).toVar();
       const out: N = vec4(0, 0, 0, 1).toVar();
-      const activeCond: N = debug > 0 ? cover(g.w).greaterThanEqual(GEO_MIN) : cover(g.w).greaterThanEqual(GEO_MIN).and(d.lessThan(fadeEnd + 50));
+      const gFin: N = isNonFinite(d).not().and(d.greaterThan(1e-4));
+      const activeCond: N = debug > 0 ? gFin.and(cover(g.w).greaterThanEqual(GEO_MIN)) : gFin.and(cover(g.w).greaterThanEqual(GEO_MIN)).and(d.lessThan(fadeEnd + 50));
       If(activeCond, () => {
-        const V: N = Pc.negate().div(d).toVar();
+        const V: N = Pc.negate().div(max(d, 1e-4)).toVar();
         const gc: N = turf(g.w).toVar();
         const Nc: N = normalAt(fp, Pc, gc).toVar();
         const rpx: N = clamp(clamp(d.mul(radiusFrac), radiusMin, radiusMax).div(d.mul(gu.pxAngle)), pxMin, pxMax).toVar();
@@ -346,7 +372,9 @@ export class Pipeline {
           // the world direction that this screen direction runs along (screen y grows downward)
           const Tw: N = gu.camRight.mul(ca).add(gu.camUp.mul(sa));
           const pxDir: N = vec2(ca, sa.negate()).toVar();
-          const bit: N = normalize(cross(Tw, V)).toVar();
+          const bitRaw: N = cross(Tw, V);
+          const bitLen: N = length(bitRaw);
+          const bit: N = select(bitLen.greaterThan(1e-4), bitRaw.div(max(bitLen, 1e-4)), gu.camRight).toVar();
           const tan: N = cross(bit, V);
           const projNRaw: N = Nc.sub(bit.mul(dot(Nc, bit)));
           const projNLen: N = length(projNRaw).toVar();
@@ -390,7 +418,7 @@ export class Pipeline {
                       const ns: N = normalAt(ip, Ps, gsT);
                       const emit: N = clamp(dot(ns, L.negate()), 0, 1);
                       If(emit.greaterThan(0.001), () => {
-                        const col: N = min(colorTex.load(ip).rgb, vec3(sampleMax));
+                        const col: N = safeVec3(colorTex.load(ip).rgb, sampleMax);
                         gi.addAssign(col.mul(wPre.mul(emit)));
                       });
                     });
@@ -435,7 +463,7 @@ export class Pipeline {
           }
         }
         const aoFinal: N = skipTurfAO ? select(gc.greaterThanEqual(0.999), float(1), clamp(ao.div(max(open, 1e-3)), 0, 1)) : clamp(ao.div(max(open, 1e-3)), 0, 1);
-        out.assign(vec4(gi.div(S), aoFinal));
+        out.assign(vec4(safeVec3(gi.div(S), sampleMax * 2), safeFloat(aoFinal, 0, 1, 1)));
       });
       return out;
     })();
@@ -454,7 +482,8 @@ export class Pipeline {
       const Pc: N = g.xyz.toVar();
       const d: N = length(Pc).toVar();
       const out: N = vec4(0, 0, 0, 1).toVar();
-      const activeDen: N = debug > 0 ? cover(g.w).greaterThanEqual(GEO_MIN) : cover(g.w).greaterThanEqual(GEO_MIN).and(d.lessThan(fadeEnd + 50));
+      const dOkDen: N = isNonFinite(d).not().and(d.greaterThan(1e-4));
+      const activeDen: N = debug > 0 ? dOkDen.and(cover(g.w).greaterThanEqual(GEO_MIN)) : dOkDen.and(cover(g.w).greaterThanEqual(GEO_MIN)).and(d.lessThan(fadeEnd + 50));
       If(activeDen, () => {
         const gcD: N = turf(g.w).toVar();
         const Nc: N = normalAt(fp, Pc, gcD).toVar();
@@ -471,7 +500,8 @@ export class Pipeline {
           // plane tolerance, and their values mean different things downstream
           const sw: N = solidW(gq.w).mul(ws).mul(mix(float(1), float(classLeak), abs(gcD.sub(turf(gq.w)))));
           const pd: N = dot(Nc, gq.xyz.sub(Pc)).div(tol);
-          const w: N = sw.mul(exp(pd.mul(pd).negate()));
+          const wRaw: N = sw.mul(exp(pd.mul(pd).negate()));
+          const w: N = select(isNonFinite(wRaw), float(0), wRaw);
           const v: N = rawTex.load(ivec2(q));
           accP.addAssign(v.mul(sw));
           wsumP.addAssign(sw);
@@ -484,7 +514,8 @@ export class Pipeline {
         const agree: N = smoothstep(0.15, 0.4, wsum.div(wsAll));
         const vB: N = acc.div(max(wsum, 1e-4));
         const vP: N = select(wsumP.greaterThan(1e-3), accP.div(max(wsumP, 1e-4)), vB);
-        out.assign(mix(vP, vB, agree));
+        const mixed: N = mix(vP, vB, agree);
+        out.assign(vec4(safeVec3(mixed.rgb, sampleMax * 2), safeFloat(mixed.a, 0, 1, 1)));
       });
       return out;
     })();
@@ -505,7 +536,7 @@ export class Pipeline {
     const cobaltExp: N = vec3(1 + push * (1 - tint.r / tMax), 1 + push * (1 - tint.g / tMax), 1 + push * (1 - tint.b / tMax));
 
     return Fn(() => {
-      const c: N = colorIn.rgb.toVar();
+      const c: N = safeVec3(colorIn.rgb, 16).toVar();
       const fc: N = floor(screenCoordinate.xy);
       const g: N = gbufTex.load(ivec2(fc));
       const cov: N = cover(g.w).toVar();
@@ -514,7 +545,8 @@ export class Pipeline {
       const d: N = length(Pc).toVar();
       const res: N = vec4(c, 1).toVar();
       if (debug > 0) res.assign(vec4(0.02, 0.03, 0.08, 1));
-      const compCond: N = debug > 0 ? cov.greaterThan(0.01) : cov.greaterThan(0.01).and(d.lessThan(fadeEnd));
+      const dOk: N = isNonFinite(d).not().and(d.greaterThan(1e-4));
+      const compCond: N = debug > 0 ? dOk.and(cov.greaterThan(0.01)) : dOk.and(cov.greaterThan(0.01)).and(d.lessThan(fadeEnd));
       If(compCond, () => {
         const Nc: N = normalAt(ivec2(fc), Pc, gt).toVar();
         // Joint bilateral upsample from the four nearest half-res texels. Half-res texel q was
@@ -534,11 +566,13 @@ export class Pipeline {
           const wb: N = (ox ? fr.x : float(1).sub(fr.x)).mul(oy ? fr.y : float(1).sub(fr.y)).add(0.002);
           const pd: N = dot(Nc, gq.xyz.sub(Pc)).div(tol);
           const wd: N = exp(pd.mul(pd).negate()).add(0.01);
-          const w: N = wb.mul(wd).mul(solidW(gq.w).add(1e-3)).mul(mix(float(1), float(classLeak), abs(gt.sub(turf(gq.w)))));
+          const wRaw: N = wb.mul(wd).mul(solidW(gq.w).add(1e-3)).mul(mix(float(1), float(classLeak), abs(gt.sub(turf(gq.w)))));
+          const w: N = select(isNonFinite(wRaw), float(0), wRaw);
           acc.addAssign(denTex.load(ivec2(q)).mul(w));
           wsum.addAssign(w);
         }
-        const r: N = acc.div(max(wsum, 1e-6));
+        const rRaw: N = select(wsum.greaterThan(1e-5), acc.div(max(wsum, 1e-5)), vec4(0, 0, 0, 1));
+        const r: N = vec4(safeVec3(rRaw.rgb, sampleMax * 2), safeFloat(rRaw.a, 0, 1, 1));
         // Partial coverage (a silhouette against the sky) gets the matching share of the effect, and
         // only the part of the colour that is still surface takes it: the valley haze in front of
         // it (render/tsl/aerial: the same height fog, evaluated here from the gbuffer) stays as lit.
@@ -569,7 +603,7 @@ export class Pipeline {
         const blue: N = float(0).toVar();
         // Skip 4 pow() + multi-bounce polynomial on ~60% turf pixels where groundAOStrength == 0 -> strength == 0!
         If(strength.greaterThan(0.001).or(float(debug).greaterThan(0)), () => {
-          const ao: N = mix(float(1), mix(float(aoMin), float(1), r.w.pow(aoPower)), strength);
+          const ao: N = mix(float(1), mix(float(aoMin), float(1), max(r.w, 1e-5).pow(aoPower)), strength);
           const alb: N = hue.mul(albedoLevel);
           // blue-dominant pixels lose red and green faster than blue: crevices deepen toward cobalt
           blue.assign(smoothstep(0.15, 0.45, c.b.sub(max(c.r, c.g)).div(cMax)));
@@ -587,7 +621,7 @@ export class Pipeline {
         else if (debug === 3) res.assign(vec4(select(fc.x.lessThan(gu.res.x.mul(0.5)), vec3(r.w.pow(2.2)), r.rgb.mul(3)), 1));
         else if (debug === 4) res.assign(vec4(aoC.pow(2.2), 1));
         else if (debug === 5) res.assign(vec4(white, blue.mul(0.5), strength, 1));
-        else res.assign(vec4(c.mul(aoC).add(bounce), 1));
+        else res.assign(vec4(safeVec3(c.mul(aoC).add(bounce), 16), 1));
       });
       return res;
     })();

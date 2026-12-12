@@ -2,8 +2,9 @@
 import {
   InstancedMesh, TorusGeometry, PlaneGeometry, MeshBasicNodeMaterial, Object3D, Vector3, DoubleSide, AdditiveBlending, InstancedBufferAttribute, DynamicDrawUsage,
 } from 'three/webgpu';
-import { uniform, float, uv, smoothstep, abs, dot, normalize, normalWorld, cameraPosition, positionWorld, length, attribute } from 'three/tsl';
+import { uniform, float, uv, smoothstep, abs, dot, normalize, normalWorld, cameraPosition, positionWorld, length, attribute, max, mrt, vec4 } from 'three/tsl';
 import { FX } from '../../config/look';
+import { QUALITY } from '../../config/quality';
 import { col } from '../tsl/palette';
 import type { Ring } from '../../world/types';
 
@@ -30,16 +31,21 @@ export class WindFx {
     const rm = new MeshBasicNodeMaterial();
     rm.colorNode = col(FX.windLine);
     // brightest where the loop turns edge-on to the eye, almost nothing face-on: a glint of moving air
-    const rimV = float(1).sub(abs(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld)))));
+    const toCam = cameraPosition.sub(positionWorld);
+    const camDist = length(toCam);
+    const rimV = float(1).sub(abs(dot(normalize(normalWorld), toCam.div(max(camDist, 1e-4)))));
     // and it dissolves as it nears the lens: a ring is a circle hanging ahead on the line, not a
     // loop sweeping through the foreground
-    const camDist = length(cameraPosition.sub(positionWorld));
     const nearFade = smoothstep(FX.ringFade[0], FX.ringFade[1], camDist);
     // and with distance: a ring is a cue for the next few seconds of the line, not a mark on the far meadow
     const farFade = float(1).sub(smoothstep(FX.ringFar[0], FX.ringFar[1], camDist));
     rm.opacityNode = float(FX.ringOpacity).mul(rimV.mul(0.75).add(0.25)).mul(nearFade).mul(farFade);
     rm.transparent = true;
     rm.depthWrite = false;
+    if (QUALITY.useMrt) {
+      const none = vec4(0, 0, 0, 0);
+      rm.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+    }
     this.rings = new InstancedMesh(new TorusGeometry(1, FX.ringTube, 5, 96), rm, 64);
     this.rings.count = 0;
     this.rings.frustumCulled = false;
@@ -62,6 +68,10 @@ export class WindFx {
     lm.depthWrite = false;
     lm.side = DoubleSide;
     lm.blending = AdditiveBlending;
+    if (QUALITY.useMrt) {
+      const none = vec4(0, 0, 0, 0);
+      lm.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+    }
     this.lines = new InstancedMesh(lg, lm, LINES);
     this.lines.frustumCulled = false;
     this.lines.name = 'speed-lines';
