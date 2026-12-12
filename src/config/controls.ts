@@ -2,9 +2,10 @@
 //
 // Keyboard: W pedals (nothing pedals for you), S brakes and, with A / D, kicks the rear out into a
 // slide. Shift is the attack stance: crouch to pump a back-side, stand tall into the next face.
-// Space is the hop (hold to preload, let go to pop) and, held in the air, the cape. E + a direction
-// is the trick in hand, F + a direction flies a spin or a flip. In the air W / S lean the bike
-// nose down / nose up to meet the landing.
+// Space is the hop (hold to preload, let go to pop). The right hand has the two trick buttons:
+// the left mouse button (or J) + a direction is the trick in hand, the right mouse button (or K) +
+// a direction flies a spin or a flip. E / F still work for anyone who learned them. In the air
+// W / S lean the bike nose down / nose up to meet the landing.
 export const KEYS = {
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
@@ -12,8 +13,8 @@ export const KEYS = {
   down: ['KeyS', 'ArrowDown'],
   heavy: ['ShiftLeft', 'ShiftRight'],
   light: ['Space'],
-  trick: ['KeyE'],
-  style: ['KeyF'],
+  trick: ['KeyJ', 'KeyE'],
+  style: ['KeyK', 'KeyF'],
   restart: ['KeyR'],
   backToGate: ['Backspace'],
   camera: ['KeyC'],
@@ -24,11 +25,15 @@ export const KEYS = {
 
 export type Action = keyof typeof KEYS;
 
+/** Mouse buttons (MouseEvent.button) that drive an action during a run: left the trick, right the spin / flip. */
+export const MOUSE: Partial<Record<number, Action>> = { 0: 'trick', 2: 'style' };
+
 /**
  * Gamepad, standard mapping. Triggers are the bike: RT pedals and LT brakes (and slides), both
  * analog. The left stick steers and, in the air, leans. LB or B crouches (pump / attack stance),
  * A hops and glides, X is the trick button and Y the style button (spins, flips, the bell).
- * The right stick is the rider's weight: pull it down to crouch and preload, flick it up to hop.
+ * The right stick is the rider's weight: pull it down to crouch and preload, flick it up to hop,
+ * and throw it sideways in the air to whip the bike under you (the left stick still steers the arc).
  */
 export const PAD = {
   light: [0],
@@ -58,4 +63,6 @@ export const PAD = {
   weightDown: 0.5,
   weightUp: 0.35,
   flickWindow: 220,
+  /** Right stick X is the whip only while it beats this share of the stick's Y (a pull or a flick is not a whip). */
+  whipDominance: 0.8,
 } as const;

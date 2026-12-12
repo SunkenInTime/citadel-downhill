@@ -564,6 +564,23 @@ export function auditSeats(c: Course, height: (x: number, z: number) => number):
         worst = Math.min(worst, height(p.x + lx * co - f2 * si, p.z - lx * si - f2 * co) - (p.y + p.shear * f2 - 0.5));
       }
       note('ramp', p.x, p.z, worst);
+    } else if (p.asset === 'parapet') {
+      // a stone course (a parapet, a drystone wall's chord): both foot edges along its length
+      rep.checked++;
+      const co = Math.cos(p.rotY), si = Math.sin(p.rotY), half = p.sz / 2;
+      let worst = Infinity;
+      const n = Math.max(2, Math.ceil(p.sz / 1.5));
+      for (let i = 0; i <= n; i++) for (const lx of [-0.28, 0.28]) {
+        const zl = -half + (p.sz * i) / n;
+        worst = Math.min(worst, height(p.x + lx * co + zl * si, p.z - lx * si + zl * co) - (p.y - p.shear * zl));
+      }
+      note('parapet', p.x, p.z, worst);
+    } else if (p.asset === 'cairn') {
+      rep.checked++;
+      const co = Math.cos(p.rotY), si = Math.sin(p.rotY), r = 0.62 * p.sx;
+      let worst = Infinity;
+      for (const [lx, lz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]]) worst = Math.min(worst, height(p.x + lx * co + lz * si, p.z - lx * si + lz * co) - p.y);
+      note('cairn', p.x, p.z, worst);
     } else if (p.asset === 'aqueduct') {
       rep.checked++;
       const half = 18 * p.sz;

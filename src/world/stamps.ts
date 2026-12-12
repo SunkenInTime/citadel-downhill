@@ -273,6 +273,23 @@ export const L = {
       },
     };
   },
+  /**
+   * A bed graded along a line: within `halfW` of `cx(z)` (z0 > z1) the ground is blended to the
+   * absolute height `y(z)`, level across, easing back to the meadow over `soft` metres at the sides
+   * and the ends. What a drystone wall's courses are laid on, so its coping runs smooth whatever
+   * the ground did under it.
+   */
+  bed(cx: (z: number) => number, z0: number, z1: number, halfW: number, soft: number, y: (z: number) => number, xMin: number, xMax: number, tag = 'bed'): Stamp {
+    const line = rowCache(cx);
+    const zc = (z0 + z1) / 2, hl = (z0 - z1) / 2;
+    return {
+      x0: xMin - halfW - soft, x1: xMax + halfW + soft, z0: z0 + soft, z1: z1 - soft, tag,
+      fn: (x, z, h) => {
+        const k = band(x - line(z), halfW, soft) * band(z - zc, hl, soft);
+        return k > 0 ? h + (y(z < z1 ? z1 : z > z0 ? z0 : z) - h) * k : h;
+      },
+    };
+  },
   /** A soft dome: rolling framing hill (rim knolls, vista mounds). */
   knoll(cx: number, cz: number, rx: number, rz: number, height: number): Stamp {
     return {

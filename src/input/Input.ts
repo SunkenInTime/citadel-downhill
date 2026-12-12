@@ -1,5 +1,5 @@
-// Keyboard + gamepad -> one InputFrame per sim tick (edge flags latched until consumed).
-import { KEYS, PAD, type Action } from '../config/controls';
+// Keyboard + mouse buttons + gamepad -> one InputFrame per sim tick (edge flags latched until consumed).
+import { KEYS, MOUSE, PAD, type Action } from '../config/controls';
 import { emptyInput, type InputFrame } from '../sim/RiderState';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -37,8 +37,18 @@ export interface PadView {
   btn: Record<PadButton, boolean>;
 }
 
+/**
+ * A click that belongs to the page, not the ride: anything a player can press or type into, and
+ * any full-screen card (title, results) that is up.
+ */
+const UI_TARGET = 'button, a, input, select, textarea, label, .screen:not(.off)';
+const onUi = (t: EventTarget | null) => t instanceof Element && !!t.closest(UI_TARGET);
+
 export class Input {
   private down = new Set<string>();
+  /** Mouse buttons held as game inputs (only ever pressed while `gameplayMouse` was on). */
+  private mouseDown = new Set<Action>();
+  private mouseLive = false;
   private pressed = new Set<Action>();
   private released = new Set<Action>();
   private actionsByCode = new Map<string, Action[]>();
@@ -78,12 +88,45 @@ export class Input {
       const acts = this.actionsByCode.get(e.code);
       if (acts) for (const a of acts) this.released.add(a);
     });
-    addEventListener('blur', () => this.down.clear());
+    // The mouse buttons are the right hand's trick buttons: no pointer lock, the cursor stays free.
+    // They only count during a run and never over a card or a button, so clicking a mode on the
+    // title (or anything on the results) never throws a trick on the first tick of the run.
+    addEventListener('mousedown', (e) => {
+      const a = MOUSE[e.button];
+      if (!a || !this.mouseLive || onUi(e.target)) return;
+      e.preventDefault();
+      if (this.mouseDown.has(a)) return;
+      this.mouseDown.add(a);
+      this.anyInput = true;
+      this.pressed.add(a);
+      this.onAction?.(a);
+    });
+    addEventListener('mouseup', (e) => {
+      const a = MOUSE[e.button];
+      if (a && this.mouseDown.delete(a)) this.released.add(a);
+    });
+    // the right button is the spin: during a run it never opens the browser's context menu
+    addEventListener('contextmenu', (e) => { if (this.mouseLive && !onUi(e.target)) e.preventDefault(); });
+    addEventListener('blur', () => { this.down.clear(); this.releaseMouse(); });
+  }
+
+  /** Mouse buttons drive the ride only while this is on (Game: during a run). Turning it off lets go of any held. */
+  set gameplayMouse(on: boolean) {
+    if (on === this.mouseLive) return;
+    this.mouseLive = on;
+    if (!on) this.releaseMouse();
+  }
+  get gameplayMouse() { return this.mouseLive; }
+
+  private releaseMouse() {
+    for (const a of this.mouseDown) this.released.add(a);
+    this.mouseDown.clear();
   }
 
   held(a: Action): boolean {
     if (this.scripted && this.scripted[a] !== undefined) return !!this.scripted[a];
     for (const c of KEYS[a]) if (this.down.has(c)) return true;
+    if (this.mouseDown.has(a)) return true;
     return this.padHeld(a);
   }
 
@@ -165,6 +208,7 @@ export class Input {
     let heavy = this.held('heavy') ? 1 : 0;
     // in the air the same two keys lean the bike: W nose down, S nose up
     let pitch = down - up;
+    let bikeX = 0;
     if (p) {
       const sx = axis(p.axes[PAD.steerAxes[0]] ?? 0), sy = axis(p.axes[PAD.steerAxes[1]] ?? 0);
       if (sx !== 0) steer = Math.sign(sx) * Math.pow(Math.abs(sx), PAD.steerCurve);
@@ -174,11 +218,16 @@ export class Input {
       // weight stick pulled down, or still on its way up into a flick: the crouch
       const wy = p.axes[PAD.weightAxes[1]] ?? 0;
       if (wy > PAD.weightDown || this.flickHeld || performance.now() - this.weightDownAt < PAD.flickWindow * 0.6) heavy = 1;
+      // and thrown sideways it is the bike under the rider (the air whip). A pull or a flick is
+      // never a whip: X only counts while it is the stick's main direction.
+      const wx = axis(p.axes[PAD.weightAxes[0]] ?? 0);
+      bikeX = Math.abs(wx) > Math.abs(axis(wy)) * PAD.whipDominance ? Math.sign(wx) * Math.pow(Math.abs(wx), PAD.steerCurve) : 0;
     }
     if (this.scripted) steer += this.scriptedSteer;
     out.steer = Math.max(-1, Math.min(1, steer));
     out.up = up; out.down = down; out.heavy = heavy;
     out.pitch = Math.max(-1, Math.min(1, pitch));
+    out.bikeX = Math.max(-1, Math.min(1, bikeX));
     out.light = this.held('light');
     out.trick = this.held('trick');
     out.style = this.held('style');

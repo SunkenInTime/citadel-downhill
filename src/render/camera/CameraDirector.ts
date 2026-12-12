@@ -133,7 +133,8 @@ export const RIG = {
   airRiderTop: 0.24,
 
   /**
-   * Wall-ride / grind: the camera steps `wallSide` m off the masonry and drops to `wallHeight` over
+   * Wall ride / rail: the camera steps `wallSide` m off the masonry (a rail stays behind the line,
+   * the stone slide swinging the boom as a drift does) and drops to `wallHeight` over
    * the tyres' line, so it looks up at the banked rider with the wall running away ahead; the view
    * turns back `wallRecentre` of the side angle (the rider sits right of centre, the meadow and the
    * Citadel fill the left); and the horizon tips a subtle `wallRoll` degrees with the rider's bank,
@@ -142,7 +143,6 @@ export const RIG = {
    * the frame.
    */
   wallSide: 3.2,
-  railSide: 1.4,
   wallHeight: 0.55,
   wallRecentre: 0.6,
   wallRoll: 6,
@@ -259,6 +259,8 @@ export class CameraDirector {
   private readonly still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** Lens punch in degrees, set by the game on gates, pops and drift boosts; it decays here. */
   fovKick = 0;
+  /** A knock through the rig (a rail's stone joint, a latch): the landing's suspension dip, `amount` m/s into it. */
+  jolt(amount: number) { this.thump.v -= amount; }
   /**
    * Debug/telemetry: last framing. Angles in radians: `travel` is the rider's direction of travel,
    * `boomYaw` the boom's azimuth, `yaw` the view's (boom + wall side-step + composition), `roll`
@@ -320,7 +322,9 @@ export class CameraDirector {
     const w = this.w;
     const predAir = inAir && inp.pred.valid ? inp.airT + inp.pred.t : 0;
     const wantAir = inAir && (predAir > RIG.airPredict || inp.gliding) ? 1 : 0;
-    const wantDrift = onGround && s.drift > 0.5 ? 1 : 0;
+    // (a stone slide is staged as the drift is)
+    const railSlide = mode === 'grind' ? Math.min(1, Math.abs(s.railYaw) / (30 * D)) : 0;
+    const wantDrift = onGround && s.drift > 0.5 ? 1 : railSlide;
     const wantWall = mode === 'wall' ? 1 : 0;
     const wantRail = mode === 'grind' ? 1 : 0;
     const hint = course.hintAt(s.z);
@@ -366,7 +370,7 @@ export class CameraDirector {
     fovT += clamp(this.accel * RIG.surgeFov, RIG.surgeFovMin, RIG.surgeFovMax) * staged;
 
     // --- staging: slide, flight, wall
-    const charge = Math.min(1, s.driftCharge / DRIFT.chargeCap);
+    const charge = Math.max(Math.min(1, s.driftCharge / DRIFT.chargeCap), s.railCharge);
     distT += (w.drift * RIG.driftBack + w.air * RIG.airBack + w.wall * RIG.wallBack) * staged;
     heightT += w.drift * RIG.driftUp * staged;
     fovT += (w.drift * RIG.driftFov * charge + w.air * RIG.airFov) * staged;
@@ -382,7 +386,7 @@ export class CameraDirector {
     // bike has actually taken, through two lags: it starts from rest and it never overshoots.
     const travel = s.heading;
     // the slide: round to the outside by a share of the slip angle (slip + = a right-hand slide, yaw + = left)
-    const swingT = clamp(-s.driftAngle * RIG.driftSwing, -RIG.swingMax * D, RIG.swingMax * D) * staged;
+    const swingT = clamp(-(s.driftAngle + s.railYaw) * RIG.driftSwing, -RIG.swingMax * D, RIG.swingMax * D) * staged;
     if (first) { this.swing = swingT; this.yawLag = this.boomYaw = travel + swingT; }
     this.swing = damp(this.swing, swingT, Math.abs(swingT) > Math.abs(this.swing) ? RIG.driftIn : RIG.driftOut, dt);
     // (a hop off a meadow crest is still a carve: only a real flight slackens the boom)
@@ -407,12 +411,9 @@ export class CameraDirector {
     let fov = fovBase + this.kick;
     this.hips = damp(this.hips, hipsT, 0.4, dt);
 
-    // --- side step off the wall / rail
-    // (the wall is always on the rider's right; a rail is stepped off on its open side)
-    const wxS = course.wallX(s.z);
-    if (mode === 'wall' || (mode === 'grind' && s.x > wxS - 3)) this.sideSign = -1;
-    else if (mode === 'grind') this.sideSign = -Math.sign(s.x - wxS || -1);
-    const sideT = this.sideSign * (RIG.wallSide * w.wall + RIG.railSide * w.rail) * staged;
+    // --- side step off the wall (always on the rider's right)
+    if (mode === 'wall') this.sideSign = -1;
+    const sideT = this.sideSign * RIG.wallSide * w.wall * staged;
     this.side = first ? sideT : damp(this.side, sideT, 0.12, dt);
     const side = this.side;
 
@@ -560,8 +561,8 @@ export class CameraDirector {
   }
 
   /** Place the camera for a deterministic verification shot. */
-  applyShot(name: string, course: Course, rider: Vector3) {
-    const p = shotPose(name, course, rider);
+  applyShot(name: string, course: Course, rider: Vector3, heading = 0) {
+    const p = shotPose(name, course, rider, heading);
     this.cam.position.copy(p.pos);
     this.cam.rotation.set(p.pitch, p.yaw, p.roll, 'YXZ');
     this.cam.fov = p.fov;
@@ -574,12 +575,24 @@ export class CameraDirector {
 }
 
 /** Reference shot recipes (GAME_DESIGN §4.3), tuned against the frames. */
-export function shotPose(name: string, course: Course, rider: Vector3) {
+export function shotPose(name: string, course: Course, rider: Vector3, heading = 0) {
   const g = (x: number, z: number) => course.heightAt(x, z);
   const pos = new Vector3();
   let yaw = 0, pitch = 0, roll = 0, fov = 50;
   const hz = (fovDeg: number, frac: number) => Math.atan((frac - 0.5) * 2 * Math.tan((fovDeg * D) / 2));
   switch (name) {
+    case 'rail':
+    case 'railSide':
+    case 'railFish':
+    case 'railFishSide': {
+      // look-dev of the stone slide: from behind and a little left and above the line, or square
+      // off its right side, close
+      const fx = -Math.sin(heading), fz = -Math.cos(heading), rx = Math.cos(heading), rz = -Math.sin(heading);
+      fov = 45;
+      if (!name.endsWith('Side')) { pos.set(rider.x - fx * 4.6 - rx * 1.1, rider.y + 2.1, rider.z - fz * 4.6 - rz * 1.1); yaw = heading - 8 * D; pitch = -19 * D; }
+      else { pos.set(rider.x + rx * 4.2 + fx * 0.3, rider.y + 1.3, rider.z + rz * 4.2 + fz * 0.3); yaw = heading + 90 * D; pitch = -10 * D; }
+      break;
+    }
     case 'establishing': {
       // low in the grass behind the rider, tilted well up: the Mega-Arch whole in the upper frame,
       // the escarpment closing the right, the wall on the diagonal (frame 01)

@@ -12,6 +12,7 @@ import {
 } from '../sim/RiderState';
 import { step, createSimContext, type SimContext, type GameMode } from '../sim/step';
 import { GhostTrack } from '../sim/ghost';
+import { spinName } from '../sim/tricks';
 import { Input } from '../input/Input';
 import { GameView } from '../render/Renderer';
 import { loadModels, type Models } from '../render/assets';
@@ -81,7 +82,7 @@ export class Game {
   private perchTop: Partial<Record<'gate' | 'turretL' | 'turretLB', number>> = {};
   private perchCache: { src: unknown; n: number; out: Perch[] } = { src: null, n: -1, out: [] };
   /** What the HUD's trick indicator reads each frame (reused, never reallocated). */
-  private ride: RideFrame = { mode: 'ground', airT: 0, speed: 0, chain: [], live: -1, manual: false, drift: -1, driftStage: 0, lineOpen: false, mult: 1, grindBal: 0, grindMove: 0, grindLock: 0 };
+  private ride: RideFrame = { mode: 'ground', airT: 0, speed: 0, chain: [], live: -1, manual: false, drift: -1, driftStage: 0, lineOpen: false, mult: 1, rail: -1, railStage: 0 };
 
   constructor(readonly canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
     this.hud = new Hud(hudRoot);
@@ -368,11 +369,17 @@ export class Game {
       }
       case 'driftHop': v.particles.spray(s.stone ? 'dust' : 'blade', s.x, s.y + 0.05, s.z, 10, 0, 2, 0, 2, 0.3); break;
       case 'latch': {
-        // the tyres bite the coping: dust, and a first burst of sparks thrown on down the rail
-        v.particles.emit('dust', s.x, s.y, s.z, 8, 0.3);
-        v.particles.spray('ember', s.x, s.y + 0.03, s.z, 16, s.vx * 0.5, 2.2, s.vz * 0.5, 2.4, 0.2);
+        // the tyres bite the coping: dust, as much as the drop onto it; landed with the rear already
+        // out over the edge, it scrapes in with a first burst of sparks
+        v.particles.emit('dust', s.x, s.y, s.z, Math.round(4 + Math.min(8, e.impact * 2)), 0.3);
+        if (s.railScrape > 0.2) v.particles.spray('spark', s.x, s.y + 0.03, s.z, Math.round(6 + 8 * s.railScrape), s.vx * 0.4, 1.8, s.vz * 0.4, 2.2, 0.2);
+        v.director.jolt(Math.min(0.9, 0.15 + e.impact * 0.12));
         break;
       }
+      case 'railSnap':
+        // the slide squares up and the rear bites: the lens punches (the spark burst is the rig's own)
+        v.director.fovKick = Math.max(v.director.fovKick, 1.6 + 1.4 * e.charge);
+        break;
       case 'unlatch':
         // an End Pop kicks off the last stone
         if (e.endPop) {
@@ -381,7 +388,25 @@ export class Game {
           v.particles.spray('dust', s.x, s.y - 0.05, s.z, 6, s.vx * 0.2, 0.6, s.vz * 0.2, 1, 0.2);
         }
         break;
-      case 'merlon': v.particles.emit('chip', s.x, s.y, s.z, 2, 0.1); break;
+      case 'railJoint':
+        // a stone joint under the tyres: a knock through the frame, harder across the stone in a slide
+        if (e.merlon || e.slide > 0.2) v.particles.emit('chip', s.x, s.y, s.z, 1 + Math.round(2 * e.slide), 0.1);
+        v.director.jolt(0.12 + 0.4 * e.slide);
+        break;
+      case 'bonk':
+        // the tyres knock the stone's top: grit and a few pale sparks off the coping, thrown on with the bike
+        v.director.fovKick = Math.max(v.director.fovKick, 1.2);
+        v.particles.emit('chip', e.x, e.y, e.z, 5, 0.25, s.vx * 0.15, 1.5, s.vz * 0.15);
+        v.particles.spray('dust', e.x, e.y + 0.02, e.z, 8, s.vx * 0.2, 1.1, s.vz * 0.2, 1.2, 0.25);
+        v.particles.spray('spark', e.x, e.y + 0.03, e.z, 6, s.vx * 0.3, 1.6, s.vz * 0.3, 2, 0.15);
+        break;
+      case 'pump': {
+        // a pumped roller whispers at once (the rhythm's payout comes every third): the Shift timing is seen, not guessed
+        if (!e.good) break;
+        const p = new Vector3(s.x, s.y + 1.2, s.z).project(v.director.cam);
+        this.hud.callout(e.streak > 1 ? `pump ×${e.streak}` : 'pump', Math.min(0.85, Math.max(0.15, p.x * 0.5 + 0.5 + 0.08)), 0.5 - p.y * 0.5, undefined, true);
+        break;
+      }
       case 'bell': v.birds.bell(); break;
       case 'ring': {
         const r = this.course.rings.find((q) => q.index === e.index && q.chain === e.chain);
@@ -496,6 +521,8 @@ export class Game {
     if (this.frozen) dt = 0;
     this.time += dt;
     this.input.pollPad();
+    // the mouse buttons are trick buttons only during a run: on the title and results cards a click is a click
+    this.input.gameplayMouse = this.state === 'run';
 
     if (this.state === 'run' && !this.frozen) {
       const tStart = performance.now();
@@ -597,6 +624,7 @@ export class Game {
         // the slide's skid layer, and a lighter rear-brake skid while braking hard at speed
         drift: s.drifting ? Math.min(1, Math.abs(s.driftAngle) / DRIFT.angleMax) : s.braking && grounded && s.speed > 4 ? 0.3 * Math.min(1, s.speed / 16) : 0,
         stone: s.stone,
+        railYaw: s.mode === 'grind' ? Math.abs(s.railYaw) : 0,
       }, dt);
       const r = telemetry.rider;
       r.x = +s.x.toFixed(2); r.y = +s.y.toFixed(2); r.z = +s.z.toFixed(2); r.speed = +s.speed.toFixed(2);
@@ -617,24 +645,25 @@ export class Game {
     r.lineOpen = s.line.open; r.mult = s.line.mult;
     r.drift = s.drifting && s.mode === 'ground' ? Math.min(1, s.driftCharge / DRIFT.chargeCap) : -1;
     r.driftStage = s.driftT >= DRIFT.superT ? 2 : s.driftT >= DRIFT.commitT && s.driftCharge >= DRIFT.commitCharge ? 1 : 0;
-    // the rail: where the balance is, what is being held, and whether it has locked in
-    r.grindBal = s.grindBalance;
-    r.grindMove = s.grindSwitchT > 0 ? 4 : s.grindSmith ? (s.grindSide > 0 ? 1 : 2) : s.tuck > 0.5 ? 3 : 0;
-    r.grindLock = s.mode !== 'grind' ? 0 : s.grindSweetT >= GRIND.perfectTime ? 2 : s.grindSweetT >= GRIND.lockTime ? 1 : 0;
+    // the rail: rolling (0), or a stone slide's charge (0..1) and whether letting go now snaps (1)
+    const sliding = s.mode === 'grind' && (s.railSlideT > 0 || Math.abs(s.railYaw) > GRIND.slideFrom);
+    r.rail = s.mode !== 'grind' ? -1 : sliding ? Math.max(0.02, s.railSlideCharge) : 0;
+    r.railStage = sliding && s.railSlideT >= GRIND.snapCommit ? 1 : 0;
     chain.length = 0;
     r.live = -1;
     if (s.mode === 'air') {
       for (const p of k.pending) chain.push(p.name.toUpperCase());
       if (k.name) { r.live = chain.length; chain.push(k.name.toUpperCase()); }
       const TAU = Math.PI * 2;
-      const spins = Math.round(Math.abs(k.yawGoal) / TAU);
-      if (spins) {
-        if (k.yaw !== k.yawGoal) r.live = chain.length;
-        chain.push(spins >= 3 ? '1080' : spins === 2 ? '720' : '360');
+      // (driven: named by the half-turns turned so far, live while it is still coming round)
+      const half = Math.round(Math.abs(k.yaw) / Math.PI);
+      if (half) {
+        if (k.yawV !== 0) r.live = chain.length;
+        chain.push(spinName(half));
       }
-      const flips = Math.round(k.pitchGoal / TAU);
+      const flips = Math.round(k.pitch / TAU);
       if (flips) {
-        if (k.pitch !== k.pitchGoal) r.live = chain.length;
+        if (k.pitchV !== 0) r.live = chain.length;
         chain.push((Math.abs(flips) >= 2 ? 'DOUBLE ' : '') + (flips > 0 ? 'BACKFLIP' : 'FRONTFLIP'));
       }
     }
