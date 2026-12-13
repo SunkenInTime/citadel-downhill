@@ -2273,10 +2273,18 @@ function collisions(s: RiderState, ctx: SimContext) {
       }
     }
     if (vn > 0) {
-      s.vx += ch.nx * vn; s.vz += ch.nz * vn;
-      const hs = Math.hypot(s.vx, s.vz);
+      const pushX = ch.nx * vn;
+      s.vx += pushX; s.vz += ch.nz * vn;
+      // Use the opposing impulse to stop the slide first. The next ground
+      // tick adds any remaining skid separately from the bike's motion.
+      if (s.skidX * pushX < 0) {
+        const slide = Math.abs(s.skidX);
+        s.skidX += clamp(pushX, -slide, slide);
+      }
+      const rideX = s.vx - s.skidX;
+      const hs = Math.hypot(rideX, s.vz);
       s.speed = hs;
-      if (hs > 0.5 && s.mode === 'ground' && !s.reversing) s.heading = Math.atan2(-s.vx, -s.vz);
+      if (hs > 0.5 && s.mode === 'ground' && !s.reversing) s.heading = Math.atan2(-rideX, -s.vz);
     }
   }
   if (s.mode === 'ground') leanOffStone(s, course);

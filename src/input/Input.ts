@@ -26,6 +26,7 @@ const STD = {
 export type PadButton = keyof typeof STD;
 export type InputSource = 'keyboard' | 'mouse' | 'touch' | 'gamepad';
 const BUTTONS = Object.keys(STD) as PadButton[];
+const STICK_AXES = [...PAD.steerAxes, ...PAD.weightAxes];
 
 /** The pad as it is right now, raw (before deadzones): what the HUD's input visualizer draws. */
 export interface PadView {
@@ -65,7 +66,7 @@ export class Input {
   private released = new Set<Action>();
   private actionsByCode = new Map<string, Action[]>();
   private padPrev = new Map<string, boolean>();
-  private padAnalog = false;
+  private padAnalog = 0;
   /** Keep an idle controller from changing prompts for a rider using keys. */
   private lastSource?: InputSource;
   get padInUse() { return this.padView.connected && (!this.lastSource || this.lastSource === 'gamepad'); }
@@ -197,12 +198,13 @@ export class Input {
   /** Poll gamepad edges (call once per rendered frame). */
   pollPad(browsing = false) {
     const p = this.pad();
-    if (!p) { this.padAnalog = false; return; }
-    // Pedal, brake and sticks have no key-down event. Detect the leading
-    // edge, so a held trigger cannot take the hints back from a new key.
-    const analog = trigger(p.buttons[PAD.pedalButton]?.value) > 0 || trigger(p.buttons[PAD.brakeButton]?.value) > 0 ||
-      p.axes.some(v => axis(v) !== 0);
-    if (analog && !this.padAnalog) this.lastSource = 'gamepad';
+    if (!p) { this.padAnalog = 0; return; }
+    // One bit per trigger, then one per stick axis. A held pedal cannot
+    // reclaim keyboard hints or mask a new steering input.
+    let analog = trigger(p.buttons[PAD.pedalButton]?.value) > 0 ? 1 : 0;
+    if (trigger(p.buttons[PAD.brakeButton]?.value) > 0) analog |= 2;
+    for (const i of STICK_AXES) if (axis(p.axes[i] ?? 0) !== 0) analog |= 4 << i;
+    if (analog & ~this.padAnalog) this.lastSource = 'gamepad';
     this.padAnalog = analog;
     // Weight stick: pulled down is the crouch (see frame()); flicked up out of it is the hop, a
     // press now and its release on the next poll, so a long pull pops higher than a quick down-up.

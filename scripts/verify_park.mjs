@@ -68,6 +68,24 @@ try {
   await page.evaluate(() => { navigator.getGamepads()[0].axes[0] = 0; });
   await press('r');
   await wait(() => document.querySelector('.lab-coach p').innerText.includes('Hold J'));
+  // Keep RT down across a keyboard retry. Only a fresh stick movement
+  // should bring the controller hints back, even while RT is still held.
+  await page.evaluate(() => { navigator.getGamepads()[0].buttons[7].value = 0.82; });
+  await distance(1);
+  await press('r');
+  await distance(0.5);
+  const cueKey = () => page.locator('.lab-coach kbd').innerText();
+  assert.equal(await cueKey(), 'J');
+  assert.equal(await page.locator('.hud-inputviz.show').count(), 0);
+  await page.evaluate(() => { navigator.getGamepads()[0].axes[0] = 0.42; });
+  await wait(() => window.__game.s.steerCmd > 0.08);
+  assert.equal(await cueKey(), 'X');
+  assert.equal(await page.locator('.hud-inputviz.show').count(), 1);
+  await page.evaluate(() => {
+    const pad = navigator.getGamepads()[0];
+    pad.buttons[7].value = pad.axes[0] = 0;
+  });
+  await press('r');
   await page.keyboard.down('j');
   await pedal();
   await distance(23);

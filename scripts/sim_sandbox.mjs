@@ -143,6 +143,21 @@ try {
   const startOf = piece => yardStart(spots.find(p => p.piece === piece).index);
   const pedal = { ...emptyInput(), up: 1, pitch: -1 };
   const brake = { ...emptyInput(), down: 1, pitch: 1 };
+  // A straight run off a belt brushes the right tower while the tyres
+  // still slide. The bike should keep its deflection on the next tick.
+  {
+    const { course: brush } = buildYard([{ piece: 'towers', size: 2, approach: 24, extra: 'belt' }], 0);
+    const { s, tick } = rider(brush, yardStart(0), 24);
+    let slid = false;
+    for (let i = 0; i < 2 / DT && s.vx >= 0; i++) {
+      tick(pedal);
+      if (s.vx > 3) slid = true;
+    }
+    assert.ok(slid && s.vx < -2 && s.mode === 'ground', 'Expected a glancing hit after sliding right');
+    const deflected = s.vx;
+    tick(pedal);
+    assert.ok(Math.abs(s.vx - deflected) < 0.25, 'Residual skid should not send the bike back into the tower');
+  }
   for (const mode of ['park', 'timeAttack']) {
     const { s, tick } = rider(course, startOf('flat'), 8, 0, mode);
     for (let i = 0; i < 2 / DT; i++) tick(brake);
