@@ -52,6 +52,7 @@ local function trial()
 	tap(app.run,"advance","simulation")
 	tap(app,"frame","client")
 	local elapsed,slow,backlog,empty=0,0,0,0
+	print("CitadelBench ride begin",trialName)
 	local wallStart=os.clock()
 	local minLead,mark,lastZ,stall=math.huge,0,0,0
 	local run=app.run
@@ -89,6 +90,7 @@ local function trial()
 		assert(app.state=="ride" or (longRide and app.state=="results"),app.state)
 	end
 	local wall,z,distance= os.clock()-wallStart,run.s.z,run.s.distance
+	print("CitadelBench ride end",trialName)
 	local time,state,oldest=run.s.runTime,app.state,run.course.hf.rowLo
 	local endQueue=#scene.ground.queue
 	assert(empty==0,"Valley disappeared during the run")

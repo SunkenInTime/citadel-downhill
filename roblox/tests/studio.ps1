@@ -53,6 +53,26 @@ try {
     Where-Object { Select-String -SimpleMatch -LiteralPath $_.FullName -Pattern "$stem.rbxl" -Quiet } |
     Select-Object -First 1
   if (!$log) { throw "Studio log missing for $stem" }
+  # Studio can temporarily throttle an unfocused window to 15 fps. Keep
+  # those frames in the report, and flag the overlap with the measured ride
+  # separately from startup, reset and shutdown.
+  $seconds = 0.0
+  $riding = $false
+  $throttled = $false
+  $previous = 0.0
+  $markers = Select-String -LiteralPath $log.FullName -Pattern 'CitadelBench ride (begin|end)|RenderSchedulerState\] (Pushing|Popping) throttle render state'
+  foreach ($event in $markers) {
+    if ($event.Line -notmatch 'Z,([\d.]+),.*\] (.+)$') { continue }
+    $stamp = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
+    $message = $Matches[2]
+    if ($riding -and $throttled) { $seconds += [math]::Max(0.0, $stamp - $previous) }
+    $previous = $stamp
+    if ($message -like 'CitadelBench ride *') { $riding = $message -like '*begin*' }
+    else { $throttled = $message -notlike '*(count 0)*' }
+  }
+  if ($seconds -gt 0.05) {
+    Write-Warning ("Studio throttled rendering for {0:N2} s during this ride. These frames are included." -f $seconds)
+  }
   $events = Select-String -LiteralPath $log.FullName -Pattern 'FLog::Creator(?:Output|Warning|Error)\] (?:Warning: )?(CitadelBench .*|\[Citadel\].*|.*(editable memory|memory budget limits).*)' |
     ForEach-Object { $_.Matches[0].Groups[1].Value }
   $events | Write-Output

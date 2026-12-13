@@ -29,10 +29,17 @@ end
 local building, count = {}, 0
 function Mesh.editable()
 	for _=1,24 do
-		while count>=3 do task.wait() end
+		while count>=3 do
+			-- Recover unfinished work if a streaming builder failed between
+			-- allocation and conversion, without evicting a slow live task.
+			for object,thread in building do
+				if coroutine.status(thread)=="dead" then Mesh.release(object) end
+			end
+			if count>=3 then task.wait() end
+		end
 		local mesh=assets:CreateEditableMesh()
 		if mesh then
-			building[mesh]=true
+			building[mesh]=coroutine.running()
 			count+=1
 			return mesh
 		end
@@ -63,8 +70,9 @@ end
 -- Bake finished geometry into session-local content. Holding editable copies
 -- of the whole city would exhaust the client's editable memory budget.
 function Mesh.freeze(object)
-	local result, content = assets:CreateDataModelContentAsync(Content.fromObject(object))
+	local ok, result, content = pcall(assets.CreateDataModelContentAsync,assets,Content.fromObject(object))
 	Mesh.release(object)
+	if not ok then error(result) end
 	assert(result == Enum.CreateContentResult.Success, "Local geometry conversion: " .. result.Name)
 	return content
 end
@@ -85,7 +93,9 @@ end
 function Mesh.animated(mesh, name)
 	local fixed
 	for _=1,12 do
-		fixed=assets:CreateEditableMeshAsync(Content.fromObject(mesh), {FixedSize=true})
+		local ok,result=pcall(assets.CreateEditableMeshAsync,assets,Content.fromObject(mesh), {FixedSize=true})
+		if not ok then Mesh.release(mesh); error(result) end
+		fixed=result
 		if fixed then break end
 		task.wait()
 	end
