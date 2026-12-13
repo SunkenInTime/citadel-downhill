@@ -104,8 +104,34 @@ local function groundCover()
 		end
 	end
 	assert(count==19*19,"The ground detail left part of the wheel path uncovered")
+	local cells={}
+	local function checkCell(patch)
+		local at=patch.part.Position
+		assert(not cells[at] and at==patch.origin and at.Y>workspace.FallenPartsDestroyHeight
+			and patch.part:IsDescendantOf(workspace),"A grass patch lost its fixed origin")
+		cells[at]=true
+	end
+	local tested=0
+	for _,patches in meadow.active do
+		for _,patch in patches do
+			if not patch then continue end
+			checkCell(patch)
+			local sign=if patch.flipped then -1 else 1
+			for j,bone in patch.bones do
+				-- The ends of a moving blade sweep either side of its root.
+				local at=bone.TransformedWorldCFrame.Position
+				if patch.sweep then at=(at+patch.sweep[j].TransformedWorldCFrame.Position)*0.5 end
+				assert(math.abs(at.X/unit-patch.x-sign*patch.bx[j])<0.002
+					and math.abs(at.Z/unit-patch.z-sign*patch.bz[j])<0.002,
+					"Grass roots shifted as the patch crossed a tile")
+				tested+=1
+			end
+		end
+	end
+	assert(tested>0,"No visible grass patches")
 	for _,pool in meadow.pools do
 		for _,patch in pool do
+			checkCell(patch)
 			assert(patch.bones[1].Transform==CFrame.identity,"Retired grass was left on the course")
 		end
 	end

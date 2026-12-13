@@ -66,6 +66,12 @@ function Meadow.new(parent, course)
 
 	-- Fixed skinned buffers with 8x8m flower patches and 16x16m far grass patches.
 	-- Keep a little margin for diagonal approaches on a 32:9 display.
+	-- A single bound around all the skins keeps rendering the spare
+	-- patches below ground. Give each a fixed cell outside the course
+	-- so the renderer can discard it independently. Only the bones
+	-- travel, never the skinned parts or their transparency.
+	local slot = 0
+	local cell = 128 -- studs
 	local counts = { near = 32, middle = 32, flower = 16, other = 16, buttercup = 10, far = 28, strokes = 32 }
 	for pool, count in counts do
 		local template = if pool == "other" then Blades.template("flower", 2) else Blades.template(pool, 1)
@@ -74,7 +80,9 @@ function Meadow.new(parent, course)
 		local animated = pool ~= "far" and pool ~= "strokes"
 		for idx = 1, count do
 			local item = template:Clone()
-			item.CFrame = CFrame.new(0, -180 * Units.studs, 0)
+			local origin = Vector3.new(slot % 7 - 3, -0.5 - slot // 42, 0.5 + slot // 7 % 6) * cell
+			slot += 1
+			item.CFrame = CFrame.new(origin)
 			item.Parent = model
 			local children = item:GetChildren()
 			local skin = item:FindFirstChildWhichIsA("SurfaceAppearance")
@@ -92,6 +100,7 @@ function Meadow.new(parent, course)
 			end
 			local entry = {
 				part = item,
+				origin = origin,
 				material = skin or item,
 				pool = pool,
 				kind = "",
@@ -197,6 +206,7 @@ local function place(self, kind, x, z)
 	local flowerCh = if kind == "flower" then 1 else 2
 	local bones, bx, bz, nBones = entry.bones, entry.bx, entry.bz, entry.boneCount
 	local axArr, ayArr, azArr = entry.ax, entry.ay, entry.az
+	local origin = entry.origin
 	local phaseArr, noiseArr, fadeArr, keyArr = entry.phase, entry.noise, entry.fadeAmp, entry.rkey
 
 	for i = 1, nBones do
@@ -222,9 +232,9 @@ local function place(self, kind, x, z)
 		elseif isMiddle then
 			drop -= 0.012
 		end
-		local ax = (if flipped then x - 2 * lx else x) * Units.studs
-		local ay = (h + 180 - drop) * Units.studs
-		local az = (if flipped then z - 2 * lz else z) * Units.studs
+		local ax = (if flipped then x - 2 * lx else x) * Units.studs - origin.X
+		local ay = (h - drop) * Units.studs - origin.Y
+		local az = (if flipped then z - 2 * lz else z) * Units.studs - origin.Z
 		if isFar then
 			-- Set once in farRoots, after the distance fade is known.
 			fadeArr[i] = -1
