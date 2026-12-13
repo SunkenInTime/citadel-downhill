@@ -2,9 +2,9 @@
 # Build a private throwaway copy. Never stop or attach to any open Studio window.
 [CmdletBinding()]
 param(
-  [ValidateSet('benchmark','multiplayer','smoke')][string]$Test = 'benchmark',
+  [ValidateSet('benchmark','descent','endurance','multiplayer','smoke')][string]$Test = 'benchmark',
   [string]$Studio = $env:ROBLOX_STUDIO,
-  [int]$TimeoutSeconds = 235
+  [int]$TimeoutSeconds = 360
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,11 +16,22 @@ if (!$Studio) {
 }
 if (!$Studio -or !(Test-Path -LiteralPath $Studio)) { throw 'Set ROBLOX_STUDIO to the path to RobloxStudioBeta.exe' }
 $rojo = if ($env:ROJO) { $env:ROJO } else { Join-Path $output 'tools\rojo\rojo.exe' }
-$scriptFile = (Resolve-Path (Join-Path $PSScriptRoot "$Test.luau")).Path
+$longRide = $Test -in 'descent','endurance'
+$entry = if ($longRide) { 'benchmark' } else { $Test }
+$scriptFile = (Resolve-Path (Join-Path $PSScriptRoot "$entry.luau")).Path
 $stem = "Citadel-$Test-$PID"
 $place = Join-Path $output "$stem.rbxl"
 $report = Join-Path $output "$stem.out"
+$trial = Join-Path $output "$stem.luau"
 try {
+  if ($longRide) {
+    # Only the throwaway client receives this attribute. The same frame
+    # instrumentation covers the opening, the full run and the ring buffer.
+    $prefix = "game:GetService('StarterPlayer').StarterPlayerScripts.Citadel:SetAttribute('Trial','$Test')"
+    $source = $prefix + [Environment]::NewLine + [IO.File]::ReadAllText($scriptFile)
+    [IO.File]::WriteAllText($trial, $source, [Text.UTF8Encoding]::new($false))
+    $scriptFile = $trial
+  }
   $started = (Get-Date).AddSeconds(-2)
   & $rojo build (Join-Path $project 'default.project.json') -o $place
   if ($LASTEXITCODE) { throw 'Build failed. Run npm --prefix roblox run build first.' }
@@ -51,7 +62,7 @@ try {
   $success = $events | Where-Object { $_ -like 'CitadelBench report {*' }
   if (!$success) { throw "Studio did not return a passing $Test result" }
 } finally {
-  foreach ($file in @($place, $report)) {
+  foreach ($file in @($place, $report, $trial)) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
   }
 }

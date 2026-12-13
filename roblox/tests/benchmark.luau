@@ -12,7 +12,7 @@ server.Source=[==[
 local test=game:GetService("StudioTestService")
 local result=game:GetService("ReplicatedStorage"):WaitForChild("BenchResult")
 result.OnServerEvent:Connect(function(_,data) test:EndTest(data) end)
-task.delay(150,function() test:EndTest("timeout") end)
+task.delay(305,function() test:EndTest("timeout") end)
 ]==]
 server.Parent=game:GetService("ServerScriptService")
 root.Source=hook..[==[
@@ -26,7 +26,10 @@ local function trial()
 		return app.hud.gui:GetAttribute("LoadSeconds")
 	end
 	local load=ready("title")
-	app:start("timeAttack")
+	local trialName=script:GetAttribute("Trial") or "benchmark"
+	local endless=trialName=="endurance"
+	local longRide=trialName~="benchmark"
+	app:start(if endless then "endless" else "timeAttack")
 	local start=ready("ride")
 	local sums,frames={},{}
 	local function tap(obj,key,label)
@@ -50,10 +53,32 @@ local function trial()
 	tap(app,"frame","client")
 	local elapsed,slow,backlog,empty=0,0,0,0
 	local wallStart=os.clock()
+	local minLead,mark,lastZ,stall=math.huge,0,0,0
+	local run=app.run
+	local function riding()
+		if not longRide then return run.s.runTime<16 and elapsed<30 end
+		if endless and run.s.z<=-2175 then return false end
+		return app.state=="ride" and elapsed<236
+	end
 	app.controls.held.up=true
-	while app.run.s.runTime<16 and elapsed<30 do
+	while riding() do
 		local dt=rs.PreRender:Wait()
 		app.controls.held.up=true
+		if longRide then
+			local s=run.s
+			-- Steer through the regular analog control path. Take the open
+			-- line left of the towers, then line up with the Citadel arch.
+			local aim=if s.z < -2540 then -12 else -95+5*math.sin(s.z/169)
+			local desired=math.clamp((aim-s.x)*0.3,-11,11)
+			app.controls.stick=Vector2.new(math.clamp((desired-s.vx)*0.12,-0.9,0.9),0)
+			if endless then minLead=math.min(minLead,run.generator.rowGen-run.course.hf:zToRow(s.z)) end
+			if s.z<mark then
+				print("CitadelBench range",math.round(s.x),math.round(s.z),math.round(s.speed),run.course.hf.rowLo)
+				mark-=500
+			end
+			if s.z<lastZ-0.05 then lastZ=s.z;stall=0 else stall+=dt end
+			assert(stall<9,"Rider stalled at "..math.round(s.z).." m in "..s.mode)
+		end
 		table.insert(frames,dt)
 		if dt>0.05 then slow+=1 end
 		backlog=math.max(backlog,#scene.ground.queue)
@@ -61,17 +86,33 @@ local function trial()
 		elapsed+=dt
 		sums.renderCPU=(sums.renderCPU or 0)+stats.RenderCPUFrameTime
 		sums.renderGPU=(sums.renderGPU or 0)+stats.RenderGPUFrameTime
-		assert(app.state=="ride",app.state)
+		assert(app.state=="ride" or (longRide and app.state=="results"),app.state)
 	end
-	assert(app.run.s.z < -300,"Rider did not reach the first gate")
+	local wall,z,distance= os.clock()-wallStart,run.s.z,run.s.distance
+	local time,state,oldest=run.s.runTime,app.state,run.course.hf.rowLo
+	local endQueue=#scene.ground.queue
+	assert(empty==0,"Valley disappeared during the run")
+	if endless then
+		assert(z<=-2175 and minLead>0 and oldest>0,"Endless failed to stream beyond the original rows")
+		local original=run.course.hf
+		app:command("restart","key")
+		ready("ride")
+		assert(run.s.z>-50 and run.course.hf.rowLo==0 and original~=run.course.hf,"Restart reused discarded rows")
+	elseif longRide then
+		assert(state=="results" and run.s.finished and z<=-3205,"Rider did not finish the descent")
+		assert(run.banked and run.pb and #run.pb>0,"Finished without a session best and ghost")
+	else
+		assert(z < -300,"Rider did not reach the first gate")
+	end
 	local n=#frames
 	table.sort(frames)
 	for k,v in sums do sums[k]=math.round(100000*v/n)/100 end
 	return game:GetService("HttpService"):JSONEncode({
-		load=load,start=start,z=app.run.s.z,frames=n,slow=slow,fps=n/elapsed,wall=os.clock()-wallStart,
+		trial=trialName,load=load,start=start,z=z,state=state,distance=distance,time=time,wall=wall,
+		frames=n,slow=slow,fps=n/elapsed,oldest=oldest,minLead=if endless then minLead else nil,
 		p50ms=frames[math.ceil(n*0.5)]*1000,p95ms=frames[math.ceil(n*0.95)]*1000,meanMS=sums,
 		p99ms=frames[math.ceil(n*0.99)]*1000,maxMS=frames[n]*1000,
-		peakQueue=backlog,endQueue=#scene.ground.queue,noValleyFrames=empty,
+		peakQueue=backlog,endQueue=endQueue,noValleyFrames=empty,
 	})
 end
 print("CitadelBench client")
