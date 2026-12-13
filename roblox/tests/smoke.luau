@@ -174,6 +174,42 @@ local function trial()
 		assert(app.state=="ride" and r.s.z<began-1 and Pose.valid(Pose.pack(r.draw)))
 	end
 
+	-- The footprint must follow the sliding rear wheel, then leave the
+	-- gap under a jump untouched even when one frame spans several metres.
+	local function testTrail()
+		move(4.1)
+		local tyre=scene.meadow.tyre
+		local engine=require(storage.Engine.config.tuning)
+		controls.held.left,controls.held.down=1,1
+		local started=r.s.runTime
+		waitFor("braking turn",function() return r.s.runTime-started>0.68 end)
+		local draw=r.draw
+		local pivot=engine.DRIFT.pivotFwd
+		local x=draw.x-pivot*math.sin(draw.heading)+(pivot+engine.PHYS.wheelOffset)*math.sin(draw.heading-draw.driftAngle)
+		assert(r.s.drifting and math.abs(draw.driftAngle)>0.2 and math.abs(tyre.x-x)<0.001,"Trail missed sliding wheel")
+		assert(tyre.touching and #tyre.marks>=5,"Sliding tyre left no marks")
+		for i=2,#tyre.marks do
+			local gap=(tyre.marks[i].center-tyre.marks[i-1].center).Magnitude
+			assert(gap<0.41,"Broken line on a fast turn")
+		end
+		controls:reset()
+		controls:down("W","up","key")
+		controls:down("Space","light","key")
+		started=r.s.runTime
+		waitFor("preload",function() return r.s.runTime-started>0.25 end)
+		controls:up("Space")
+		waitFor("leaving grass",function() return r.s.mode=="air" end)
+		local last=tyre.marks[1].time
+		local takeoff=tyre.marks[1].center
+		waitFor("landing in grass",function()
+			if r.s.mode=="air" then assert(not tyre.touching and tyre.marks[1].time==last,"Stamped a trail in midair") end
+			return tyre.touching
+		end)
+		controls:reset()
+		local jump=(tyre.marks[1].center-takeoff).Magnitude
+		assert(jump>5 and tyre.marks[2].time==last,"Tyre drew across a jump")
+		report.trailGap=jump
+	end
 	-- Pedal from rest just like a first ride. Cross the fixed measurement
 	-- line used by the web test instead of estimating time to touchdown.
 	local function measureJump()
@@ -303,6 +339,7 @@ local function trial()
 			ready("title")
 		else
 			report.cover=groundCover()
+			testTrail()
 		end
 	end
 	app.state="boot"

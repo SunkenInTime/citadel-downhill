@@ -206,7 +206,7 @@ function Scene:draw(run, delta, view, showGhost)
 	if self.blocks then
 		self.blocks:update(run.s.runTime, sample.z)
 	else
-		self.meadow:update(Units.metres(view.CFrame), run.s, run.t, sample)
+		self.meadow:update(Units.metres(view.CFrame), run.s, run.t, sample, run.snap)
 		self.structures:update(point, run.s, eye, run.t)
 		if run.snap then self.flocks.flock:reset() end
 		self.flocks:update(view, run, delta)
@@ -220,7 +220,7 @@ function Scene:draw(run, delta, view, showGhost)
 	cape.drive.chargeLeft = run.s.glideCharge / (1.6 + 0.2 * run.s.tier)
 	self.rider:shade(run.s.shadowed, delta, run.snap)
 	self.rider:update(sample, delta, run.snap)
-	self.shadow:update(run.course, self.rider, sample, run.snap)
+	self.shadow:update(run.course, self.rider, sample, self.meadow)
 	self.spray:update(run, view, delta, self.rider)
 	if self.ghost then
 		local pose = showGhost and run:ghostPose()

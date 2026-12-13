@@ -17,6 +17,7 @@ local coolShade = Color3.fromRGB(88, 162, 255)
 local flowerShade = Color3.fromRGB(142, 158, 255)
 local flowerBase = Color3.fromRGB(172, 179, 193)
 local KINDS = { "near", "middle", "flower", "buttercup", "far", "strokes" }
+local Trail = require(script.Parent.TyreTrail)
 local Field = require(script.Parent.Field)
 local fastHeightAt, fastMapAt = Field.height, Field.map
 
@@ -48,6 +49,7 @@ function Meadow.new(parent, course)
 		retired = {},
 		pools = { other = {} },
 		track = {},
+		tyre = Trail.new(),
 		trackMinZ = math.huge,
 		trackMaxZ = -math.huge,
 		hasTrack = false,
@@ -518,29 +520,11 @@ function Meadow:land(s, t, force)
 	end
 end
 
-function Meadow:update(view, rider, t, sample)
+function Meadow:update(view, rider, t, sample, reset)
 	self.t = t
 	self:plan(view)
+	self.tyre:update(self, rider, sample or rider, t, reset)
 	local track = self.track
-	if rider.mode == "ground" and rider.speed > 1 then
-		local x0, z0 = math.floor(rider.x), math.floor(rider.z)
-		for x = x0, x0 + 1 do
-			local dx2 = (rider.x - x) ^ 2
-			for z = z0, z0 + 1 do
-				local d2 = dx2 + (rider.z - z) ^ 2
-				if d2 < 0.49 then -- 0.70^2
-					local d = math.sqrt(d2)
-					local key = hash(x, z)
-					local stamp = t + 2.4 * (1 - d)
-					local prev = track[key]
-					if not prev or stamp > prev then track[key] = stamp end
-					if z < self.trackMinZ then self.trackMinZ = z end
-					if z > self.trackMaxZ then self.trackMaxZ = z end
-					self.hasTrack = true
-				end
-			end
-		end
-	end
 	if t >= self.nextClean then
 		self.nextClean = t + 1
 		local any = false

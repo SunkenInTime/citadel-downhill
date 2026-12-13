@@ -2,6 +2,7 @@
 -- immediate surroundings sharp. Keep four small, world-aligned pieces of
 -- the meadow under that area. Each disappears below the canopy a full
 -- two metres before we reuse its bones on the other side of the rider.
+local palette = require(game.ReplicatedStorage.Engine.config.look).MEADOW
 local Furrow = {}
 Furrow.__index = Furrow
 local Field = require(script.Parent.Field)
@@ -16,7 +17,7 @@ function Furrow.new(parent)
 	for i = 1, 4 do
 		local part = template:Clone()
 		part.CFrame = CFrame.new(0, -180 * scale, 0)
-		part.Transparency = 0.42
+		part.Transparency = 0.16
 		part.Parent = parent
 		local bones = table.create(81)
 		for k = 1, 81 do
@@ -63,8 +64,16 @@ function Furrow:update(meadow, s, t, open)
 		return
 	end
 	self.visible = true
-	local x, z = math.round(s.x / 4), math.round(s.z / 4)
-	local sn, cs = math.sin(s.heading), math.cos(s.heading)
+
+	local tyre = meadow.tyre
+	local yaw = s.heading - s.driftAngle
+	local sn, cs = math.sin(yaw), math.cos(yaw)
+	local focus = 0.42 + 0.49 * open
+	local x, z = math.round((s.x - sn * focus) / 4), math.round((s.z - cs * focus) / 4)
+	local reach = palette.trailShoulder * (0.55 + 0.45 * math.min(1, tyre.power))
+	local wake = math.min(1, tyre.power * 1.6)
+	local travel = (tyre.x - s.x) * sn + (tyre.z - s.z) * cs
+	local shift = (tyre.x - s.x) * cs - (tyre.z - s.z) * sn
 	local back = Vector3.new(sn, 0, cs)
 	local wind = math.sin(2.6 * t) * 0.12
 	for i, patch in self.pieces do
@@ -75,7 +84,7 @@ function Furrow:update(meadow, s, t, open)
 		local tile = meadow.active.near[px * 1048576 + pz]
 		if tile and patch.tint ~= tile.tint then
 			patch.tint = tile.tint
-			patch.part.Color = tile.tint
+			patch.part.Color = Color3.new(tile.tint.R * 0.9, tile.tint.G * 0.96, tile.tint.B * 0.89)
 		end
 
 		local ax, az = px * scale, pz * scale
@@ -83,7 +92,10 @@ function Furrow:update(meadow, s, t, open)
 			local dx = px + ((j - 1) % 9 - 4) * 0.5 - s.x
 			local dz = pz + ((j - 1) // 9 - 4) * 0.5 - s.z
 			-- Leave roots outside the clear area parked below the soil.
-			local d2 = dx * dx + dz * dz
+			-- The web shutter keeps detail at the plane of the rider.
+			-- The ground closer to the lens blurs again behind the tyre.
+			local frontX, frontZ = dx + sn * focus, dz + cs * focus
+			local d2 = frontX * frontX + frontZ * frontZ
 			if d2 >= shutter.riderOuter ^ 2 then
 				if shifted or patch.raised[j] then
 					bone.Transform = CFrame.new(ax, patch.height[j] - 0.514 * scale, az)
@@ -94,14 +106,20 @@ function Furrow:update(meadow, s, t, open)
 			patch.raised[j] = true
 			local dist = math.sqrt(d2)
 			local keep = math.clamp((shutter.riderOuter - dist) / (shutter.riderOuter - shutter.riderInner), 0, 1)
-			local across, toward = dx * cs - dz * sn, dx * sn + dz * cs
-			local cut = math.clamp((0.86 - math.abs(across)) * 1.8, 0, 1) * math.clamp((toward + 1.25) * 1.6, 0, 1)
-			local side = math.clamp(across * 4, -1, 1)
-			local bank = wind - cut * side * 0.62
+			local across, toward = dx * cs - dz * sn - shift, dx * sn + dz * cs - travel
+			local bite = math.noise((s.x + dx) / palette.shoulderBite, (s.z + dz) / palette.shoulderBite, 0.24)
+			local spread = across + bite * palette.trailRag
+			local cut = math.clamp((reach + 0.46 - math.abs(spread)) * 1.9, 0, 1)
+				* math.clamp((toward + 2.18) * 1.5, 0, 1)
+				* wake
+			local side = math.clamp(spread / (palette.trailCore * 1.8), -1, 1)
+			local shoulder = cut * side * side
+			local bank = wind - cut * side * 0.82
 			local drop = 0.54 * (1 - strength)
-				+ (1 - keep * keep * (3 - 2 * keep)) * 0.58
-				+ 0.11 * cut * (1 - side * side)
-				- 0.066
+				+ (1 - keep * keep * (3 - 2 * keep)) * 0.52
+				+ 0.166 * cut * (1 - side * side)
+				- shoulder * (0.038 + bite * 0.053)
+				- 0.079
 			local base = Vector3.new(ax, patch.height[j] - drop * scale, az)
 			bone.Transform = CFrame.fromAxisAngle(back, bank) + base
 		end

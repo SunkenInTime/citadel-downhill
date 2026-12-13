@@ -60,7 +60,7 @@ function Exposure.blades(mesh, columns, samples)
 				local t = step / STEPS
 				local color = pigment:Lerp(column[4], 0.61 * t)
 				local edge = 1 - (1 - soft) * (0.35 + 0.65 * math.sqrt(t))
-				local alpha = edge / (1 + 8.3 * t) * (1 - 0.17 * t) * (1 - t * math.abs(2 * h - 1) ^ 2 * 0.52)
+				local alpha = edge / (1 + 6.4 * t) * (1 - 0.15 * t) * (1 - t * math.abs(2 * h - 1) ^ 2 * 0.52)
 				buffer.writeu8(px, offset, math.round(color.R * 255))
 				buffer.writeu8(px, offset + 1, math.round(color.G * 255))
 				buffer.writeu8(px, offset + 2, math.round(color.B * 255))

@@ -93,8 +93,13 @@ function adapt(file, s) {
       const axis = 'const spinAxis = () => { const x=Math.random()-0.5, y=Math.random()-0.5, z=Math.random()-0.5; const k=1/Math.max(0.0001, Math.hypot(x,y,z)); return {x:x*k, y:y*k, z:z*k}; };';
       const moments = section(game,"      case 'land':\n        if (e.grade", "      case 'pump': {")
         .replace(/v\.trail\.stampLanding.*;/,'').replaceAll('v.particles.', 'this.').replaceAll('v.director.', 'director.');
-      const contact = section(game, '  private rearContact(', '  private camInput(')
-        .replaceAll('this.view.particles.', 'this.');
+      // Trails and particle bursts must use the same yawed tyre contact.
+      const renderer = fs.readFileSync(path.join(src, 'render/Renderer.ts'), 'utf8').replaceAll('\r\n','\n');
+      const wheel = section(game, '  private rearContact(', '  /**')
+        .replace('  private rearContact(', 'export function rearContact(');
+      const pressure = section(renderer, 'function grassPush(', 'function smooth(');
+      const contact = section(game, '  private slideSpray(', '  private camInput(')
+        .replaceAll('this.rearContact(', 'rearContact(').replaceAll('this.view.particles.', 'this.');
       // The port already has the posed wheel centres in metres. Retain the
       // source emitters, including snap thresholds and the re-grip burst.
       const rider = fs.readFileSync(path.join(src, 'render/objects/RiderView.ts'), 'utf8').replaceAll('\r\n','\n');
@@ -108,9 +113,9 @@ function adapt(file, s) {
         .replace('// EMITTERS', change(emitters,/const spinAxis = .*;/,axis))
         .replace('// WISPS', section(s,'for (let n = this.wisps.length', 'for (const p of this.wisps)'))
         .replace('// DUST', section(s,'for (let n = this.plumes.length', 'd.quaternion.identity();'))
-        .replace('// MOMENTS', moments)
+        .replace('// MOMENTS', moments.replaceAll('this.rearContact(', 'rearContact('))
         .replace('// STONE', stone)
-        .replace('// CONTACT', contact);
+        .replace('// CONTACT', contact) + '\n' + wheel + 'export ' + pressure;
     }
     case 'render/objects/Birds.ts':
       s = fs.readFileSync(path.join(here, 'Flight.ts'), 'utf8') + s.slice(s.indexOf('export interface BirdFlock'));

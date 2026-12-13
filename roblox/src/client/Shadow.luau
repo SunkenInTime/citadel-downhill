@@ -7,7 +7,8 @@ local textures = {}
 local Shadow = {}
 Shadow.__index = Shadow
 
-local treadSteps = 13
+local treadSteps = require(script.Parent.TyreTrail).steps
+local palette = require(game.ReplicatedStorage.Engine.config.look).MEADOW
 local function softDisc(pigment)
 	if textures[pigment] then return textures[pigment] end
 	local n = 64
@@ -55,7 +56,6 @@ function Shadow.new(parent, practice)
 			if practice then Color3.fromHex("436399") else Color3.fromHex("101A28"),
 			if practice then 0x84391a else 0x633517
 		),
-		track = {},
 		base = decals(
 			if practice then 1 else 1 + treadSteps,
 			parent,
@@ -74,36 +74,22 @@ local function disc(batch, index, center, length, width)
 	m:SetPosition(v[4], center - length + width)
 end
 
--- As the grass is pressed down, expose the dark undergrowth along the
--- actual trail of the tyres. Reuse the contact shadow mesh. The history
--- is measured in metres so a slow turn stays as narrow as a fast one.
-local function track(self, course, s, ground, along, across)
-	local samples = self.track
-	local point = ground.Position + along * 0.39
-	local last = samples[1]
-	if last and (point - last.center).Magnitude > 4 then
-		table.clear(samples)
-		last = nil
-	end
-	if not last or (point - last.center).Magnitude > 0.42 then
-		local grass = s.air < 0.5
-			and s.wallRoll < 0.05
-			and math.abs(ground.Position.Y - s.y) < 0.5
-			and course.hf:mapAt(s.x, s.z, 0) > 0.45
-			and course.hf:mapAt(s.x, s.z, 3) < 0.5
-		table.insert(samples, 1, { center = point, across = across, along = along, grass = grass })
-		if #samples > treadSteps then table.remove(samples) end
-	end
+-- The soft depression lies inside the stems. The rear tyre itself
+-- follows the intermittent, darker centre line of the web trail.
+local function track(self, meadow, ground)
+	local marks = meadow.tyre.marks
 	for i = 1, treadSteps do
-		local step = samples[i]
-		if step and step.grass then
-			local fade = 1 - (i / treadSteps) ^ 3
+		local mark = marks[i]
+		if mark then
+			local age = (meadow.t - mark.time) / palette.trailRecover
+			local fade = math.clamp(math.min(1, mark.power * 1.6) - age, 0, 1) * (1 - (i / treadSteps) ^ 3)
+			local width = (palette.trailCore + mark.bite * palette.trailRag * 0.42) * fade
 			disc(
 				self.base,
 				i + 1,
-				step.center - ground.Position - Vector3.yAxis * 0.035,
-				step.along * 0.74,
-				step.across * (0.376 * fade)
+				mark.center - ground.Position + Vector3.yAxis * (0.12 + mark.bite * 0.04),
+				mark.back * 0.505,
+				mark.across * width
 			)
 		else
 			disc(self.base, i + 1, Vector3.zero, Vector3.zero, Vector3.zero)
@@ -111,14 +97,18 @@ local function track(self, course, s, ground, along, across)
 	end
 end
 
-function Shadow:update(course, rider, s, reset)
+function Shadow:update(course, rider, s, meadow)
 	local x, z = s.x, s.z
 	local h = course:heightAt(x, z, s.y + 0.35)
 	local height = math.clamp(s.y - h, 0, 12)
 	local cast, base = self.cast, self.base
-	base.part.Transparency = if s.air > 0.5 or s.wallRoll > 0.5 then 1 elseif self.practice then 0.6 else 0.37
+	local grounded = s.air < 0.5 and s.wallRoll < 0.5
+	base.part.Transparency = if self.practice then (if grounded then 0.6 else 1) else 0.36
 	cast.part.Transparency = math.clamp((if self.practice then 0.785 else 0.72) + 0.024 * height, 0, 1)
-	if height >= 12 or math.abs(h - s.y) > 17 then return end
+	if height >= 12 or math.abs(h - s.y) > 17 then
+		base.part.Transparency = 1
+		return
+	end
 	local origin = Vector3.new(x, h, z)
 	local right = Vector3.new(1, course:heightAt(x + 0.5, z, h + 0.5) - course:heightAt(x - 0.5, z, h + 0.5), 0)
 	local back = Vector3.new(0, course:heightAt(x, z + 0.5, h + 0.5) - course:heightAt(x, z - 0.5, h + 0.5), 1)
@@ -130,11 +120,12 @@ function Shadow:update(course, rider, s, reset)
 	cast.part.CFrame, base.part.CFrame = placement, placement
 	local sn, cs = math.sin(s.heading), math.cos(s.heading)
 	local along, across = back * cs + right * sn, right * cs - back * sn
-	disc(base, 1, Vector3.zero, along * 1.06, across * 0.28)
-	if not self.practice then
-		if reset then table.clear(self.track) end
-		track(self, course, s, ground, along, across)
+	if grounded then
+		disc(base, 1, Vector3.zero, along * 1.06, across * 0.28)
+	else
+		disc(base, 1, Vector3.zero, Vector3.zero, Vector3.zero)
 	end
+	if meadow then track(self, meadow, ground) end
 	local light = sun / math.max(0.26, sun:Dot(n))
 	local function project(p)
 		local rel = p - origin
