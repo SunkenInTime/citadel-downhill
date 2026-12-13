@@ -2,7 +2,6 @@
 --!optimize 2
 -- Kit placements are the same records the simulator indexes. Even in Endless
 -- a new chunk gets its geometry from the live generator, never a second layout.
-local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
 local Strata = require(script.Parent.Strata)
 local Shapes = require(script.Parent.Shapes)
@@ -11,27 +10,20 @@ local Structures = {}
 Structures.__index = Structures
 local Regalia = require(script.Parent.Regalia)
 
-local vine
-local function hangingGarden()
-	local vertex, tri, quad, finish = Shapes.batch()
-	local random = Random.new(57)
-	local shade, green, sage = Color3.fromHex("0E2A2B"), Color3.fromHex("235139"), Color3.fromHex("799F40")
-	for i = 1, 320 do
-		local z = random:NextNumber(-23.95, 0)
-		local y = 12.67 - random:NextNumber(0, 1.5)
-		local l = (1.3 + math.noise(z / 3, 0.8) * 1.6) * random:NextNumber(0.4, 3.4)
-		local a = Vector3.new(-0.82, y + 0.3, z)
-		local b = Vector3.new(-0.42, y - l, z + random:NextNumber(-0.4, 0.4))
-		local w = Vector3.zAxis * random:NextNumber(0.04, 0.19)
-		local color = green:Lerp(sage, random:NextNumber(0, 0.43))
-		tri(vertex(a + w, color), vertex(a - w, shade), vertex(b, green))
-		for j = 1, 4 do
-			local p = a:Lerp(b, random:NextNumber()) - Vector3.xAxis * 0.08
-			local h = Vector3.yAxis * random:NextNumber(0.05, 0.21)
-			quad(vertex(p + h, color), vertex(p + w, color), vertex(p - h, shade), vertex(p - w, green))
-		end
+-- Use the same moisture field as WallMoss. The export samples a dry and
+-- a wet colony for each piece, in local space so the clumps follow the
+-- grade of the actual wall, even on a newly generated Endless section.
+local function moss(p, wall)
+	local along = p.z - (if wall then 12 else 0) + 0.37 * p.x
+	local v = 0.5
+	for _, t in Mesh.moss.terms do
+		v += t[1] * math.sin(along * t[2] + (p.y + 6) * t[3] + t[4])
 	end
-	return finish("Hanging garden")
+	local q = table.clone(p)
+	q.asset = p.asset
+		.. "Moss"
+		.. (if v >= (Mesh.moss.contrast[1] + Mesh.moss.contrast[2]) / 2 then "Wet" else "Dry")
+	return q
 end
 
 local function place(self, p)
@@ -48,13 +40,8 @@ local function place(self, p)
 		grille.asset = "grille"
 		Mesh.kit(grille, parent)
 	end
-	if wall and not p.corner then
-		vine = vine or hangingGarden()
-		local moss = vine:Clone()
-		moss.CFrame = Units.frame(
-			f * CFrame.new(0, 12.7, 0) * CFrame.Angles(math.atan(p.shear), 0, 0) * CFrame.new(0, -12.7, 0)
-		)
-		moss.Parent = parent
+	if (wall or string.sub(p.asset, 1, 6) == "turret") and not p.alabaster and not p.corner then
+		Mesh.kit(moss(p, wall), parent)
 	end
 	return parent
 end
@@ -73,8 +60,16 @@ end
 -- Continue the walls across the valley behind the active course. These
 -- are the same bays and towers at skyline detail, without the moving cloth
 -- or climbing plants. Their near replacements are ready before the swap.
-local vistas =
-	{ gate = true, wall = true, wallB = true, wallC = true, turretL = true, turretLB = true, turretS = true, aqueduct = true }
+local vistas = {
+	gate = true,
+	wall = true,
+	wallB = true,
+	wallC = true,
+	turretL = true,
+	turretLB = true,
+	turretS = true,
+	aqueduct = true,
+}
 local function panorama(p, cliff)
 	local out = Instance.new("Model")
 	out.Name = "Distant " .. p.asset

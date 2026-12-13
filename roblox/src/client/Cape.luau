@@ -221,13 +221,20 @@ function Cape:update(s, root, rig, dt, reset)
 		ar = outside(f, cf, ar)
 	end
 	self.part.CFrame = CFrame.new((ac + world) * Units.studs)
-	local elapsed = math.min(dt, 0.05)
+	-- A hitch must slow the moving cloth frame by exactly as much as the
+	-- solver. Otherwise the collar advances further than the hem can follow.
+	local elapsed = math.min(dt, 4 * tickLength)
 	if reset then
-		self.timer, d.time = 0, 0
+		self.timer, self.skipped, d.time = 0, 0, 0
 	end
 	self.timer += elapsed
 	d.time = self.clock or (d.time + elapsed)
-	if not reset and self.timer < tickLength then return end
+	if not reset and self.timer < tickLength then
+		self.skipped = (self.skipped or 0) + elapsed
+		return
+	end
+	local skipped = self.skipped or 0
+	self.skipped = 0
 	local cloth = self.cloth
 	local cols, rows, points = self.cols, self.rows, self.points
 	local total = cols * rows
@@ -265,7 +272,9 @@ function Cape:update(s, root, rig, dt, reset)
 		else
 			-- Subtract bike travel from positions, never from velocities.
 			-- A diving bike leaves the hem up, and a landing carries it down.
-			cloth:rebase(Vector3.new(self.lastX - s.x, self.lastY - s.y, self.lastZ - s.z))
+			local scale = if dt > elapsed then (elapsed + skipped) / (dt + skipped) else 1
+			local travel = Vector3.new(self.lastX - s.x, self.lastY - s.y, self.lastZ - s.z)
+			cloth:rebase(travel * scale, d.time, self.timer)
 		end
 		self.lastX, self.lastY, self.lastZ = s.x, s.y, s.z
 		while self.timer >= tickLength do
@@ -324,7 +333,8 @@ function Cape:update(s, root, rig, dt, reset)
 				local a = points[if c < cols then i + 1 else i] - points[if c > 1 then i - 1 else i]
 				local b = points[if r < rows - 1 then i + cols else i] - points[i - cols]
 				local n = vector.cross(b, a)
-				local k = amp * (
+				local k = amp
+					* (
 						math.sin(tau * (u * 3.1 - t * 2.3) + r * 0.63)
 						+ 0.5 * math.sin(tau * (u * 5.3 + t * 3.1) - r * 0.99)
 					)

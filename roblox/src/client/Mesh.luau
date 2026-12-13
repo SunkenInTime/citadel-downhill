@@ -9,7 +9,7 @@ local Data = require(script.Parent.Data)
 local Aerial = require(script.Parent.Aerial)
 local Strata = require(script.Parent.Strata)
 local catalogue = game:GetService("HttpService"):JSONDecode(storage:WaitForChild("Manifest").Value)
-local Mesh = { nodes = catalogue.nodes, bones = catalogue.bones, backs = catalogue.backs }
+local Mesh = { nodes = catalogue.nodes, bones = catalogue.bones, backs = catalogue.backs, moss = catalogue.moss }
 local white = Color3.new(1, 1, 1)
 local cache = {}
 local maps = {}
@@ -215,6 +215,7 @@ local function decode(chunk, rigged)
 			or string.match(chunk.id, "^gate") ~= nil
 			or string.match(chunk.id, "^lamp") ~= nil
 			or string.match(chunk.id, "^grille") ~= nil
+			or string.find(chunk.id, "Moss", 1, true) ~= nil
 			or string.match(chunk.id, "^spruce") ~= nil
 			or string.match(chunk.id, "^shelf") ~= nil
 	)
@@ -288,6 +289,40 @@ function Mesh.prepare(name)
 	end
 	cache[name] = result
 	return result
+end
+
+-- Decode the independent skyline and rampart pieces while the viewport,
+-- course and GUI start up. Mesh.editable still limits simultaneous builds.
+-- The first use of a piece joins an in-flight conversion in Mesh.prepare.
+function Mesh.preloadScenery()
+	local queue = {}
+	for name in catalogue.meshes do
+		if
+			name == "city"
+			or name == "meridian"
+			or name:match("^alpine")
+			or name:match("^ship")
+			or name:match("^wall")
+			or name:match("^turret")
+			or name:match("^cliff")
+			or name:match("^gate")
+			or name:match("^vista")
+		then
+			table.insert(queue, name)
+		end
+	end
+	table.sort(queue)
+	local function warm()
+		while #queue > 0 do
+			-- Under memory pressure, leave the rest to on-demand loading.
+			-- A required piece is retried there with normal error reporting.
+			local ok = pcall(Mesh.prepare, table.remove(queue))
+			if not ok then table.clear(queue) end
+		end
+	end
+	for _ = 1, 3 do
+		task.defer(warm)
+	end
 end
 
 function Mesh.place(name, parent, transform, scale, tint)

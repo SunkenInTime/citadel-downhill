@@ -90,12 +90,21 @@ function adapt(file, s) {
         .replace(/v\.trail\.stampLanding.*;/,'').replaceAll('v.particles.', 'this.').replaceAll('v.director.', 'director.');
       const contact = section(game, '  private rearContact(', '  private camInput(')
         .replaceAll('this.view.particles.', 'this.');
+      // The port already has the posed wheel centres in metres. Retain the
+      // source emitters, including snap thresholds and the re-grip burst.
+      const rider = fs.readFileSync(path.join(src, 'render/objects/RiderView.ts'), 'utf8').replaceAll('\r\n','\n');
+      let stone = section(rider, '    // ---- the rail. Only the rear tyre', '\n  }\n\n  anchor(');
+      stone = change(stone, / && n\.RearWheel && n\.FrontWheel/g, '');
+      stone = change(stone, /^ +const (?:down = v8\.set|(?:rear|front) = n\.\w+Wheel\.getWorldPosition).*;\n/gm, '');
+      stone = change(stone, 'last.sparks = count;', '');
+      stone = change(stone, '-Math.sign(railYaw) || 1', 'railYaw > 0 ? -1 : 1');
       return fs.readFileSync(path.join(here,'Spray.ts'), 'utf8')
         .replace('// TYPES', section(s,'export type ParticleKind','const UP'))
         .replace('// EMITTERS', change(emitters,/const spinAxis = .*;/,axis))
         .replace('// WISPS', section(s,'for (let n = this.wisps.length', 'for (const p of this.wisps)'))
         .replace('// DUST', section(s,'for (let n = this.plumes.length', 'd.quaternion.identity();'))
         .replace('// MOMENTS', moments)
+        .replace('// STONE', stone)
         .replace('// CONTACT', contact);
     }
     case 'render/objects/Birds.ts':

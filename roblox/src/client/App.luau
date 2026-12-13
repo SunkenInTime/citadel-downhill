@@ -79,6 +79,7 @@ function App:start(mode,route,index)
 		task.wait()
 		run:load(mode,route,index)
 		self.scene:load(run,progress)
+		if mode=="title" then UI.prepare() end
 		self:setState(if mode=="title" then "title" else "ride")
 		self.hud.gui:SetAttribute("LoadSeconds",os.clock()-first)
 		self.crew:enter()
@@ -208,7 +209,6 @@ function App:frame(elapsed)
 end
 
 function App:launch()
-	UI.prepare()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList,false)
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack,false)
 	local players=game:GetService("Players")

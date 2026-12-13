@@ -5,7 +5,12 @@ local state = require(E.sim.RiderState)
 local fields,limits = {},{}
 for name in state:emptySnapshot() do table.insert(fields,name) end
 table.sort(fields)
+-- Rendering channels outside the simulation snapshot, shared with
+-- session ghosts. Both are bounded by Run before being sent.
+local extras={"bobTarget","bailTime"}
+for _,name in extras do table.insert(fields,name) end
 local bounds={
+	bobTarget=0.071,bailTime=0.81,
 	x=1e6,y=1e6,z=1e6,vx=500,vy=500,vz=500,speed=500,
 	pedalPhase=1e8,wheelSpin=1e8,heading=1e8,
 }

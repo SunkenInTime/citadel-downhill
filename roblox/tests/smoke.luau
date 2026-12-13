@@ -17,6 +17,59 @@ task.delay(250,function() test:EndTest("timeout") end)
 server.Parent=game:GetService("ServerScriptService")
 root.Source=hook..[==[
 
+-- Run the production skinned rider against a flat road with periodic
+-- 67 ms stalls. A solver using all the bike travel but only part of the
+-- frame time folds the hem against the collar on this sequence.
+local function ridingPose()
+	local engine=game:GetService("ReplicatedStorage").Engine
+	local b=app.scene.rider
+	local cape=b.cape
+	local s=require(engine.sim.RiderState):emptySnapshot()
+	local mesh=require(script.Mesh)
+	local function bind(name) return Vector3.new(unpack(mesh.nodes[name].offset)) end
+	local hand=bind("ForearmL")+Vector3.new(.00439379,-.08236206,-.2655265)
+	local grip=bind("ForkGroup")+Vector3.new(-.277,.153,-.078)
+	local ankle,spindle=bind("BootL"),bind("PedalLeft")
+	local t,span,count,fingers,feet=0,0,0,0,0
+	s.speed,s.vz,s.pedal=30,-30,1
+	cape.surface,cape.drive.updraft,cape.drive.still=0,0,0
+	for i=1,144 do
+		local dt=if i%4==0 then 1/15 elseif i%3==0 then 1/165 else 1/60
+		t+=dt
+		s.z,s.pedalPhase,s.wheelSpin=-30*t,t*12,t*90
+		cape.clock=t
+		b:update(s,dt,i==1)
+		local rig,c=b.rig,cape.cloth
+		fingers=math.max(fingers,(rig.ForearmL*hand-rig.ForkGroup*grip).Magnitude)
+		feet=math.max(feet,(rig.BootL*ankle-(rig.CrankGroup*spindle+Vector3.new(0,.081,.08))).Magnitude)
+		if t>1 then
+			span+=(c.pos[c.n-math.floor(c.cols/2)]-c.anchorPrev[2]).Magnitude
+			count+=1
+		end
+		if i%12==0 then task.wait() end
+	end
+	local fx=app.scene.spray.system
+	fx:clear()
+	s.grind=1
+	b:stone(fx,s,.1)
+	assert(#fx.plumes>0 and #fx.wisps==0,"Straight rolling should only lift dust")
+	s.railScrape,s.railYaw=1,.5
+	b:stone(fx,s,.08)
+	assert(#fx.wisps>0,"No sparks from the rear tyre")
+	local before=#fx.wisps
+	s.railSnap=1
+	b:stone(fx,s,1/60)
+	assert(#fx.wisps>=before+30,"No spark burst on the snap")
+	fx:clear()
+	s.grind,s.wallOn,s.wallRoll,s.wallGrip=0,1,1,0
+	b:stone(fx,s,1/60)
+	assert(#fx.plumes==0 and #fx.wisps==0,"Airborne tyres sprayed stone")
+	s.wallGrip=1
+	b:stone(fx,s,1/60)
+	assert(#fx.plumes>=14,"No dust burst on re-grip")
+	return {hand=fingers,boot=feet,span=span/count}
+end
+
 local function trial()
 	local storage=game:GetService("ReplicatedStorage")
 	local Ride,Pose=require(storage.Race.Ride),require(storage.Race.Pose)
@@ -42,6 +95,15 @@ local function trial()
 		assert(not Ride.unpack(nil) and not Ride.unpack(""))
 		local packet=Pose.pack(r.draw)
 		assert(Pose.valid(packet) and not Pose.valid("pose") and not Pose.valid(buffer.create(2)))
+		local from,to=Pose.unpack(packet),Pose.unpack(packet)
+		from.bobTarget,from.bailTime=-.04,0
+		to.bobTarget,to.bailTime=.06,.8
+		local air=Pose.pack(to)
+		assert(Pose.valid(air),"Rejected valid rider motion")
+		local blended=Pose.blend(from,Pose.unpack(air),.5,table.clone(from))
+		assert(math.abs(blended.bobTarget-.01)<.00001 and math.abs(blended.bailTime-.4)<.00001)
+		to.bailTime=0/0
+		assert(not Pose.valid(Pose.pack(to)),"Accepted invalid rider motion")
 		buffer.writef32(packet,0,0/0)
 		assert(not Pose.valid(packet),"Non-finite pose")
 		buffer.writef32(packet,0,math.huge)
@@ -172,6 +234,10 @@ local function trial()
 			report.endless=-r.s.z
 		end
 	end
+	app.state="boot"
+	report.pose=ridingPose()
+	assert(report.pose.hand<.01 and report.pose.boot<.01,"Hand or foot detached during straight riding")
+	assert(report.pose.span>.80 and report.pose.span<1.25,"Cape collapsed or stretched on slow frames")
 	return game:GetService("HttpService"):JSONEncode(report)
 end
 print("CitadelBench client")

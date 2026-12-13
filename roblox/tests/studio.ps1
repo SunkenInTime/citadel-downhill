@@ -21,7 +21,7 @@ $entry = if ($longRide) { 'benchmark' } else { $Test }
 $scriptFile = (Resolve-Path (Join-Path $PSScriptRoot "$entry.luau")).Path
 $stem = "Citadel-$Test-$PID"
 $place = Join-Path $output "$stem.rbxl"
-$report = Join-Path $output "$stem.out"
+$report = Join-Path $output "$stem.log"
 $trial = Join-Path $output "$stem.luau"
 try {
   if ($longRide) {
@@ -80,7 +80,14 @@ try {
     throw "$Test reported a client or mesh error"
   }
   $success = $events | Where-Object { $_ -like 'CitadelBench report {*' }
-  if (!$success) { throw "Studio did not return a passing $Test result" }
+  if (!$success) {
+    $reason = Select-String -LiteralPath $log.FullName -Pattern 'FLog::CreatorError\] (.*)' |
+      ForEach-Object { $_.Matches[0].Groups[1].Value } |
+      Where-Object { $_ -notmatch 'Unable to load plugin icon' } |
+      Select-Object -Last 6
+    if ($reason) { $reason | Write-Output }
+    throw "Studio did not return a passing $Test result. See $($log.FullName)"
+  }
 } finally {
   foreach ($file in @($place, $report, $trial)) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }

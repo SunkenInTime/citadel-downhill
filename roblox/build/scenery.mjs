@@ -3,6 +3,7 @@
 import { BufferAttribute, BufferGeometry, Color, TextureLoader, Texture } from 'three/webgpu';
 import { createCanvas } from '@napi-rs/canvas';
 import { pack, web } from './data.mjs';
+import { moss } from './moss.mjs';
 
 function surface(geometry,colorAt) {
   const position=geometry.attributes.position.array;
@@ -56,6 +57,14 @@ export async function scenery(look,emit) {
   try {
     return await web(async load=>{
       await masonry(load,emit);
+      const {BODY,MOTION,RAIL,TRAVEL,NECK}=await load('render/objects/RiderView');
+      pack('Posture',Buffer.from(JSON.stringify({BODY,MOTION,RAIL,TRAVEL,NECK})));
+      // The compass at the top of the portal has its own luminous brass
+      // material. Keep it out of the lookup table used by limestone.
+      const {meridian}=await load('render/objects/Citadel');
+      const rose=meridian();
+      const metal=rose.geometry.translate(...rose.position.toArray());
+      emit('meridian',{...surface(metal),normals:metal.attributes.normal.array});
       const {HangingValley}=await load('render/objects/HangingValley');
       const {scatter}=await load('render/objects/PineForest');
       const {SpruceLine}=await load('render/objects/SpruceLine');
@@ -84,19 +93,34 @@ export async function scenery(look,emit) {
       console.log('Tree line',line.treeCount,'spruces,',far.length/5,'copses');
       // Share the renderer's flood fill, vertex weld and per-block smoothing.
       const {normalise}=await load('render/objects/Fortress');
-      return p => {
+      const cover=await moss(load,look,emit);
+      function geometry(p) {
         const g=new BufferGeometry();
         g.setAttribute('position',new BufferAttribute(p.position,3));
         g.setAttribute('normal',new BufferAttribute(p.normals,3));
         g.setAttribute('color',new BufferAttribute(p.colors,4));
         g.setIndex(new BufferAttribute(p.indices,1));
-        normalise(g,p.material==='Fortress_TrimLight' ? 1 : 0,true);
-        p.normals=g.attributes.normal.array;
-        p.blocks=g.attributes.blockId.array;
+        return g;
+      }
+      return (asset,primitives) => {
+        let stone,bank;
+        for (const p of primitives) {
+          const g=geometry(p);
+          if (p.material==='Fortress_Moss') { bank=g; continue; }
+          normalise(g,p.material==='Fortress_TrimLight' ? 1 : 0,true);
+          p.normals=g.attributes.normal.array;
+          p.blocks=g.attributes.blockId.array;
+          if (p.material==='Fortress_Stone') stone=g;
+        }
+        cover(asset,stone,bank);
       };
     },[{
       name:'citadel-scenery', enforce:'pre',
       transform(source,id) {
+        if (id.endsWith('/objects/WallMoss.ts')) return source+
+          '\nexport { SPECS,sampleMasonry,sampleTurf,grow,groundSampler,cushionOutlineLod,drapeGeometry,tuftGeometry };\n';
+        if (id.endsWith('/objects/RiderView.ts')) return source+'\nexport {BODY,MOTION,RAIL,TRAVEL,NECK};\n';
+        if (id.endsWith('/objects/Citadel.ts')) return source+'\nexport {meridian};\n';
         if (id.endsWith('/objects/Fortress.ts')) return source+'\nexport {parapetPrims,cairnPrims,normalise};\n';
         if (id.endsWith('/objects/RampartSignals.ts')) return source+'\nexport {beacon};\n';
         if (id.endsWith('/objects/GateStandards.ts')) return source

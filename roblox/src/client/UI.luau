@@ -22,13 +22,15 @@ local function imageContent(name)
 		local size = dimensions[name]
 		local image = assert(Assets:CreateEditableImage({Size=size}))
 		image:WritePixelsBuffer(Vector2.zero,size,Data.read(name))
-		images[name] = Mesh.freeze(image)
+		-- The loading screen itself needs the logo. Let it appear
+		-- immediately, before the asynchronous image conversions.
+		images[name] = if name=="Logo" then Content.fromObject(image) else Mesh.freeze(image)
 	end
 	return images[name]
 end
 
--- Conversion to local image content yields. Finish it before binding
--- the render loop so a first controller input cannot suspend a HUD swap.
+-- Finish converting remaining images before the menus become interactive.
+-- A first controller input must never suspend a HUD swap.
 function UI.prepare()
 	for name in dimensions do imageContent(name) end
 end

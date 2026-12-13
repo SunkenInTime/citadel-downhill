@@ -167,7 +167,7 @@ local function place(self, kind, x, z)
 
 	local flower = kind == "flower" or kind == "buttercup"
 	local random = math.noise(x * 0.069, z * 0.073, 0.5)
-	local variant = if kind == "flower" and random > 0 then 2 else 1
+	local variant = if kind == "flower" and Light.violet(x, z) > 0.5 then 2 else 1
 	local pool = if variant == 2 then "other" else kind
 	local entry = table.remove(self.pools[pool])
 	if not entry and flower then
@@ -580,7 +580,7 @@ function Meadow:update(view, rider, t)
 		local phaseArr, noiseArr, fadeArr, keyArr = patch.phase, patch.noise, patch.fadeAmp, patch.rkey
 		local nBones = patch.boneCount
 		local sweep = patch.sweep
-		local proportion = if isNear then 1.19 elseif kind == "middle" then 0.83 else 0.4
+		local proportion = if isNear then 1.37 elseif kind == "middle" then 0.95 else 0.49
 		local offset = velocity * (exposure * proportion * math.min(1, 0.4 + dist * 0.09))
 		local grass = isNear or kind == "middle"
 		local bx, bz = patch.bx, patch.bz

@@ -6,15 +6,27 @@ import type { RiderState, RiderSnapshot } from '../../sim/RiderState';
 import type { GameEvent } from '../../core/events';
 import type { CameraDirector } from '../camera/CameraDirector';
 
+type Tyre = { x: number; y: number; z: number };
+type Rail = { sparks: number; snapBurst: number; dust: number };
+
 // TYPES
 export class Particles {
   wisps: Wisp[] = [];
   plumes: Puff[] = [];
   private sprayAcc = 0;
+  private sparkAcc = 0;
+  private dustAcc = 0;
+  private snapWas = 0;
+  private dust = 0;
+  private gripWas = 0;
   private s!: RiderState;
   constructor(private maxW = 240, private maxP = 96) {}
 
-  clear() { this.wisps.length = 0; this.plumes.length = 0; this.sprayAcc = 0; }
+  clear() {
+    this.wisps.length = this.plumes.length = 0;
+    this.sprayAcc = this.sparkAcc = this.dustAcc = this.snapWas = 0;
+    this.dust = this.gripWas = 0;
+  }
   // EMITTERS
 
   update(s: RiderState, snap: RiderSnapshot, dt: number, active: boolean) {
@@ -29,5 +41,10 @@ export class Particles {
       // MOMENTS
     }
   }
+  stone(s: RiderSnapshot, dt: number, RAIL: Rail, rear: Tyre, front: Tyre) {
+    const fx = this, speed = s.speed, wall = Math.min(1, s.wallRoll), railYaw = s.railYaw;
+    // STONE
+  }
+
   // CONTACT
 }

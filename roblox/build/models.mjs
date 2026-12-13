@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ConeGeometry, OctahedronGeometry, TorusGeometry, CatmullRomCurve3, Vector3, TubeGeometry } from 'three';
 import { output } from './compile.mjs';
 import { pack, web } from './data.mjs';
 import { readGLB, reduce, shadowMap } from './glb.mjs';
@@ -20,27 +19,6 @@ const sources = {
   cliffButtress: ['cliff_buttress', 0.33], ship: ['skyship', 0.3], alpine: ['alpine_range', 0.25],
   pines: ['pine_ridge_trees', 0.25],
 };
-
-// The rose above the arch is procedural in the original Citadel.ts.
-function meridian() {
-  const pieces = [new TorusGeometry(21, 1.28, 8, 64), new TorusGeometry(17.4, 0.53, 6, 64), new OctahedronGeometry(6)];
-  for (let i = 0; i < 4; i++) {
-    const angle = i * Math.PI / 2, length = i % 2 ? 23 : 27;
-    pieces.push(new ConeGeometry(4.2, length, 4).translate(0, length / 2, 0).rotateZ(angle));
-    pieces.push(new OctahedronGeometry(1).scale(1.35, 5, 1.35).translate(0, 18, 0).rotateZ(angle + Math.PI / 4));
-  }
-  for (const s of [-1, 1]) {
-    const arc = [[62, -28], [40, -24], [27, -16], [20, -4]].map(([x, y]) => new Vector3(x * s, y, 0));
-    pieces.push(new TubeGeometry(new CatmullRomCurve3(arc), 24, 1.04, 6));
-    pieces.push(new ConeGeometry(5, 22, 6).translate(s * 12, -18, 0));
-  }
-  return pieces.map(geo => {
-    geo.translate(85, 427, -19);
-    const position = geo.attributes.position.array;
-    const indices = geo.index?.array ?? Uint32Array.from({ length: position.length / 3 }, (_, i) => i);
-    return { position, normals: geo.attributes.normal.array, indices, material: 'Meridian' };
-  });
-}
 
 const byte = value => Math.min(255, Math.max(0, Math.round(value)));
 const bounds = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -93,7 +71,7 @@ function encode(id, faces, box, size, rigged, texture) {
 }
 
 function createAsset(name, primitives, ratio, look, bones, texture, outputName=name) {
-  const yaw = name === 'city' ? look.CITADEL_PLACEMENT.rotY :
+  const yaw = name === 'city' || name === 'meridian' ? look.CITADEL_PLACEMENT.rotY :
     name === 'gateSun' ? 0.46 : name === 'gateShade' ? -0.42 : name === 'gateBright' ? 0.11 : 0;
   const [x, y, z] = look.SUN_DIR, s = Math.sin(yaw), c = Math.cos(yaw);
   const sun = [x * c - z * s, y, z * c + x * s];
@@ -107,7 +85,7 @@ function createAsset(name, primitives, ratio, look, bones, texture, outputName=n
       limestone(p, shade, sun, faces);
       continue;
     }
-    const indices = reduce(p, p.material === 'Meridian' ? 1 : p.material === 'Rider_Hair' ? 0.043 : ratio);
+    const indices = reduce(p, p.material === 'Rider_Hair' ? 0.043 : ratio);
     const vertices = new Map();
     function vertex(i) {
       if (vertices.has(i)) return vertices.get(i);
@@ -201,15 +179,14 @@ export async function models() {
   const look = await web(async load => ({
     ...await load('config/look'), ...await load('config/horizonLook'), ...await load('config/fortressLook'),
   }));
-  const manifest = { meshes: {} };
+  const manifest = { meshes: {}, moss: look.MOSS_PROVINCE };
   const blocks = await scenery(look, (name, geometry) => {
     manifest.meshes[name] = createAsset(name,[geometry],1,look);
   });
   for (const [name, [file, ratio]] of Object.entries(sources)) {
     const { primitives, nodes } = await readGLB(file);
-    if (name === 'city') primitives.push(...meridian());
     if (/^(wall|turret)/.test(name)) {
-      for (const p of primitives) if (p.material !== 'Fortress_Moss') blocks(p);
+      blocks(name,primitives);
     }
     if (name === 'rider') {
       manifest.nodes = nodes;

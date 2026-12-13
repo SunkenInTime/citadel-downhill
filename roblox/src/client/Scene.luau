@@ -1,3 +1,4 @@
+local Mesh = require(script.Parent.Mesh)
 local Units = require(script.Parent.Units)
 local Lighting = game:GetService("Lighting")
 local Horizon = require(script.Parent.Horizon)
@@ -20,6 +21,7 @@ local function folder(name, parent)
 end
 
 function Scene.new()
+	Mesh.preloadScenery()
 	-- The maps and palette are already display-referred. A filmic shoulder
 	-- here turns the yard paper grey and strips contrast from blue shadows.
 	local grade = Instance.new("ColorGradingEffect")
@@ -52,8 +54,8 @@ local function setSky(self, practice)
 	self.bloom.Enabled = not practice
 	Lighting.ExposureCompensation = if practice then -0.04 else -0.05
 	Lighting.FogColor = Color3.fromHex("DDEAFA")
-	Lighting.FogStart = if practice then 43 else 5000
-	Lighting.FogEnd = if practice then 145 else 100000
+	Lighting.FogStart = if practice then 43 * Units.studs else 5000
+	Lighting.FogEnd = if practice then 145 * Units.studs else 100000
 end
 
 -- Mesh conversion yields while Roblox freezes each piece. Keep the sky,
@@ -129,6 +131,7 @@ function Scene:load(run, progress)
 			if practice then "Setting the slopes" else "Shaping the valley",
 			function()
 				if changed and not practice then Basin.place(self.world, c) end
+				self.ground.titleOnly = run.mode == "title"
 				self.ground:plan(point)
 				self.ground:fill()
 			end,
@@ -193,7 +196,9 @@ function Scene:draw(run, delta, view, showGhost)
 	if lens.Enabled then
 		local distance = (eye - point).Magnitude
 		lens.FocusDistance = distance * Units.studs
-		lens.InFocusRadius = math.max(0.48, distance * 0.155) * Units.studs
+		-- At this scale the near blur transition alone is wider
+		-- than the bike. Reserve that margin in render units.
+		lens.InFocusRadius = 0.385 + distance * 0.155 * Units.studs
 		lens.NearIntensity = math.clamp((sample.speed - 3) / 74, 0, 0.36)
 	end
 	self.ground:update(point)
@@ -215,7 +220,7 @@ function Scene:draw(run, delta, view, showGhost)
 	self.rider:shade(run.s.shadowed, delta, run.snap)
 	self.rider:update(sample, delta, run.snap)
 	self.shadow:update(run.course, self.rider, sample, run.snap)
-	self.spray:update(run, view, delta)
+	self.spray:update(run, view, delta, self.rider)
 	if self.ghost then
 		local pose = showGhost and run:ghostPose()
 		if pose then

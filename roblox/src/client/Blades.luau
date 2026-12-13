@@ -120,11 +120,13 @@ local function grow(kind, variant)
 		{ shade(palette.depth[2]), pigment("809E35"), pigment("A7C343") },
 		{ pigment("385922"), pigment("92B137"), shade(palette.tip[3]) },
 	}
-	local skin, petal, streakA, streakB
+	local cupSeed = pigment("E49522")
+	local skin, atlas
 	if near or kind == "middle" then
 		skin = Exposure.blades(m, columns, samples)
 	elseif flower then
-		skin, petal, streakA, streakB = Exposure.flowers(m)
+		skin, atlas =
+			Exposure.flowers(m, { { ivory, amber }, { violet, ivory }, { lilac, ivory }, { honey, cupSeed } })
 	end
 	local function between(range) return rand(range[1], range[2]) end
 	local softRim = {}
@@ -137,10 +139,20 @@ local function grow(kind, variant)
 		return softRim[id]
 	end
 	local function blossom(p, dir, height, tint, seed, radius)
+		local uv = if atlas then atlas[tint] else nil
+		local petal = uv and uv.petal
 		local stalk = p + (up + dir * 0.24) * (height + 0.032)
 		local center = point(stalk, 0.5)
 		local axis = Vector3.xAxis * 0.0038
-		tri(point(p - axis, 0.5), point(p + axis, 0.5), center, columns[1][1], columns[3][2], columns[5][2], petal)
+		tri(
+			point(p - axis, 0.5),
+			point(p + axis, 0.5),
+			center,
+			columns[1][1],
+			columns[3][2],
+			columns[5][2],
+			uv and uv.stem
+		)
 		-- Five lobes and a separate golden disc. A real lip on the rim
 		-- keeps upturned flowers visible even when skimming the grass.
 		local tilt = CFrame.Angles(rand(0.31, 0.82), 0, rand(-0.55, 0.55)) * CFrame.Angles(0, rand(0, tau), 0)
@@ -156,12 +168,12 @@ local function grow(kind, variant)
 		end
 		for j = 1, 15 do
 			local nextIndex = j % 15 + 1
-			tri(center, inner[j], inner[nextIndex], seed, seed, seed, petal)
+			tri(center, inner[j], inner[nextIndex], seed, seed, seed, uv and uv.seed)
 			tri(inner[j], outer[j], outer[nextIndex], tint, edge[j], edge[nextIndex], petal)
 			tri(inner[j], outer[nextIndex], inner[nextIndex], tint, edge[nextIndex], tint, petal)
 		end
 		-- Three planes give the moving flower a soft edge even in a side view.
-		if streakA then
+		if uv then
 			local half = radius * 1.54
 			local slope = Vector3.new(0, 0.05, -0.8) * half
 			for arc = 0, 2 do
@@ -170,8 +182,8 @@ local function grow(kind, variant)
 				local b = point(stalk - slope - axis, true)
 				local c = point(stalk + slope + axis)
 				local d = point(stalk - slope + axis, true)
-				tri(a, b, c, tint, tint, tint, streakA)
-				tri(b, d, c, tint, tint, tint, streakB)
+				tri(a, b, c, tint, tint, tint, uv.start)
+				tri(b, d, c, tint, tint, tint, uv.finish)
 			end
 		end
 	end
@@ -206,12 +218,12 @@ local function grow(kind, variant)
 			end
 		end
 	elseif flower then
-		local half, cupSeed = size / 2, pigment("E49522")
+		local half = size / 2
 		for _ = 1, 24 do
 			local x, z = rand(-half, half), rand(-half, half)
 			local roll = rand(0, 1)
 			local cup = kind == "buttercup" or roll < palette.buttercupShare * 0.31
-			local purple = not cup and roll > 0.76
+			local purple = not cup and roll > (if variant == 2 then 0.27 else 0.95)
 			local seed = if cup then cupSeed elseif purple then ivory else amber
 			local stalk = rand(0.267, 0.365)
 			for _ = 1, random:NextInteger(4, 8) do
@@ -316,7 +328,18 @@ local function grow(kind, variant)
 	end
 	local part = Mesh.part(m, kind, true)
 	if skin then skin:Clone().Parent = part end
-	if flower then part.Transparency = 0.052 end
+	-- A small nonzero transparency lets the colour map blend the moving
+	-- canopy instead of clipping it at half opacity. The fine static marks
+	-- blend into the ground's flower mask as they shrink below a pixel.
+	if flower then
+		part.Transparency = 0.052
+	elseif distant then
+		part.Transparency = 0.59
+	elseif kind == "far" then
+		part.Transparency = 0.48
+	elseif skin then
+		part.Transparency = 0.01
+	end
 	for _, tail in swept do
 		table.insert(grid, tail)
 	end

@@ -1244,7 +1244,10 @@ end
 
 -- Keep the solver in a small, translating coordinate system while retaining
 -- inertial velocities. A fixed origin would lose millimetres late in Endless.
-function CapeCloth:rebase(offset: vector)
+function CapeCloth:rebase(offset: vector, time: number, remaining: number)
+	-- Use the time covered by this displacement, including fractional ticks.
+	-- The animation clock can run ahead when the render loop stalls.
+	self.seenTime, self.owed = time, remaining
 	local pos, prev, anchors = self.pos, self.prev, self.anchorPrev
 	for i = 1, self.n do
 		pos[i] += offset

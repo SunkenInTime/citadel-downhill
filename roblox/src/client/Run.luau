@@ -101,6 +101,15 @@ function Run:load(mode, route, index)
 	self:reset()
 end
 
+-- lerpSnapshot walks its destination. Give every input and output the
+-- same two extra visual fields, including the session ghost.
+local function clearLoad(self)
+	self.vAccel = 0
+	for _, sample in { self.previous, self.current, self.draw, self.pacer } do
+		sample.bobTarget, sample.bailTime = 0, 0
+	end
+end
+
 function Run:reset()
 	local c, mode = self.course, self.mode
 	if mode == "endless" and c.hf.rowLo > 0 then
@@ -123,6 +132,7 @@ function Run:reset()
 	state:snapshot(s, self.current)
 	state:snapshot(s, self.draw)
 	self.clock, self.acc, self.air, self.peak = 0, 0, 0, 0
+	clearLoad(self)
 	self.usedPedal, self.usedPump, self.mixed = false, false, false
 	self.snap, self.done, self.banked = true, false, false
 	self.director = new(lens.CameraDirector, 1.77)
@@ -152,6 +162,7 @@ function Run:rewind()
 	self.snap = true
 	state:snapshot(s, self.previous)
 	state:snapshot(s, self.current)
+	clearLoad(self)
 end
 
 -- Keep the one-line coaching and the highlighted key in sync with
@@ -257,23 +268,26 @@ function Run:advance(elapsed, controls)
 		if i.heavy > 0.5 then self.usedPump = true end
 		if i.up > 0.1 then self.usedPedal = true end
 		if
-			self.director.opening < 0 and (
-				i.up > 0.05
-				or i.down > 0.05
-				or math.abs(i.steer) > 0.05
-				or s.speed > 0.5
-			)
+			self.director.opening < 0
+			and (i.up > 0.05 or i.down > 0.05 or math.abs(i.steer) > 0.05 or s.speed > 0.5)
 		then
 			self.director:releaseOpening()
 		end
 		state:snapshot(s, self.previous)
+		self.previous.bobTarget, self.previous.bailTime = self.current.bobTarget, self.current.bailTime
+		local prevVy = s.vy
 		step:step(s, i, self.ctx, dt)
+		self.vAccel = self.vAccel * 0.8 + (s.vy - prevVy) / dt * 0.2
 		if mode == "park" then
 			items:stepItems(c, s, dt, self.feedback, self.ev)
 			if self.route == "park" and runs:laneAt(self.line, s.x) ~= self.line then self.mixed = true end
 			if self.onTick then self.onTick(s) end
 		end
 		state:snapshot(s, self.current)
+		-- The bike is stepped at 120 Hz. Pass the resulting load and
+		-- tumble time to all three render paths, including best runs.
+		self.current.bobTarget = if s.mode == "ground" then math.clamp(-0.003 * self.vAccel, -0.07, 0.05) else 0
+		self.current.bailTime = if s.mode == "bail" then s.bailT else 0
 		self:record()
 		self.peak = math.max(self.peak, s.speed)
 		if s.mode == "air" then
@@ -304,6 +318,7 @@ function Run:advance(elapsed, controls)
 		self.citadel.x, self.citadel.y, self.citadel.z = city[1], city[2], city[3]
 	end
 	state:lerpSnapshot(self.previous, self.current, math.min(1, self.acc / dt), self.draw)
+	self.draw.bobTarget, self.draw.bailTime = self.current.bobTarget, self.current.bailTime
 	return delta
 end
 

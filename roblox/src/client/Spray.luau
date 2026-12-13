@@ -75,13 +75,12 @@ function Spray.new(parent)
 		alpha = 0,
 		active = 0,
 		counts = { 0, 0, 0 },
-		trail = 0,
 	}, Spray)
 end
 
 function Spray:clear()
 	self.system:clear()
-	self.alpha, self.active, self.trail = 0, 0, 0
+	self.alpha, self.active = 0, 0
 end
 
 local function draw(m, q, p, u, v, color, alpha)
@@ -96,39 +95,11 @@ local function draw(m, q, p, u, v, color, alpha)
 	m:SetColorAlpha(q.color, math.clamp(alpha, 0, 1))
 end
 
-local function rail(self, s, snap, dt)
-	if s.mode ~= "grind" and s.mode ~= "wall" then
-		self.trail = 0
-		return
-	end
-	local wall = s.mode == "wall"
-	local scrape = math.clamp(s.railScrape, 0, 1)
-	self.trail += dt * (14 + snap.speed * (if wall then 0.86 else 0.71 + scrape * 2))
-	local count = math.floor(self.trail)
-	if count < 1 then return end
-	self.trail -= count
-	local x, y, z = snap.x + 0.5 * math.sin(snap.heading), snap.y + 0.03, snap.z + 0.5 * math.cos(snap.heading)
-	local back = math.max(0.12, snap.speed * 0.16)
-	self.system:spray("dust", x, y, z, count, if wall then -1.6 else 0, 0.6, back, 0.62, 0.06)
-	self.system:spray(
-		if scrape > 0.46 then "ember" else "spark",
-		x,
-		y,
-		z,
-		count,
-		if wall then -2.6 else 0,
-		if wall then 0.5 else 1.32,
-		back * 1.6 + 3,
-		2.6,
-		0.04
-	)
-end
-
-function Spray:update(run, view, dt)
+function Spray:update(run, view, dt, rider)
 	if run.snap then self:clear() end
 	local s, b = run.s, run.draw
 	local active = run.mode ~= "park" and run.mode ~= "title"
-	if active then rail(self, s, b, dt) end
+	if run.mode ~= "title" then rider:stone(self.system, b, dt) end
 	self.system:update(s, b, dt, active)
 	local particlesNow = self.system.wisps
 	local plumes = self.system.plumes

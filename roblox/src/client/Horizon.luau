@@ -186,6 +186,15 @@ function Horizon.new(parent, yard)
 	for i = 1, #cityParts do
 		cityChunks[i] = { part = cityParts[i], center = cityMeta[i].center, size = cityMeta[i].size * Units.studs }
 	end
+	-- Like the WebGPU brass, the meridian can bloom above the stone.
+	-- Give it the same transform and depth as the arch at every distance.
+	local metal = Mesh.prepare("meridian")[1]
+	local rose = metal.part:Clone()
+	rose.Material = Enum.Material.Neon
+	rose.Color = Color3.fromHex("B39085")
+	rose.Parent = parent
+	table.insert(cityParts, rose)
+	table.insert(cityChunks, { part = rose, center = metal.center, size = metal.size * Units.studs })
 	self.city = cityParts
 	self.cityChunks = cityChunks
 	self.cityK = -1

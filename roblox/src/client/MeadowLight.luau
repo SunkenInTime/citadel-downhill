@@ -59,6 +59,11 @@ function MeadowLight.tone(x,z,t)
 end
 
 -- flowerDrift, bloomRaw and bloomIn from src/render/tsl/wind.ts.
+-- The original shader groups the violet flowers into drifts.
+function MeadowLight.violet(x,z)
+	return smooth(0.54,0.66,noise(x/8,z/13))
+end
+
 function MeadowLight.bloom(x,z,density)
 	local along = x*wind.X+z*wind.Y
 	local across = -x*wind.Y+z*wind.X

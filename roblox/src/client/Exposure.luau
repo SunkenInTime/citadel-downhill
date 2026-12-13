@@ -33,17 +33,18 @@ function Exposure.blades(mesh, columns, samples)
 	if not grass then
 		grass = create(8, function(pixels, offset, i, j)
 			local v = math.clamp(i, 1, 5)
-			local mean = Color3.fromHex("2F562D"):Lerp(Color3.fromHex("8FAA36"), (v - 1) / 4)
+			local mean = Color3.fromHex("4a7535"):Lerp(Color3.fromHex("91a93c"), (v - 1) / 4)
 			local column = columns[v]
 			local l = math.clamp((j - 1) / 2, 0, 2)
 			local a, b, c = mesh:GetColor(column[1]), mesh:GetColor(column[2]), mesh:GetColor(column[3])
 			local pigment = if l > 1 then b:Lerp(c, l - 1) else a:Lerp(b, l)
 			for step, px in pixels do
-				local color = pigment:Lerp(mean, 0.78 * step / STEPS)
+				local t = step / STEPS
+				local color = pigment:Lerp(mean, 0.96 * t)
 				buffer.writeu8(px, offset, math.round(color.R * 255))
 				buffer.writeu8(px, offset + 1, math.round(color.G * 255))
 				buffer.writeu8(px, offset + 2, math.round(color.B * 255))
-				buffer.writeu8(px, offset + 3, 255)
+				buffer.writeu8(px, offset + 3, math.round(255 * (1 - (0.81 - 0.025 * l) * t)))
 			end
 		end)
 	end
@@ -53,31 +54,53 @@ function Exposure.blades(mesh, columns, samples)
 			samples[id] = mesh:AddUV(Vector2.new((i + 0.5) / 8, (j * 2 - 0.5) / 8))
 		end
 	end
+	grass.skin.AlphaMode = Enum.AlphaMode.Transparency
 	return grass.skin
 end
 
-function Exposure.flowers(mesh)
+-- SurfaceAppearance uses its colour map in place of vertex paint.
+-- Each of the four species has a 32px cell. The left strip carries
+-- stem, disc and petals. A radial falloff to the right sweeps the same
+-- pigment between the two shutter poses when the camera is moving.
+function Exposure.flowers(mesh, colors)
 	if not petals then
-		-- Left strip covers the real flower. Right three quarters hold the
-		-- soft imprint of its petals moving past the lens.
+		local palette = {}
+		for i, pair in colors do
+			palette[i] = { mesh:GetColor(pair[1]), mesh:GetColor(pair[2]) }
+		end
+		local stem = Color3.fromHex("47732F")
 		petals = create(64, function(pixels, offset, x, y)
-			local dx, dy = (x - 39.5) / 24, (y - 31.5) / 32
+			local swatch = palette[1 + x // 32 + 2 * (y // 32)]
+			x, y = x % 32, y % 32
+			local dx, dy = (x - 19.5) / 12, (y - 15.5) / 16
 			local falloff = math.exp(-3.4 * (dx * dx + dy * dy))
 				* math.clamp((1 - math.abs(dx)) * 8, 0, 1)
 				* math.clamp((1 - math.abs(dy)) * 6, 0, 1)
+			local c = if x < 8 and y < 10 then stem elseif x < 8 and y < 20 then swatch[2] else swatch[1]
+			local rgb = math.round(c.R * 255) + math.round(c.G * 255) * 256 + math.round(c.B * 255) * 65536
 			for step, px in pixels do
 				local t = step / STEPS
-				local alpha = if x < 12 then 1 - 0.975 * t else falloff * t * 0.307
-				buffer.writeu32(px, offset, 0xFFFFFF + math.round(alpha * 255) * 0x1000000)
+				local alpha = if x < 8 then 1 - 0.975 * t else falloff * t * 0.42
+				buffer.writeu32(px, offset, rgb + math.round(alpha * 255) * 0x1000000)
 			end
 		end)
 	end
 	if not petals then return nil end
 	petals.skin.AlphaMode = Enum.AlphaMode.Transparency
-	local center = mesh:AddUV(Vector2.new(0.08, 0.5))
-	local x, y = mesh:AddUV(Vector2.new(0.25, 0.01)), mesh:AddUV(Vector2.new(0.99, 0.01))
-	local u, v = mesh:AddUV(Vector2.new(0.25, 0.99)), mesh:AddUV(Vector2.new(0.99, 0.99))
-	return petals.skin, { center, center, center }, { x, y, u }, { y, v, u }
+	local lookup = {}
+	for i, pair in colors do
+		local function uv(u, v)
+			return mesh:AddUV(Vector2.new(((i - 1) % 2 * 32 + u) / 64, ((i - 1) // 2 * 32 + v) / 64))
+		end
+		local function solid(v)
+			local a = uv(4, v)
+			return { a, a, a }
+		end
+		local a, b, c, d = uv(9, 1), uv(31, 1), uv(9, 31), uv(31, 31)
+		lookup[pair[1]] =
+			{ stem = solid(5), seed = solid(15), petal = solid(26), start = { a, b, c }, finish = { b, d, c } }
+	end
+	return petals.skin, lookup
 end
 
 local function refresh(layer)

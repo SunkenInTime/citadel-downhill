@@ -405,6 +405,9 @@ function Terrain:plan(point)
 	self.x, self.z = px, pz
 	local want, pending = {}, {}
 	local function request(x, z, level, distance, distant)
+		-- The fixed title camera never sees behind the rider. Its
+		-- replacement is already streaming from the actual course start.
+		if self.titleOnly and z * (if distant then 192 else tile) > point.Z + 35 then return end
 		local key = (if distant then "valley " else "") .. x .. ":" .. z
 		local old = self.tiles[key]
 		local force = old
@@ -521,7 +524,9 @@ function Terrain:fill()
 	self.streaming = false
 	if #self.queue > 0 then
 		texture(if self.yard then "Grid" else "Meadow")
-		dispatch(self, 4)
+		-- Keep enough tiles in flight to fill the three build slots
+		-- while earlier jobs wait for immutable MeshParts.
+		dispatch(self, 7)
 	end
 	while self.busy do
 		task.wait()

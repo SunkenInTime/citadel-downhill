@@ -119,9 +119,9 @@ export function shader(asset, look, sun, unoccluded) {
       const foot = asset === 'aqueduct' ? 1 : 1 - K.contact * Math.exp(-Math.max(0, y)/K.contactH);
       return fill.map((v, j) => linear(foot * (cream[j]*a + half[j]*(0.65 + 0.35*open)*b + v*(1-a-b))));
     }
+    if (asset === 'meridian') return mix(paint(look.REGALIA.amber), tint(paint(look.REGALIA.gold), 2.2),
+      smooth(-0.45, 0.58, light)).map(linear);
     if (asset === 'city') {
-      if (m === 'Meridian') return mix(rgb(look.REGALIA.amber), tint(rgb(look.REGALIA.gold), 1.43),
-        smooth(-0.45, 0.58, light));
       const dome = m === 'Citadel_DomeCream', recess = m === 'Citadel_DarkRecess';
       const spire = Math.abs(x - c.spire.x) < c.spire.half &&
         Math.abs(z - c.spire.z) < c.spire.half && y > c.spire.from;
