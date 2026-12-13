@@ -2,6 +2,7 @@
 --!optimize 2
 -- Resample the same triangular surface the wheels contact. The moving window
 -- has one vertex per metre under the rider and progressively coarser distant tiles.
+local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
 local Light = require(script.Parent.MeadowLight)
 local fieldSample = require(script.Parent.Field).height
@@ -43,7 +44,11 @@ local function texture(kind)
 			for x = 0, n - 1 do
 				local major = x == 0 or z == 0 or x == n - 1 or z == n - 1
 				local minor = x % 100 <= 1 or z % 100 <= 1
-				buffer.writeu32(pixels, 4 * (z * n + x), if major then 0xffc39a76 elseif minor then 0xffd8c0ab else 0xfffbf4f0)
+				buffer.writeu32(
+					pixels,
+					4 * (z * n + x),
+					if major then 0xffc39a76 elseif minor then 0xffd8c0ab else 0xfffbf4f0
+				)
 			end
 		end
 	else
@@ -77,18 +82,18 @@ function Terrain.cloud(x, z, t)
 	local i, j = a % 512, (a + 1) % 512
 	local k, l = 262144 + b % 512 * 512, 262144 + (b + 1) % 512 * 512
 	local dx, dz = fx - a, fz - b
-	local r0 = buffer.readu8(stands, k+i)*(1-dx)+buffer.readu8(stands, k+j)*dx
-	local r1 = buffer.readu8(stands, l+i)*(1-dx)+buffer.readu8(stands, l+j)*dx
-	return smooth(0.59,0.79,(r0+(r1-r0)*dz)/255)
+	local r0 = buffer.readu8(stands, k + i) * (1 - dx) + buffer.readu8(stands, k + j) * dx
+	local r1 = buffer.readu8(stands, l + i) * (1 - dx) + buffer.readu8(stands, l + j) * dx
+	return smooth(0.59, 0.79, (r0 + (r1 - r0) * dz) / 255)
 end
 
 local function surface(x, z, wall, facing, ceiling, cloud, cover)
-	local spur = Light.spur(x,z,wall,cover)
-	local shade = 1 - (1-smooth(0.13,0.6,ceiling)) * (1-spur)
-	local slope = 0.74 + 0.26*smooth(0.17,0.37,facing)
-	local gain = slope+(1.1-slope)*smooth(wall+2,wall+7,x)
-	local dome, tall = Terrain.stand(x,z)
-	local broad,crest = Light.tone(x,z,0)
+	local spur = Light.spur(x, z, wall, cover)
+	local shade = 1 - (1 - smooth(0.13, 0.6, ceiling)) * (1 - spur)
+	local slope = 0.74 + 0.26 * smooth(0.17, 0.37, facing)
+	local gain = slope + (1.1 - slope) * smooth(wall + 2, wall + 7, x)
+	local dome, tall = Terrain.stand(x, z)
+	local broad, crest = Light.tone(x, z, 0)
 	local light = (0.48 + 0.63 * cloud) * gain
 	local value = light * (0.60 + 0.22 * broad + 0.26 * crest) + (dome - 0.5) * 0.14 + (tall - 0.75) * 0.15
 	return shade, math.clamp(value, 0, 1), gain
@@ -145,13 +150,14 @@ function Terrain.light(field, x, z, wall)
 	local d = buffer.readf32(ceilData, k01)
 	local e = buffer.readf32(ceilData, k11)
 	local ceiling = (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v
-	local cover = if x>wall+8 then fieldSample(field,ceilData,wall-0.6,z) else 0
-	return surface(x, z, wall, facing, ceiling, Terrain.cloud(x, z, 0),cover)
+	local cover = if x > wall + 8 then fieldSample(field, ceilData, wall - 0.6, z) else 0
+	return surface(x, z, wall, facing, ceiling, Terrain.cloud(x, z, 0), cover)
 end
 
 local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover)
 	local facing = (0.47 - dx * 0.79 - dz * 0.39) / math.sqrt(dx * dx + 1 + dz * dz)
-	local shade, value = surface(x, z, wall, facing, buffer.readf32(ceilData, offset), Terrain.cloud(x, z, 0),cover)
+	local shade, value =
+		surface(x, z, wall, facing, buffer.readf32(ceilData, offset), Terrain.cloud(x, z, 0), cover)
 	local crop = buffer.readu8(mapData, offset) * (1 / 255)
 	local flowers = buffer.readu8(mapData, offset + 1) * (1 / 255)
 	local lane = buffer.readu8(mapData, offset + 2) * (1 / 255)
@@ -227,9 +233,15 @@ local function tilePart(self, tx, tz, stride, distant)
 			palette[key] = cid
 		end
 		colors[nVerts] = cid
-		uv[nVerts] = mesh:AddUV(if yard then Vector2.new(x * 0.2, z * 0.2) else Vector2.new((cs * x - sn * z) * (1 / 96), (sn * x + cs * z) * (1 / 96)))
+		uv[nVerts] = mesh:AddUV(
+			if yard
+				then Vector2.new(x * 0.2, z * 0.2)
+				else Vector2.new((cs * x - sn * z) * (1 / 96), (sn * x + cs * z) * (1 / 96))
+		)
 		if vy then vy[nVerts] = h end
-		if vx then vx[nVerts], vz[nVerts] = x, z end
+		if vx then
+			vx[nVerts], vz[nVerts] = x, z
+		end
 		return nVerts
 	end
 
@@ -253,12 +265,15 @@ local function tilePart(self, tx, tz, stride, distant)
 	for j = 0, count do
 		local z = z0 + span - j * stride
 		local wall = c:wallX(z)
-		local cover = if not yard and x0+span>wall+8 then fieldSample(hf,ceilData,wall-0.6,z) else 0
+		local cover = if not yard and x0 + span > wall + 8 then fieldSample(hf, ceilData, wall - 0.6, z) else 0
 		local base = if distant then c:wallBase(z) else 0
 		if self.streaming and os.clock() - started > 0.0012 then
 			task.wait()
 			started = os.clock()
-			if not self.parent.Parent then Mesh.release(mesh); return nil end
+			if not self.parent.Parent then
+				Mesh.release(mesh)
+				return nil
+			end
 		end
 		for column = 1, width do
 			local x = columns[column]
@@ -267,9 +282,7 @@ local function tilePart(self, tx, tz, stride, distant)
 				-- Recess only the bedding under the wall. The hill behind
 				-- its walkway rises another fifty metres in the heightfield.
 				h -= 0.54
-				if x > wall - 8 and x < wall + 12 then
-					h = math.min(h,base + math.max(x-wall-2,0)*0.86)
-				end
+				if x > wall - 8 and x < wall + 12 then h = math.min(h, base + math.max(x - wall - 2, 0) * 0.86) end
 			end
 			local r, g, b
 			if yard then
@@ -299,7 +312,8 @@ local function tilePart(self, tx, tz, stride, distant)
 			local previous, bottom
 			local limit = if edge <= 2 then width - 1 else count
 			for i = 0, limit do
-				local top = if edge == 1 then 1 + i
+				local top = if edge == 1
+					then 1 + i
 					elseif edge == 2 then 1 + count * width + i
 					elseif edge == 3 then 1 + i * width
 					else (i + 1) * width
@@ -315,133 +329,60 @@ local function tilePart(self, tx, tz, stride, distant)
 
 	if self.streaming and os.clock() - started > 0.0012 then
 		task.wait()
-		if not self.parent.Parent then Mesh.release(mesh); return nil end
+		if not self.parent.Parent then
+			Mesh.release(mesh)
+			return nil
+		end
 	end
 
 	local part = Mesh.part(mesh, if distant then "Valley" else "Ground", true)
-	part.CFrame = CFrame.new(origin)
+	part.CFrame = CFrame.new(origin * Units.studs)
 	part.TextureContent = texture(if yard then "Grid" else "Meadow")
 	if distant then
 		local folder = Instance.new("Folder")
 		folder.Name = "Valley"
 		part.Parent = folder
-		local items = {
-			{ part = part, pos = origin, rot = CFrame.identity, size = part.Size, scaledPos = origin },
-		}
 		-- Tree roots belong on these exact 8 m triangles. Sampling the
 		-- finer riding field lets a tree hover where a sharp crest was lost.
-		local function floorAt(x,z)
-			local u,v = (x-x0)/stride,(z0+span-z)/stride
+		local function floorAt(x, z)
+			local u, v = (x - x0) / stride, (z0 + span - z) / stride
 			-- The south edge belongs to this tile and lands on the last row.
-			local i,j = math.floor(u),math.min(count-1,math.floor(v))
-			local k = 1+i+j*width
-			u,v = u-i,v-j
-			local h00,h11 = vy[k],vy[k+width+1]
-			return if u>=v then h00+(u-v)*(vy[k+1]-h00)+v*(h11-h00)
-				else h00+(v-u)*(vy[k+width]-h00)+u*(h11-h00)
+			local i, j = math.floor(u), math.min(count - 1, math.floor(v))
+			local k = 1 + i + j * width
+			u, v = u - i, v - j
+			local h00, h11 = vy[k], vy[k + width + 1]
+			return if u >= v
+				then h00 + (u - v) * (vy[k + 1] - h00) + v * (h11 - h00)
+				else h00 + (v - u) * (vy[k + width] - h00) + u * (h11 - h00)
 		end
-		local ok = Forest.add(floorAt, folder, x0, z0, span, items, self.streaming, function()
-			return self.parent.Parent ~= nil
-		end)
+		local ok = Forest.add(
+			floorAt,
+			folder,
+			x0,
+			z0,
+			span,
+			self.streaming,
+			function() return self.parent.Parent ~= nil end
+		)
 		if not ok then
 			folder:Destroy()
 			return nil
 		end
-		return folder, items, origin
+		return folder
 	end
 	return part
 end
 
--- A tile's centre, trees and ground all scale about the eye. This keeps
--- occlusion, parallax and shared tile boundaries intact at low draw distances.
-local function compress(tileData, eye, useBulk)
-	local dist = (tileData.center - eye).Magnitude
-	-- In the course corridor keep the nearest corner beyond the full-size
-	-- gates. All trees are west of that corridor. There the far corner
-	-- needs to stay in front of the mountain backdrop or it cuts through
-	-- the hills and leaves the treetops suspended in the sky.
-	local scale = if tileData.center.X < -192 then math.min(1,math.floor(64*366/(dist+136))/64)
-		else math.min(1,math.ceil(32*378/math.max(1,dist-136))/32)
-	if scale == tileData.scale and tileData.parented then
-		return
-	end
-	tileData.scale = scale
-	local shift = eye * (1 - scale)
-	tileData.lastShift = shift
-	local items = tileData.items
-	local count = #items
-	if useBulk and count > 0 then
-		local parts, cframes = table.create(count), table.create(count)
-		for i = 1, count do
-			local it = items[i]
-			it.part.Size = it.size * scale
-			local sp = it.pos * scale
-			it.scaledPos = sp
-			parts[i] = it.part
-			cframes[i] = it.rot + (sp + shift)
-		end
-		workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
-	else
-		for i = 1, count do
-			local it = items[i]
-			it.part.Size = it.size * scale
-			local sp = it.pos * scale
-			it.scaledPos = sp
-			it.part.CFrame = it.rot + (sp + shift)
-		end
-	end
-end
-
-function Terrain:horizon(eye)
-	self.eye = eye
-	local cam = workspace.CurrentCamera
-	local look, right, tanH
-	if cam then
-		local cf = cam.CFrame
-		look, right = cf.LookVector, cf.RightVector
-		local vp = cam.ViewportSize
-		tanH = math.tan(math.rad(cam.FieldOfView * 0.5)) * (vp.X / math.max(1, vp.Y)) * 1.15
-	end
-	local moveParts, moveCFrames = self.moveParts, self.moveCFrames
-	local n = 0
-	for _, d in self.distant do
-		local scale = d.scale
-		if scale == 1 then continue end
-		if look then
-			-- 192m tile + trees has half-diagonal ~145m; 210m margin guarantees
-			-- every vertex is strictly outside the frustum before skipping.
-			local rel = d.center - eye
-			local fwd = vector.dot(rel, look)
-			if fwd < -210 then continue end
-			local side = vector.dot(rel, right)
-			if math.abs(side) > (if fwd > 0 then fwd * tanH else 0) + 210 then continue end
-		end
-		local shift = eye * (1 - scale)
-		if d.lastShift == shift then continue end
-		d.lastShift = shift
-		local items = d.items
-		for i = 1, #items do
-			local it = items[i]
-			n += 1
-			moveParts[n] = it.part
-			moveCFrames[n] = it.rot + (it.scaledPos + shift)
-		end
-	end
-	if n > 0 then
-		for i = n + 1, self.prevMoveCount do
-			moveParts[i] = nil
-			moveCFrames[i] = nil
-		end
-		self.prevMoveCount = n
-		workspace:BulkMoveTo(moveParts, moveCFrames, Enum.BulkMoveMode.FireCFrameChanged)
-	end
-end
-
 function Terrain.new(parent, course, yard)
 	local self = setmetatable({
-		course = course, parent = parent, yard = yard,
-		tiles = {}, distant = {}, queue = {}, pending = {}, workers = 0,
-		moveParts = {}, moveCFrames = {}, prevMoveCount = 0,
+		course = course,
+		parent = parent,
+		yard = yard,
+		tiles = {},
+		distant = {},
+		queue = {},
+		pending = {},
+		workers = 0,
 	}, Terrain)
 	return self
 end
@@ -462,23 +403,28 @@ function Terrain:plan(point)
 	local px, pz = math.floor(point.X / 16), math.floor(point.Z / 16)
 	if px == self.x and pz == self.z then return end
 	self.x, self.z = px, pz
-	self.eye = point
 	local want, pending = {}, {}
 	local function request(x, z, level, distance, distant)
 		local key = (if distant then "valley " else "") .. x .. ":" .. z
 		local old = self.tiles[key]
-		local force = old and self.course.kind == "endless" and old.provisional and old.provisional < self.course.hf.rowHi - 24
+		local force = old
+			and self.course.kind == "endless"
+			and old.provisional
+			and old.provisional < self.course.hf.rowHi - 24
 		want[key] = true
 		if self.pending[key] then
 			if level < self.pending[key].level then
-				want[key] = {x=x,z=z,level=level,key=key,distance=distance,distant=distant}
+				want[key] = { x = x, z = z, level = level, key = key, distance = distance, distant = distant }
 			end
 			return
 		end
 		-- A better mesh is valid at every coarser level. Keep it until
 		-- eviction instead of rebuilding the same strip behind the bike.
 		if not old or force or old.level > level then
-			table.insert(pending,{x=x,z=z,level=level,key=key,distance=distance,distant=distant})
+			table.insert(
+				pending,
+				{ x = x, z = z, level = level, key = key, distance = distance, distant = distant }
+			)
 		end
 	end
 	local tx, tz = math.floor(point.X / tile), math.floor(point.Z / tile)
@@ -511,31 +457,26 @@ function Terrain:plan(point)
 			old.part:Destroy()
 			self.tiles[key] = nil
 			self.distant[key] = nil
-		elseif old.center then
-			compress(old, point, true)
 		end
 	end
 	table.sort(pending, function(a, b) return a.distance < b.distance end)
 	self.queue, self.want = pending, want
 end
 
-local function assemble(self,job)
+local function assemble(self, job)
 	local field = self.course.hf
 	local row = field.z0 - job.z * (if job.distant then 192 else tile)
 	local provisional = if row >= field.rowHi - 24 then row else nil
-	local part, items, origin = tilePart(self, job.x, job.z, job.level, job.distant)
+	local part = tilePart(self, job.x, job.z, job.level, job.distant)
 	if not part then return end
-	if not self.parent.Parent or not self.want[job.key] then part:Destroy(); return end
-	local old = self.tiles[job.key]
-	local item = {part=part, level=job.level, provisional=provisional}
-	if job.distant then
-		item.center = origin
-		item.items = items
-		compress(item, self.eye, false)
-		self.distant[job.key] = item
+	if not self.parent.Parent or not self.want[job.key] then
+		part:Destroy()
+		return
 	end
+	local old = self.tiles[job.key]
+	local item = { part = part, level = job.level, provisional = provisional }
+	if job.distant then self.distant[job.key] = item end
 	part.Parent = self.parent
-	item.parented = true
 	if old then old.part:Destroy() end
 	self.tiles[job.key] = item
 end
@@ -545,51 +486,55 @@ end
 -- change the priorities between any two conversions.
 local function consume(self)
 	while self.parent.Parent and not self.failure do
-		local job = table.remove(self.queue,1)
+		local job = table.remove(self.queue, 1)
 		if not job then return end
 		local key = job.key
 		if self.pending[key] then continue end
 		self.pending[key] = job
-		assemble(self,job)
+		assemble(self, job)
 		self.pending[key] = nil
 		local wanted = self.want[key]
-		if type(wanted)=="table" then table.insert(self.queue,1,wanted) end
+		if type(wanted) == "table" then table.insert(self.queue, 1, wanted) end
 	end
 end
 
 local function worker(self)
-	local ok,err = xpcall(consume,debug.traceback,self)
-	if not ok then self.failure=err end
-	self.workers-=1
-	if self.workers==0 then self.busy,self.streaming=false,false end
+	local ok, err = xpcall(consume, debug.traceback, self)
+	if not ok then self.failure = err end
+	self.workers -= 1
+	if self.workers == 0 then
+		self.busy, self.streaming = false, false
+	end
 end
 
 -- A small update can start just one worker. Refill the other slots as
 -- the rider crosses tile boundaries even while that first job is yielding.
-local function dispatch(self,limit)
-	for _=1,math.min(limit-self.workers,#self.queue) do
-		self.workers+=1
-		self.busy=true
-		task.defer(worker,self)
+local function dispatch(self, limit)
+	for _ = 1, math.min(limit - self.workers, #self.queue) do
+		self.workers += 1
+		self.busy = true
+		task.defer(worker, self)
 	end
 end
 
 function Terrain:fill()
-	self.streaming=false
-	if #self.queue>0 then
+	self.streaming = false
+	if #self.queue > 0 then
 		texture(if self.yard then "Grid" else "Meadow")
-		dispatch(self,4)
+		dispatch(self, 4)
 	end
-	while self.busy do task.wait() end
+	while self.busy do
+		task.wait()
+	end
 	if self.failure then error(self.failure) end
 end
 
 function Terrain:update(point)
 	if self.failure then error(self.failure) end
 	self:plan(point)
-	if #self.queue>0 and self.workers<3 then
-		self.streaming=true
-		dispatch(self,3)
+	if #self.queue > 0 and self.workers < 3 then
+		self.streaming = true
+		dispatch(self, 3)
 	end
 end
 

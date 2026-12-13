@@ -2,6 +2,7 @@
 --!optimize 2
 -- Birds.ts supplies every roost, flight trajectory and wing beat. One mesh
 -- carries all visible swallows, including the articulated wrists and keel.
+local Units = require(script.Parent.Units)
 local E = game:GetService("ReplicatedStorage").Engine
 local new = require(E.lualib_bundle).__TS__New
 local birds = require(E.render.objects.Birds)
@@ -63,7 +64,15 @@ local function perches(course)
 		for _, part in Mesh.prepare(name) do
 			top = math.max(top, part.center.Y + part.size.Y * 0.5)
 		end
-		table.insert(result, { x = item.x, y = item.y + item.sy * top, z = item.z, kind = if name == "gate" then "gate" else "turret" })
+		table.insert(
+			result,
+			{
+				x = item.x,
+				y = item.y + item.sy * top,
+				z = item.z,
+				kind = if name == "gate" then "gate" else "turret",
+			}
+		)
 	end
 	return result
 end
@@ -73,10 +82,18 @@ function Flocks.new(parent)
 	local part, packed = Mesh.animated(mesh, "Alpine swallows")
 	part.Parent = parent
 	return setmetatable({
-		mesh = packed, batch = batch, nPts = nPts,
-		ptX = ptX, ptY = ptY, ptZ = ptZ, ptFlap = ptFlap,
-		part = part, visNear = nearSlots, visFar = farSlots,
-		elapsed = 0, tick = 0,
+		mesh = packed,
+		batch = batch,
+		nPts = nPts,
+		ptX = ptX,
+		ptY = ptY,
+		ptZ = ptZ,
+		ptFlap = ptFlap,
+		part = part,
+		visNear = nearSlots,
+		visFar = farSlots,
+		elapsed = 0,
+		tick = 0,
 	}, Flocks)
 end
 
@@ -89,8 +106,12 @@ function Flocks:reset(course, city)
 	local scale = cfg.scale
 	add(city.x + 85 * scale, city.y + 300 * scale, city.z + 40 * scale, 70 * scale, 34, 5.5, 18)
 	add(city.x + 20 * scale, city.y + 380 * scale, city.z + 30 * scale, 45 * scale, 18, 5, 14)
-	for _, u in course.updrafts do add(u.x, u.y1 - 20, u.z, u.r, 10, 0.7, 5) end
-	for z = -700, -2599, -380 do add(course:wallX(z) + 20, course:wallBase(z) + 45, z, 14, 4, 0.6, 6) end
+	for _, u in course.updrafts do
+		add(u.x, u.y1 - 20, u.z, u.r, 10, 0.7, 5)
+	end
+	for z = -700, -2599, -380 do
+		add(course:wallX(z) + 20, course:wallBase(z) + 45, z, 14, 4, 0.6, 6)
+	end
 	flock:setFlocks(groups)
 	flock:setRoosts(function(_, k)
 		local z = -k * birds.ROOST_STEP - 11
@@ -98,15 +119,28 @@ function Flocks:reset(course, city)
 		local h = math.abs(math.sin(k * 12.9898) * 43758.5453) % 1
 		local x, y = course:wallX(z), course:wallBase(z) + heights.MERLON_H
 		if k % 3 == 2 then
-			return { x = x + heights.CLIFF_X - heights.WALL_X - 3, y = y + 14 + h * 16, z = z, outX = -1, outZ = 0, count = 6 + math.round(h * 4), scale = 0.62 }
+			return {
+				x = x + heights.CLIFF_X - heights.WALL_X - 3,
+				y = y + 14 + h * 16,
+				z = z,
+				outX = -1,
+				outZ = 0,
+				count = 6 + math.round(h * 4),
+				scale = 0.62,
+			}
 		end
 		return { x = x + 0.4, y = y + 0.3, z = z, outX = -1, outZ = 0, count = 7 + math.round(h * 5), scale = 0.55 }
 	end)
 	flock:setGround(function(_, x, z) return course:heightAt(x, z, 1e9) end)
-	for _, name in { "gate", "turretL", "turretLB" } do Mesh.prepare(name) end
+	for _, name in { "gate", "turretL", "turretLB" } do
+		Mesh.prepare(name)
+	end
 	local last, pads
 	flock:setPerches(function()
-		if last ~= course.placements then last = course.placements; pads = perches(course) end
+		if last ~= course.placements then
+			last = course.placements
+			pads = perches(course)
+		end
 		return pads
 	end)
 	self.flock, self.elapsed, self.tick = flock, 0, 0
@@ -133,7 +167,7 @@ function Flocks:update(view, run, dt)
 	if not run.snap and self.elapsed < 1 / 36 then return end
 	local flock = self.flock
 	local camCF = view.CFrame
-	local eye = camCF.Position
+	local eye = camCF.Position / Units.studs
 	local eyeX, eyeY, eyeZ = eye.X, eye.Y, eye.Z
 	flock.eye:set(eyeX, eyeY, eyeZ)
 	flock.hasEye = true
@@ -143,7 +177,7 @@ function Flocks:update(view, run, dt)
 	local updateFar = run.snap or (self.tick % 2 == 1)
 
 	local m = self.mesh
-	self.part.CFrame = CFrame.new(eye)
+	self.part.CFrame = CFrame.new(camCF.Position)
 
 	local look = camCF.LookVector
 	local right = camCF.RightVector
@@ -180,27 +214,65 @@ function Flocks:update(view, run, dt)
 		if dist2 <= 122500 then -- 350^2
 			if nNear < nearSlots then
 				nNear += 1
-				writeBird(m, batch[nNear], nPts, ptX, ptY, ptZ, ptFlap,
-					dx, dy, dz, math.sqrt(dist2), pose[4], pose[5], pose[6], s, pose[8], fade)
+				writeBird(
+					m,
+					batch[nNear],
+					nPts,
+					ptX,
+					ptY,
+					ptZ,
+					ptFlap,
+					dx,
+					dy,
+					dz,
+					math.sqrt(dist2),
+					pose[4],
+					pose[5],
+					pose[6],
+					s,
+					pose[8],
+					fade
+				)
 			end
 		elseif updateFar and nFar < farSlots then
 			nFar += 1
-			writeBird(m, batch[nearSlots + nFar], nPts, ptX, ptY, ptZ, ptFlap,
-				dx, dy, dz, math.sqrt(dist2), pose[4], pose[5], pose[6], s, pose[8], fade)
+			writeBird(
+				m,
+				batch[nearSlots + nFar],
+				nPts,
+				ptX,
+				ptY,
+				ptZ,
+				ptFlap,
+				dx,
+				dy,
+				dz,
+				math.sqrt(dist2),
+				pose[4],
+				pose[5],
+				pose[6],
+				s,
+				pose[8],
+				fade
+			)
 		end
 		if nNear == nearSlots and (not updateFar or nFar == farSlots) then break end
 	end
 
 	for i = nNear + 1, self.visNear do
 		local verts = batch[i]
-		for j = 1, nPts do m:SetPosition(verts[j], Vector3.zero) end
+		for j = 1, nPts do
+			m:SetPosition(verts[j], Vector3.zero)
+		end
 	end
 	self.visNear = nNear
 
 	if updateFar then
 		for i = nFar + 1, self.visFar do
 			local verts = batch[nearSlots + i]
-			for j = 1, nPts do m:SetPosition(verts[j], Vector3.zero) end
+			for j = 1, nPts do
+				m:SetPosition(verts[j], Vector3.zero)
+			end
 		end
 		self.visFar = nFar
 	end

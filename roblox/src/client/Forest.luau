@@ -2,6 +2,7 @@
 --!optimize 2
 -- Local points repeat down the Endless course. Each tree belongs to the
 -- same projection as its root, so it never floats above distant slopes.
+local Units = require(script.Parent.Units)
 local storage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local Mesh = require(script.Parent.Mesh)
@@ -23,7 +24,10 @@ local function index(points, rim)
 		end
 		local scale = points[i + 3]
 		table.insert(group, {
-			x = x, z = z % Forest.step, theta = points[i + 2], turn = math.floor(k / 100),
+			x = x,
+			z = z % Forest.step,
+			theta = points[i + 2],
+			turn = math.floor(k / 100),
 			rim = rim,
 			name = if rim then "spruce" else "pine" .. (math.floor(i / 5) % 3 + 1),
 			sx = if rim then points[i + 4] else scale,
@@ -78,17 +82,23 @@ local function getSpruceGeometry()
 		k += 6
 	end
 	spruceGeom = {
-		vCount = vCount, tCount = tCount,
-		vx = vx, vy = vy, vz = vz,
-		vCol = vCol, colors = colors,
-		ta = ta, tb = tb, tc = tc,
+		vCount = vCount,
+		tCount = tCount,
+		vx = vx,
+		vy = vy,
+		vz = vz,
+		vCol = vCol,
+		colors = colors,
+		ta = ta,
+		tb = tb,
+		tc = tc,
 	}
 	return spruceGeom
 end
 
 local MAX_SPRUCES_PER_CHUNK = 48 -- 48 * 348 = 16,704 tris (< 20,000 EditableMesh cap)
 
-local function buildSpruceBatch(parent, batch, first, last, items)
+local function buildSpruceBatch(parent, batch, first, last)
 	local g = getSpruceGeometry()
 	local vCount, tCount = g.vCount, g.tCount
 	local vx, vy, vz, vCol, colors = g.vx, g.vy, g.vz, g.vCol, g.colors
@@ -154,17 +164,11 @@ local function buildSpruceBatch(parent, batch, first, last, items)
 	end
 	local part = Mesh.part(mesh, "Spruces", true)
 	local pos = Vector3.new(ox, oy, oz)
-	part.CFrame = CFrame.new(pos)
+	part.CFrame = CFrame.new(pos * Units.studs)
 	part.Parent = parent
-	if items then
-		table.insert(items, {
-			part = part, pos = pos, rot = CFrame.identity,
-			size = part.Size, scaledPos = pos,
-		})
-	end
 end
 
-function Forest.add(floorAt, parent, x0, z0, span, items, streaming, checkAlive)
+function Forest.add(floorAt, parent, x0, z0, span, streaming, checkAlive)
 	if x0 >= -170 then return true end
 	local step = Forest.step
 	local x1, z1 = x0 + span, z0 + span
@@ -182,7 +186,10 @@ function Forest.add(floorAt, parent, x0, z0, span, items, streaming, checkAlive)
 			local yaw = site.theta + (sectorTurn - site.turn) * 2.39996
 			local y = floorAt(site.x, z) - site.bury - 0.45
 			if site.rim then
-				table.insert(spruces, { x = site.x, y = y, z = z, yaw = yaw, sx = site.sx, sy = site.sy, sz = site.sz })
+				table.insert(
+					spruces,
+					{ x = site.x, y = y, z = z, yaw = yaw, sx = site.sx, sy = site.sy, sz = site.sz }
+				)
 			else
 				if streaming and os.clock() - started > 0.0012 then
 					task.wait()
@@ -190,17 +197,7 @@ function Forest.add(floorAt, parent, x0, z0, span, items, streaming, checkAlive)
 					if checkAlive and not checkAlive() then return false end
 				end
 				local cf = CFrame.new(site.x, y, z) * CFrame.Angles(0, yaw, 0)
-				local placed = Mesh.place(site.name, parent, cf, site.scale)
-				if items then
-					for _, part in placed do
-						local pcf = part.CFrame
-						local pos = pcf.Position
-						table.insert(items, {
-							part = part, pos = pos, rot = pcf - pos,
-							size = part.Size, scaledPos = pos,
-						})
-					end
-				end
+				Mesh.place(site.name, parent, cf, site.scale)
 			end
 		end
 	end
@@ -215,7 +212,7 @@ function Forest.add(floorAt, parent, x0, z0, span, items, streaming, checkAlive)
 				if checkAlive and not checkAlive() then return false end
 			end
 			local last = math.min(nSpruces, first + MAX_SPRUCES_PER_CHUNK - 1)
-			buildSpruceBatch(parent, spruces, first, last, items)
+			buildSpruceBatch(parent, spruces, first, last)
 			first = last + 1
 		end
 	end

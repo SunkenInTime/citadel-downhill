@@ -2,6 +2,7 @@
 --!optimize 2
 -- Local rendering only. A player's bike and every surface use the shared
 -- heightfield/contact solver. Decorative meshes never enter Roblox physics.
+local Units = require(script.Parent.Units)
 local assets = game:GetService("AssetService")
 local storage = game:GetService("ReplicatedStorage")
 local Data = require(script.Parent.Data)
@@ -16,8 +17,8 @@ local loading = {}
 
 local function pigment(map)
 	if maps[map.id] then return maps[map.id] end
-	local image = assert(assets:CreateEditableImage({Size=Vector2.new(map.size,map.size)}))
-	image:WritePixelsBuffer(Vector2.zero,image.Size,Data.read(map.id))
+	local image = assert(assets:CreateEditableImage({ Size = Vector2.new(map.size, map.size) }))
+	image:WritePixelsBuffer(Vector2.zero, image.Size, Data.read(map.id))
 	maps[map.id] = Mesh.freeze(image)
 	return maps[map.id]
 end
@@ -28,19 +29,19 @@ end
 -- on the same frame. Retire the slot as soon as the mesh is frozen.
 local building, count = {}, 0
 function Mesh.editable()
-	for _=1,24 do
-		while count>=3 do
+	for _ = 1, 24 do
+		while count >= 3 do
 			-- Recover unfinished work if a streaming builder failed between
 			-- allocation and conversion, without evicting a slow live task.
-			for object,thread in building do
-				if coroutine.status(thread)=="dead" then Mesh.release(object) end
+			for object, thread in building do
+				if coroutine.status(thread) == "dead" then Mesh.release(object) end
 			end
-			if count>=3 then task.wait() end
+			if count >= 3 then task.wait() end
 		end
-		local mesh=assets:CreateEditableMesh()
+		local mesh = assets:CreateEditableMesh()
 		if mesh then
-			building[mesh]=coroutine.running()
-			count+=1
+			building[mesh] = coroutine.running()
+			count += 1
 			return mesh
 		end
 		task.wait()
@@ -50,8 +51,8 @@ end
 
 function Mesh.release(object)
 	if building[object] then
-		building[object]=nil
-		count-=1
+		building[object] = nil
+		count -= 1
 	end
 	object:Destroy()
 end
@@ -70,7 +71,7 @@ end
 -- Bake finished geometry into session-local content. Holding editable copies
 -- of the whole city would exhaust the client's editable memory budget.
 function Mesh.freeze(object)
-	local ok, result, content = pcall(assets.CreateDataModelContentAsync,assets,Content.fromObject(object))
+	local ok, result, content = pcall(assets.CreateDataModelContentAsync, assets, Content.fromObject(object))
 	Mesh.release(object)
 	if not ok then error(result) end
 	assert(result == Enum.CreateContentResult.Success, "Local geometry conversion: " .. result.Name)
@@ -84,6 +85,7 @@ function Mesh.part(mesh, name, doubleSided, dynamic)
 		RenderFidelity = Enum.RenderFidelity.Precise,
 	})
 	part.Name = name
+	part.Size *= Units.studs
 	part.DoubleSided = doubleSided == true
 	return Mesh.decorate(part)
 end
@@ -92,16 +94,20 @@ end
 -- positions and colours only, so keep a packed copy, with the same IDs.
 function Mesh.animated(mesh, name)
 	local fixed
-	for _=1,12 do
-		local ok,result=pcall(assets.CreateEditableMeshAsync,assets,Content.fromObject(mesh), {FixedSize=true})
-		if not ok then Mesh.release(mesh); error(result) end
-		fixed=result
+	for _ = 1, 12 do
+		local ok, result =
+			pcall(assets.CreateEditableMeshAsync, assets, Content.fromObject(mesh), { FixedSize = true })
+		if not ok then
+			Mesh.release(mesh)
+			error(result)
+		end
+		fixed = result
 		if fixed then break end
 		task.wait()
 	end
 	Mesh.release(mesh)
 	assert(fixed, "Insufficient editable memory for " .. name)
-	return Mesh.part(fixed,name,true,true),fixed
+	return Mesh.part(fixed, name, true, true), fixed
 end
 
 local function vertexBones(mesh, v, bytes, k, skeleton)
@@ -114,7 +120,9 @@ local function vertexBones(mesh, v, bytes, k, skeleton)
 			sum += w
 		end
 	end
-	for i = 1, #weights do weights[i] /= sum end
+	for i = 1, #weights do
+		weights[i] /= sum
+	end
 	mesh:SetVertexBones(v, ids)
 	mesh:SetVertexBoneWeights(v, weights)
 end
@@ -134,12 +142,17 @@ local function decode(chunk, rigged)
 			skeleton[i] = m:AddBone({ Name = name, CFrame = CFrame.new(bind), Virtual = false })
 		end
 	end
-	local city = string.match(chunk.id,"^city") ~= nil
-	local displace = if chunk.id:find("cliff",1,true) then Strata.grid(m,chunk.id,center,size) else nil
-	local shear = string.match(chunk.id, "^wall") or string.match(chunk.id, "^aqueduct") or string.match(chunk.id, "^ramp") or string.match(chunk.id, "^parapet") or string.match(chunk.id, "^grille")
+	local city = string.match(chunk.id, "^city") ~= nil
+	local displace = if chunk.id:find("cliff", 1, true) then Strata.grid(m, chunk.id, center, size) else nil
+	local shear = string.match(chunk.id, "^wall")
+		or string.match(chunk.id, "^aqueduct")
+		or string.match(chunk.id, "^ramp")
+		or string.match(chunk.id, "^parapet")
+		or string.match(chunk.id, "^grille")
 	if shear then
 		for i, name in { "Uphill", "Downhill" } do
-			skeleton[i] = m:AddBone({ Name = name, Virtual = false, CFrame = CFrame.new(0, 0, (1.5 - i) * size.Z) })
+			skeleton[i] =
+				m:AddBone({ Name = name, Virtual = false, CFrame = CFrame.new(0, 0, (1.5 - i) * size.Z) })
 		end
 	end
 	local k = 0
@@ -147,7 +160,7 @@ local function decode(chunk, rigged)
 	for i = 1, chunk.vertices do
 		local p = Vector3.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2), buffer.readu16(bytes, k + 4))
 		local vertex = m:AddVertex(p * scale - size * 0.5)
-		if displace then displace(vertex,center+p*scale-size*0.5) end
+		if displace then displace(vertex, center + p * scale - size * 0.5) end
 		verts[i] = vertex
 		local rgb = bit32.band(buffer.readu32(bytes, k + 6), 0xffffff)
 		local id = palette[rgb]
@@ -156,8 +169,8 @@ local function decode(chunk, rigged)
 		if not chunk.texture and (not id or city) then
 			local col = Color3.fromRGB(bit32.band(rgb, 255), bit32.extract(rgb, 8, 8), bit32.rshift(rgb, 16))
 			if city then
-				local tint,uv=Aerial.encode(col,p.Y*scale.Y-size.Y*0.5+center.Y)
-				uvs[i],col=m:AddUV(uv),tint
+				local tint, uv = Aerial.encode(col, p.Y * scale.Y - size.Y * 0.5 + center.Y)
+				uvs[i], col = m:AddUV(uv), tint
 			end
 			if not id then
 				id = m:AddColor(col, 1)
@@ -167,7 +180,7 @@ local function decode(chunk, rigged)
 		colors[i] = id
 		k += 9
 		if chunk.texture then
-			uvs[i] = m:AddUV(Vector2.new(buffer.readu16(bytes,k),buffer.readu16(bytes,k+2))/65535)
+			uvs[i] = m:AddUV(Vector2.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2)) / 65535)
 			k += 4
 		elseif rigged then
 			vertexBones(m, vertex, bytes, k, skeleton)
@@ -175,31 +188,44 @@ local function decode(chunk, rigged)
 		elseif shear then
 			local u = math.clamp(p.Z / 65535, 0.00001, 0.99999)
 			m:SetVertexBones(vertex, skeleton)
-			m:SetVertexBoneWeights(vertex, {u, 1 - u})
+			m:SetVertexBoneWeights(vertex, { u, 1 - u })
 		end
 	end
 	local paint = table.create(3)
 	for _ = 1, chunk.triangles do
-		local a, b, c = buffer.readu16(bytes, k) + 1, buffer.readu16(bytes, k + 2) + 1, buffer.readu16(bytes, k + 4) + 1
+		local a, b, c =
+			buffer.readu16(bytes, k) + 1, buffer.readu16(bytes, k + 2) + 1, buffer.readu16(bytes, k + 4) + 1
 		local face = m:AddTriangle(verts[a], verts[b], verts[c])
 		if not chunk.texture then
 			paint[1], paint[2], paint[3] = colors[a], colors[b], colors[c]
 			m:SetFaceColors(face, paint)
 		end
-		if city or chunk.texture then m:SetFaceUVs(face, {uvs[a],uvs[b],uvs[c]}) end
+		if city or chunk.texture then m:SetFaceUVs(face, { uvs[a], uvs[b], uvs[c] }) end
 		k += 6
 	end
 	assert(k == buffer.len(bytes), "Unexpected mesh length")
-	local part = Mesh.part(m, chunk.id, displace~=nil or rigged or string.match(chunk.id, "^pine") ~= nil or string.match(chunk.id, "^ship") ~= nil or string.match(chunk.id, "^alpine") ~= nil
-		or string.match(chunk.id,"^gate")~=nil or string.match(chunk.id,"^lamp")~=nil or string.match(chunk.id,"^grille")~=nil or string.match(chunk.id,"^spruce")~=nil or string.match(chunk.id,"^shelf")~=nil)
-	if chunk.texture then part.TextureContent=pigment(chunk.texture) end
-	if city then part.TextureContent=Aerial.texture() end
-	if displace then Strata.mount(part,chunk.id) end
+	local part = Mesh.part(
+		m,
+		chunk.id,
+		displace ~= nil
+			or rigged
+			or string.match(chunk.id, "^pine") ~= nil
+			or string.match(chunk.id, "^ship") ~= nil
+			or string.match(chunk.id, "^alpine") ~= nil
+			or string.match(chunk.id, "^gate") ~= nil
+			or string.match(chunk.id, "^lamp") ~= nil
+			or string.match(chunk.id, "^grille") ~= nil
+			or string.match(chunk.id, "^spruce") ~= nil
+			or string.match(chunk.id, "^shelf") ~= nil
+	)
+	if chunk.texture then part.TextureContent = pigment(chunk.texture) end
+	if city then part.TextureContent = Aerial.texture() end
+	if displace then Strata.mount(part, chunk.id) end
 	if shear then
 		for i, name in { "Uphill", "Downhill" } do
 			local bone = Instance.new("Bone")
 			bone.Name = name
-			bone.CFrame = CFrame.new(0, 0, (1.5 - i) * size.Z)
+			bone.CFrame = CFrame.new(0, 0, (1.5 - i) * size.Z * Units.studs)
 			bone.Parent = part
 		end
 	end
@@ -207,7 +233,7 @@ local function decode(chunk, rigged)
 		for _, name in catalogue.bones do
 			local bone = Instance.new("Bone")
 			bone.Name = name
-			bone.CFrame = CFrame.new(Vector3.new(unpack(catalogue.nodes[name].offset)) - center)
+			bone.CFrame = CFrame.new((Vector3.new(unpack(catalogue.nodes[name].offset)) - center) * Units.studs)
 			bone.Parent = part
 		end
 	end
@@ -220,36 +246,44 @@ end
 local function prepareChunks(name, result)
 	local chunks = catalogue.meshes[name]
 	if chunks[1].texture then pigment(chunks[1].texture) end
-	local index, failure, remaining = 0, nil, math.min(3,#chunks)
+	local index, failure, remaining = 0, nil, math.min(3, #chunks)
 	local function cook()
-		while index<#chunks and not failure do
-			index+=1
-			local current=index
-			result[current]=decode(chunks[current],name=="rider")
+		while index < #chunks and not failure do
+			index += 1
+			local current = index
+			result[current] = decode(chunks[current], name == "rider")
 		end
 	end
 	local function worker()
-		local ok,err=xpcall(cook,debug.traceback)
-		if not ok then failure=err end
-		remaining-=1
+		local ok, err = xpcall(cook, debug.traceback)
+		if not ok then failure = err end
+		remaining -= 1
 	end
-	for _=2,remaining do task.defer(worker) end
+	for _ = 2, remaining do
+		task.defer(worker)
+	end
 	worker()
-	while remaining>0 do task.wait() end
+	while remaining > 0 do
+		task.wait()
+	end
 	if failure then error(failure) end
 end
 
 function Mesh.prepare(name)
 	-- Several ground tiles may ask for the same tree during its first
 	-- conversion. Share the resulting geometry across the entire valley.
-	while loading[name] do task.wait() end
+	while loading[name] do
+		task.wait()
+	end
 	if cache[name] then return cache[name] end
-	loading[name]=true
+	loading[name] = true
 	local result = {}
-	local ok,err = xpcall(prepareChunks,debug.traceback,name,result)
-	loading[name]=nil
+	local ok, err = xpcall(prepareChunks, debug.traceback, name, result)
+	loading[name] = nil
 	if not ok then
-		for _,chunk in result do chunk.part:Destroy() end
+		for _, chunk in result do
+			chunk.part:Destroy()
+		end
 		error(err)
 	end
 	cache[name] = result
@@ -261,14 +295,14 @@ function Mesh.place(name, parent, transform, scale, tint)
 	for _, item in Mesh.prepare(name) do
 		local part = item.part:Clone()
 		if scale then
-			part.Size = item.size * scale
+			part.Size = item.size * scale * Units.studs
 			if part:FindFirstChild("Uphill") then
-				part.Uphill.CFrame = CFrame.new(part.Uphill.Position*scale)
-				part.Downhill.CFrame = CFrame.new(part.Downhill.Position*scale)
+				part.Uphill.CFrame = CFrame.new(part.Uphill.Position * scale)
+				part.Downhill.CFrame = CFrame.new(part.Downhill.Position * scale)
 			end
 		end
 		if tint then part.Color = tint end
-		part.CFrame = transform * CFrame.new(item.center * (scale or Vector3.one))
+		part.CFrame = Units.frame(transform * CFrame.new(item.center * (scale or Vector3.one)))
 		part.Parent = parent
 		table.insert(parts, part)
 	end
@@ -279,15 +313,18 @@ function Mesh.kit(record, parent)
 	local p = record
 	local frame = CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.rotY, 0)
 	local asset = p.asset
-	if asset=="gate" then
-		asset = if p.rotY>0.21 then "gateSun" elseif p.rotY < -0.21 then "gateShade"
-			elseif p.rotY>0.023 then "gateBright" else asset
+	if asset == "gate" then
+		asset = if p.rotY > 0.21
+			then "gateSun"
+			elseif p.rotY < -0.21 then "gateShade"
+			elseif p.rotY > 0.023 then "gateBright"
+			else asset
 	end
 	local parts = Mesh.place(asset, parent, frame, Vector3.new(p.sx, p.sy, p.sz))
 	if p.shear ~= 0 then
 		for i, part in parts do
 			if not part:FindFirstChild("Uphill") then continue end
-			local center = cache[asset][i].center.Z * p.sz
+			local center = cache[asset][i].center.Z * p.sz * Units.studs
 			part.Uphill.Transform = CFrame.new(0, -p.shear * (center + part.Size.Z / 2), 0)
 			part.Downhill.Transform = CFrame.new(0, -p.shear * (center - part.Size.Z / 2), 0)
 		end
@@ -295,24 +332,11 @@ function Mesh.kit(record, parent)
 	return parts
 end
 
--- Pull the far range inside the sky. Scale each chunk *about the eye*,
--- including its centre, so the projected seam stays exactly on the same ray.
-function Mesh.range(name, parts, eye, offset, layer)
-	for i, item in cache[name] do
-		local p = parts[i]
-		local relative = item.center*10 + offset - eye
-		local k = math.floor((516+layer*7) / (relative.Magnitude+item.size.Magnitude*4.1)*256)/256
-		local size=item.size*(10*k)
-		if math.abs(p.Size.X-size.X)>0.001 then p.Size=size end
-		p.CFrame = CFrame.new(eye+relative*k)
-	end
-end
-
 function Mesh.move(name, parts, transform, scale)
 	for i, item in cache[name] do
 		local part = parts[i]
-		if scale then part.Size = item.size * scale end
-		part.CFrame = transform * CFrame.new(item.center * (scale or Vector3.one))
+		if scale then part.Size = item.size * scale * Units.studs end
+		part.CFrame = Units.frame(transform * CFrame.new(item.center * (scale or Vector3.one)))
 	end
 end
 

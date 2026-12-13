@@ -1,5 +1,6 @@
 --!native
 --!optimize 2
+local Units = require(script.Parent.Units)
 local Light = require(script.Parent.MeadowLight)
 local Exposure = require(script.Parent.Exposure)
 local Blades = require(script.Parent.Blades)
@@ -67,7 +68,7 @@ function Meadow.new(parent, course)
 		local animated = pool ~= "far" and pool ~= "strokes"
 		for idx = 1, count do
 			local item = template:Clone()
-			item.CFrame = CFrame.new(0, -180, 0)
+			item.CFrame = CFrame.new(0, -180 * Units.studs, 0)
 			item.Parent = model
 			local children = item:GetChildren()
 			local skin = item:FindFirstChildWhichIsA("SurfaceAppearance")
@@ -80,7 +81,7 @@ function Meadow.new(parent, course)
 				local b = if animated then item["Root" .. (i - 1)] else children[i]
 				bones[i] = b
 				if sweep then sweep[i] = item["SweepRoot" .. (i - 1)] end
-				local pos = b.CFrame.Position
+				local pos = b.CFrame.Position / Units.studs
 				bx[i], bz[i] = pos.X, pos.Z
 			end
 			local entry = {
@@ -203,9 +204,9 @@ local function place(self, kind, x, z)
 		elseif isMiddle then
 			drop -= 0.018
 		end
-		local ax = if flipped then x - 2 * lx else x
-		local ay = h + 180 - drop
-		local az = if flipped then z - 2 * lz else z
+		local ax = (if flipped then x - 2 * lx else x) * Units.studs
+		local ay = (h + 180 - drop) * Units.studs
+		local az = (if flipped then z - 2 * lz else z) * Units.studs
 		if flipped then
 			bones[i].Transform = CFrame.new(ax, ay, az, -1, 0, 0, 0, 1, 0, 0, 0, -1)
 		else
@@ -259,7 +260,7 @@ local function farRoots(patch, eyeX, eyeZ)
 		local fade = if patch.kind == "strokes"
 			then math.clamp(math.max((d - 103) / 41, (57 - d) / 17), 0, 1)
 			else math.clamp(math.max((d - 45) / 15, (30 - d) / 10), 0, 1)
-		local y = patch.ay[i] - 0.49 * fade * fade * (3 - 2 * fade)
+		local y = patch.ay[i] - 0.49 * Units.studs * fade * fade * (3 - 2 * fade)
 		if flipped then
 			patch.bones[i].Transform = CFrame.new(patch.ax[i], y, patch.az[i], -1, 0, 0, 0, 1, 0, 0, 0, -1)
 		else
@@ -542,7 +543,7 @@ function Meadow:update(view, rider, t)
 	-- made by the wheels and the edge of the rider's silhouette.
 	local blend = math.clamp((rider.speed - shutter.speedLo) / (shutter.speedHi - shutter.speedLo), 0, 1)
 	local open = shutter.enabled * blend * blend * (3 - 2 * blend)
-	local exposure = shutter.shutter * open
+	local exposure = shutter.shutter * open * Units.studs
 	Exposure.update(open)
 	local velocity = Vector3.new(-rider.vx, -math.clamp(rider.vy, -8, 8), -rider.vz)
 	local tWave = t * 2.6
@@ -599,7 +600,7 @@ function Meadow:update(view, rider, t)
 			local dy = -patch.press * pushed - fadeArr[i] * fade
 			local frame = CFrame.new(
 				axArr[i],
-				ayArr[i] + dy,
+				ayArr[i] + dy * Units.studs,
 				azArr[i],
 				sign * cz,
 				-sign * sz,
@@ -620,7 +621,7 @@ function Meadow:update(view, rider, t)
 				1
 			)
 			local stroke = offset * (0.5 * k)
-			local press = if grass then open * k else 0
+			local press = if grass then open * k * Units.studs else 0
 			bones[i].Transform = frame - stroke + Vector3.new(0, 0.033 * press, 0)
 			sweep[i].Transform = frame + stroke - Vector3.new(0, 0.131 * press, 0)
 		end

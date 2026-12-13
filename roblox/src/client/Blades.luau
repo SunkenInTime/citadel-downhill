@@ -1,6 +1,7 @@
 -- The grass uses a reusable skinned square of geometry. Roots interpolate
 -- between three bones on the same diagonal as the terrain triangles. Moving
 -- those bones bends the canopy without uploading vertices for each blade.
+local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
 local Blades = {}
 local palette = require(game:GetService("ReplicatedStorage").Engine.config.look).MEADOW
@@ -321,7 +322,7 @@ local function grow(kind, variant)
 	end
 	for _, item in grid do
 		local bone = Instance.new("Bone")
-		bone.Name, bone.CFrame, bone.Parent = item.name, item.frame, part
+		bone.Name, bone.CFrame, bone.Parent = item.name, Units.frame(item.frame), part
 	end
 	return part
 end

@@ -1,5 +1,6 @@
 --!native
 --!optimize 2
+local Units = require(script.Parent.Units)
 local assets = game:GetService("AssetService")
 local storage = game:GetService("ReplicatedStorage")
 local Mesh = require(script.Parent.Mesh)
@@ -11,10 +12,10 @@ local rng = require(storage.Engine.core.rng)
 local endlessRecipe = require(storage.Engine.world.course.endless)
 local Horizon = {}
 Horizon.__index = Horizon
--- The downhill sky uses a single diameter-wide mesh. Keep it inside
--- Studio's 2048 stud size bound. Reserve a band beyond the ramparts for
--- the Citadel so that the foreground never sits behind the lower city.
+-- Create a mesh within the 2048 stud import bound. Expand it after
+-- conversion to leave room for the full course and the alpine backdrop.
 local skyRadius = 1000
+local stretch = 3650 / skyRadius
 local top = 896 / 24
 
 local function rgb(hex)
@@ -28,7 +29,7 @@ local function direction(angle, elevation)
 end
 
 -- A curved textured cloud strip viewed from the inside. Faces point into the dome.
-local skySize = Vector2.new(792,920) -- 768 × 896 plus 12 texels on each side
+local skySize = Vector2.new(792, 920) -- 768 × 896 plus 12 texels on each side
 local function cloudStrip(width, rows)
 	local radius = skyRadius
 	local mesh = Mesh.editable()
@@ -40,8 +41,9 @@ local function cloudStrip(width, rows)
 			local elevation = row[1] + (if j == 1 then -0.018 elseif j == #rows then 0.018 else 0)
 			local dir = direction((width + 0.03) * (i / 16 - 0.5), elevation)
 			local v = mesh:AddVertex(dir * radius - middle)
-			local u = 0.5+(i/16-0.5)*(width+0.03)/width
-			local attr = mesh:AddUV(Vector2.new((12+u*768)/skySize.X,(12+(1-elevation/top)*896)/skySize.Y))
+			local u = 0.5 + (i / 16 - 0.5) * (width + 0.03) / width
+			local attr =
+				mesh:AddUV(Vector2.new((12 + u * 768) / skySize.X, (12 + (1 - elevation / top) * 896) / skySize.Y))
 			verts[i], attributes[i] = v, attr
 			if prev and i > 0 then
 				local a = mesh:AddTriangle(prev[i - 1], prev[i], v)
@@ -65,7 +67,9 @@ local function appendSkyBand(mesh, palette, width, center, rows, yard)
 		local colorKey = if yard then math.round(math.clamp(row[1] / 22, 0, 1) * 1000) else row[2]
 		local cid = palette[colorKey]
 		if not cid then
-			local color = if yard then Color3.fromHex("DDEAFB"):Lerp(Color3.fromHex("7099D5"), math.clamp(row[1] / 22, 0, 1)) else rgb(row[2])
+			local color = if yard
+				then Color3.fromHex("DDEAFB"):Lerp(Color3.fromHex("7099D5"), math.clamp(row[1] / 22, 0, 1))
+				else rgb(row[2])
 			cid = mesh:AddColor(color, 1)
 			palette[colorKey] = cid
 		end
@@ -91,11 +95,22 @@ local function addSky(self, yard)
 	local middle, cloud = {}, {}
 	local zenith = { { top, 0x1d38b2 }, { 52, 0x182c9b }, { 65, 0x142990 }, { 78, 0x12278b }, { 90, 0x112585 } }
 	local low = { { -90, 0x598129 }, { -77, 0x598129 }, { -64, 0x598129 }, { -48, 0x598129 } }
-	local foot = { { -48, 0x598129 }, { -38, 0x598129 }, { -20, 0x598129 }, { -5, 0x6f9538 },
-		{ -3.3, 0x97ad77 }, { -3.2, 0xcdc6fa }, { 0, 0xcdc6fa } }
-	for _, row in look.SKY_STOPS do if row[1] >= 0 and row[1] < top then table.insert(middle, row) end end
+	local foot = {
+		{ -48, 0x598129 },
+		{ -38, 0x598129 },
+		{ -20, 0x598129 },
+		{ -5, 0x6f9538 },
+		{ -3.3, 0x97ad77 },
+		{ -3.2, 0xcdc6fa },
+		{ 0, 0xcdc6fa },
+	}
+	for _, row in look.SKY_STOPS do
+		if row[1] >= 0 and row[1] < top then table.insert(middle, row) end
+	end
 	table.insert(middle, zenith[1])
-	for i = 0, 12 do table.insert(cloud, { i * top / 12, 0xffffff }) end
+	for i = 0, 12 do
+		table.insert(cloud, { i * top / 12, 0xffffff })
+	end
 
 	local skyParts = {}
 	-- Merge all 42 untextured strips (or all 48 in yard) into a single MeshPart.
@@ -114,9 +129,11 @@ local function addSky(self, yard)
 					image:WritePixelsBuffer(Vector2.zero, image.Size, Data.read("Cloud" .. i))
 					part.TextureContent = Mesh.freeze(image)
 					local cf = CFrame.Angles(0, math.rad(-center), 0) * origin
-					part.CFrame = cf
+					part.Size *= stretch
+					cf += cf.Position * (stretch - 1)
+					part.CFrame = Units.frame(cf)
 					part.Parent = self.dome
-					table.insert(skyParts, { part = part, baseCF = cf })
+					table.insert(skyParts, { part = part, baseCF = Units.frame(cf) })
 				end
 				template:Destroy()
 			else
@@ -128,6 +145,7 @@ local function addSky(self, yard)
 		end
 	end
 	local domePart = Mesh.part(domeMesh, "Sky", true)
+	domePart.Size *= stretch
 	domePart.CFrame = CFrame.identity
 	domePart.Parent = self.dome
 	table.insert(skyParts, { part = domePart, baseCF = CFrame.identity })
@@ -135,16 +153,25 @@ local function addSky(self, yard)
 end
 
 local ports = {
-	{ -166, 342, -279, 147, 1.18, 0.46 }, { -306, 377, -471, 128, 0.67, 0.41 }, { -413, 419, -565, 152, 0.91, 0.27 },
-	{ -183, 309, -1020, 136, 1.12, -1.3 }, { -350, 313, -1150, 150, 0.68, -1.6 }, { -137, 221, -1730, 116, 1, -2.3 },
-	{ -328, 240, -1960, 161, 0.77, 1.5 }, { -248, 312, -2770, 100, 1.08, 0.62 }, { -362, 171, -2920, 142, 0.7, 0.42 },
+	{ -166, 342, -279, 147, 1.18, 0.46 },
+	{ -306, 377, -471, 128, 0.67, 0.41 },
+	{ -413, 419, -565, 152, 0.91, 0.27 },
+	{ -183, 309, -1020, 136, 1.12, -1.3 },
+	{ -350, 313, -1150, 150, 0.68, -1.6 },
+	{ -137, 221, -1730, 116, 1, -2.3 },
+	{ -328, 240, -1960, 161, 0.77, 1.5 },
+	{ -248, 312, -2770, 100, 1.08, 0.62 },
+	{ -362, 171, -2920, 142, 0.7, 0.42 },
 	{ -393, 154, -2985, 131, 0.62, 0.21 },
 }
 
 function Horizon.new(parent, yard)
 	local self = setmetatable({
-		parent = parent, ships = {},
-		moveParts = {}, moveCFrames = {}, prevMoveCount = 0,
+		parent = parent,
+		ships = {},
+		moveParts = {},
+		moveCFrames = {},
+		prevMoveCount = 0,
 	}, Horizon)
 	self.dome = Instance.new("Folder")
 	self.dome.Name = "Valley sky"
@@ -157,7 +184,7 @@ function Horizon.new(parent, yard)
 	local cityMeta = Mesh.prepare("city")
 	local cityChunks = table.create(#cityParts)
 	for i = 1, #cityParts do
-		cityChunks[i] = { part = cityParts[i], center = cityMeta[i].center, size = cityMeta[i].size }
+		cityChunks[i] = { part = cityParts[i], center = cityMeta[i].center, size = cityMeta[i].size * Units.studs }
 	end
 	self.city = cityParts
 	self.cityChunks = cityChunks
@@ -172,14 +199,14 @@ function Horizon.new(parent, yard)
 		local parts = Mesh.place(name, parent, CFrame.identity)
 		local meta = Mesh.prepare(name)
 		self.range[name] = { parts = parts, depth = i }
-		local depthConst = 890 + i * 14
+		local depthConst = 3248 + i * 58
 		for j = 1, #parts do
 			local item = meta[j]
 			local sizeMag = item.size.Magnitude
 			table.insert(alpineChunks, {
 				part = parts[j],
 				center10 = item.center * 10,
-				size10 = item.size * 10,
+				size10 = item.size * (10 * Units.studs),
 				sizeMag41 = sizeMag * 4.1,
 				cullRadius = sizeMag * 6.5,
 				depthConst = depthConst,
@@ -203,7 +230,7 @@ function Horizon:update(eye, time, course, citadel)
 	local moveParts, moveCFrames = self.moveParts, self.moveCFrames
 	local n = 0
 
-	local domeCF = CFrame.new(eye) * CFrame.Angles(0, -math.sin(time * 0.021) * 0.021, 0)
+	local domeCF = CFrame.new(eye * Units.studs) * CFrame.Angles(0, -math.sin(time * 0.021) * 0.021, 0)
 	local skyParts = self.skyParts
 	for i = 1, #skyParts do
 		local sp = skyParts[i]
@@ -214,7 +241,10 @@ function Horizon:update(eye, time, course, citadel)
 
 	if not self.city then
 		if n > 0 then
-			for i = n + 1, self.prevMoveCount do moveParts[i] = nil; moveCFrames[i] = nil end
+			for i = n + 1, self.prevMoveCount do
+				moveParts[i] = nil
+				moveCFrames[i] = nil
+			end
 			self.prevMoveCount = n
 			workspace:BulkMoveTo(moveParts, moveCFrames, Enum.BulkMoveMode.FireCFrameChanged)
 		end
@@ -228,10 +258,14 @@ function Horizon:update(eye, time, course, citadel)
 	local origin = if endless and citadel then Vector3.new(citadel.x, citadel.y, citadel.z) else self.cityOrigin
 	Aerial.update(eye, origin)
 
-	local kCity = 941 / math.sqrt(((origin - eye).Magnitude + 404) ^ 2 + 1280 ^ 2)
+	local kCity = math.min(1, 3200 / math.sqrt(((origin - eye).Magnitude + 475) ^ 2 + 1565 ^ 2))
 	local cityScale = kCity * cfg.scale
 	local resizeCity = math.abs(kCity - self.cityK) > 0.00013
-	if resizeCity then self.cityK = kCity else cityScale = self.cityK * cfg.scale end
+	if resizeCity then
+		self.cityK = kCity
+	else
+		cityScale = self.cityK * cfg.scale
+	end
 	local cityFrame = CFrame.new(eye:Lerp(origin, kCity)) * self.cityRot
 	local cityChunks = self.cityChunks
 	for i = 1, #cityChunks do
@@ -239,7 +273,7 @@ function Horizon:update(eye, time, course, citadel)
 		if resizeCity then ch.part.Size = ch.size * cityScale end
 		n += 1
 		moveParts[n] = ch.part
-		moveCFrames[n] = cityFrame * CFrame.new(ch.center * cityScale)
+		moveCFrames[n] = Units.frame(cityFrame * CFrame.new(ch.center * cityScale))
 	end
 
 	local offset = Vector3.zero
@@ -273,7 +307,7 @@ function Horizon:update(eye, time, course, citadel)
 		end
 		n += 1
 		moveParts[n] = ch.part
-		moveCFrames[n] = CFrame.new(eye + relative * k)
+		moveCFrames[n] = CFrame.new((eye + relative * k) * Units.studs)
 	end
 
 	local seed = if course.spine then course.spine.recipe.seed else course.seed
@@ -309,7 +343,13 @@ function Horizon:update(eye, time, course, citadel)
 			local hull = rng:hash2(zRound, 52, seed)
 			local dye = math.floor(rng:hash2(zRound, 87, seed) * 5)
 			local name = if dye == 0 then "ship" else "ship" .. dye
-			info = { hull = hull, name = name, rateMul = 3.4 + 1.86 * hull, sx = 0.91 + 0.2 * hull, sy = 1.1 - 0.19 * hull }
+			info = {
+				hull = hull,
+				name = name,
+				rateMul = 3.4 + 1.86 * hull,
+				sx = 0.91 + 0.2 * hull,
+				sy = 1.1 - 0.19 * hull,
+			}
 			portCache[zRound] = info
 		end
 		local t = phase + time * info.rateMul / r
@@ -323,9 +363,14 @@ function Horizon:update(eye, time, course, citadel)
 			local parts = Mesh.place(name, nil, CFrame.identity)
 			local meta = shipMeta[name]
 			ship = {
-				name = name, parts = parts, part = parts[1],
-				center = meta.center, size = meta.size,
-				shown = false, lastTrans = -1, lastScale = -1,
+				name = name,
+				parts = parts,
+				part = parts[1],
+				center = meta.center,
+				size = meta.size * Units.studs,
+				shown = false,
+				lastTrans = -1,
+				lastScale = -1,
 			}
 			self.ships[i] = ship
 		end
@@ -349,10 +394,11 @@ function Horizon:update(eye, time, course, citadel)
 				ship.lastScale = sd
 				part.Size = ship.size * scaleVec
 			end
-			local frame = CFrame.new(eye:Lerp(location, depth)) * CFrame.fromOrientation(-0.054 * u, math.atan2(-0.42 * u, v), 0.023 * math.cos(bob))
+			local frame = CFrame.new(eye:Lerp(location, depth))
+				* CFrame.fromOrientation(-0.054 * u, math.atan2(-0.42 * u, v), 0.023 * math.cos(bob))
 			n += 1
 			moveParts[n] = part
-			moveCFrames[n] = frame * CFrame.new(ship.center * scaleVec)
+			moveCFrames[n] = Units.frame(frame * CFrame.new(ship.center * scaleVec))
 		elseif ship.shown then
 			ship.shown = false
 			part.Parent = nil

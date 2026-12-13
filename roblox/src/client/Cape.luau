@@ -2,6 +2,7 @@
 --!optimize 2
 -- Solve the web cloth in a frame that follows the bike. The solver keeps
 -- world axes and air speed, even if a long frame skips some simulation time.
+local Units = require(script.Parent.Units)
 local Assets = game:GetService("AssetService")
 local E = game:GetService("ReplicatedStorage").Engine
 local wind = require(E.config.tuning).CAPE_SIM
@@ -27,12 +28,14 @@ local function fabric()
 			local r = math.sqrt(x * x + y * y)
 			local point = math.min(x + 0.215 * y, y + 0.31 * x)
 			local edge = math.min(width * 0.5 - x, (1 - v) * cut.length)
-			local gold = (point < 0.061 and r > 0.024) or math.abs(r - 0.155) < 0.007
-				or math.abs(edge - 0.035) < 0.011 or math.abs(edge - 0.06) < 0.0035
+			local gold = (point < 0.061 and r > 0.024)
+				or math.abs(r - 0.155) < 0.007
+				or math.abs(edge - 0.035) < 0.011
+				or math.abs(edge - 0.06) < 0.0035
 			local k = (i * n + j) * 4
 			local cord = if (i + j) % 4 < 2 then 3 else -2
 			local warm = math.floor(7 * v + math.noise(j * 0.25, i * 0.25) * 5 + cord)
-			buffer.writeu32(pixels, k, if gold then 0xff96e5ff else 0xff283df1 + math.clamp(warm,-12,14) * 257)
+			buffer.writeu32(pixels, k, if gold then 0xff96e5ff else 0xff283df1 + math.clamp(warm, -12, 14) * 257)
 		end
 	end
 	image:WritePixelsBuffer(Vector2.zero, image.Size, pixels)
@@ -63,33 +66,33 @@ end
 -- colours. The signed light term keeps the glowing back of a fold distinct
 -- from its directly lit face (CapeView's wrapped lobe and transmittance).
 local look = require(E.config.look)
-local dye=look.CAPE
-local sun=Vector3.new(unpack(look.SUN_DIR))
-local function smooth(a,b,x)
-	local t=math.clamp((x-a)/(b-a),0,1)
-	return t*t*(3-2*t)
+local dye = look.CAPE
+local sun = Vector3.new(unpack(look.SUN_DIR))
+local function smooth(a, b, x)
+	local t = math.clamp((x - a) / (b - a), 0, 1)
+	return t * t * (3 - 2 * t)
 end
 local function color(hex)
-	return Color3.fromRGB(bit32.rshift(hex,16),bit32.extract(hex,8,8),bit32.band(hex,255))
+	return Color3.fromRGB(bit32.rshift(hex, 16), bit32.extract(hex, 8, 8), bit32.band(hex, 255))
 end
-local shadeLUT={}
+local shadeLUT = {}
 do
-	local deep,fold,mid=color(dye.foldDeep),color(dye.fold),color(dye.mid)
-	local lit,glow,hem=color(dye.lit),color(dye.trans),color(dye.hem)
-	for band=0,16 do
-		local occluded=band/16
-		local vis=1-occluded
-		for i=0,127 do
-			local dot=i/63.5-1
-			local d=math.clamp((dot+0.22)/1.22,0,1)^1.5*vis
-			local shadow=deep:Lerp(fold,0.53+0.47*smooth(0,0.14,d))
-			local c=shadow:Lerp(mid,smooth(0.16,0.5,d)):Lerp(lit,smooth(0.5,0.8,d))
-			c=c:Lerp(hem,0.4*smooth(0.8,1,d)):Lerp(glow,smooth(0.12,0.72,-dot)*vis*dye.transGain)
-			c=c:Lerp(deep,occluded*(1-dye.laneDim))
+	local deep, fold, mid = color(dye.foldDeep), color(dye.fold), color(dye.mid)
+	local lit, glow, hem = color(dye.lit), color(dye.trans), color(dye.hem)
+	for band = 0, 16 do
+		local occluded = band / 16
+		local vis = 1 - occluded
+		for i = 0, 127 do
+			local dot = i / 63.5 - 1
+			local d = math.clamp((dot + 0.22) / 1.22, 0, 1) ^ 1.5 * vis
+			local shadow = deep:Lerp(fold, 0.53 + 0.47 * smooth(0, 0.14, d))
+			local c = shadow:Lerp(mid, smooth(0.16, 0.5, d)):Lerp(lit, smooth(0.5, 0.8, d))
+			c = c:Lerp(hem, 0.4 * smooth(0.8, 1, d)):Lerp(glow, smooth(0.12, 0.72, -dot) * vis * dye.transGain)
+			c = c:Lerp(deep, occluded * (1 - dye.laneDim))
 			-- The gold selvedge shares this multiplier, so constrain the
 			-- green loss to keep the stitch from turning red in shade.
-			shadeLUT[128*band+i]=Color3.new(math.min(1,c.R*1.08),
-				math.min(1,0.54+c.G*1.68),math.min(1,0.46+c.B*2.26))
+			shadeLUT[128 * band + i] =
+				Color3.new(math.min(1, c.R * 1.08), math.min(1, 0.54 + c.G * 1.68), math.min(1, 0.46 + c.B * 2.26))
 		end
 	end
 end
@@ -141,21 +144,52 @@ function Cape.new(parent, simple)
 	end
 
 	return setmetatable({
-		mesh = packed, part = part, cloth = cloth, verts = verts, colors = colors,
-		cols = cols, rows = rows, points = table.create(total, Vector3.zero),
-		lastShade = table.create(total, -1), stitchOff = stitchOff, timer = 0,
+		mesh = packed,
+		part = part,
+		cloth = cloth,
+		verts = verts,
+		colors = colors,
+		cols = cols,
+		rows = rows,
+		points = table.create(total, Vector3.zero),
+		lastShade = table.create(total, -1),
+		stitchOff = stitchOff,
+		timer = 0,
 		drive = {
-			wind = Vector3.zero, vel = Vector3.zero, frameVel = Vector3.zero,
-			al = Vector3.zero, ac = Vector3.zero, ar = Vector3.zero,
-			right = Vector3.xAxis, up = Vector3.yAxis, back = Vector3.zAxis,
-			torsoA = Vector3.zero, torsoB = Vector3.zero,
-			torsoR = 0.16, backs = if simple then {} else dorsalFields(),
-			capA = table.create(4, Vector3.zero), capB = table.create(4, Vector3.zero),
-			capR = { 0.15, 0.055, 0.055, 0.075 }, capsuleCount = 4,
-			elPos = Vector3.zero, elAx = Vector3.xAxis, elAy = Vector3.yAxis, elAz = Vector3.zAxis,
-			elRx = 0.07, elRy = 0.37, elRz = 0.37, ellipsoidCount = 1,
-			updraft = 0, still = 0, chargeLeft = 1, glide = 0, time = 0,
-			groundY = 0, speed = 0, tuck = 0, grind = 0,
+			wind = Vector3.zero,
+			vel = Vector3.zero,
+			frameVel = Vector3.zero,
+			al = Vector3.zero,
+			ac = Vector3.zero,
+			ar = Vector3.zero,
+			right = Vector3.xAxis,
+			up = Vector3.yAxis,
+			back = Vector3.zAxis,
+			torsoA = Vector3.zero,
+			torsoB = Vector3.zero,
+			torsoR = 0.16,
+			backs = if simple then {} else dorsalFields(),
+			capA = table.create(4, Vector3.zero),
+			capB = table.create(4, Vector3.zero),
+			capR = { 0.15, 0.055, 0.055, 0.075 },
+			capsuleCount = 4,
+			elPos = Vector3.zero,
+			elAx = Vector3.xAxis,
+			elAy = Vector3.yAxis,
+			elAz = Vector3.zAxis,
+			elRx = 0.07,
+			elRy = 0.37,
+			elRz = 0.37,
+			ellipsoidCount = 1,
+			updraft = 0,
+			still = 0,
+			chargeLeft = 1,
+			glide = 0,
+			time = 0,
+			groundY = 0,
+			speed = 0,
+			tuck = 0,
+			grind = 0,
 		},
 	}, Cape)
 end
@@ -167,9 +201,7 @@ local function outside(f, cf, anchor)
 	if x < -1 or x > f.nx or y < -1 or y > f.ny then return anchor end
 	local i = math.clamp(math.round(y), 0, f.ny - 1) * f.nx + math.clamp(math.round(x), 0, f.nx - 1)
 	local push = f.z[i] + skinHalf - p.Z
-	if push > 0 then
-		return anchor + cf.ZVector * push
-	end
+	if push > 0 then return anchor + cf.ZVector * push end
 	return anchor
 end
 
@@ -188,9 +220,11 @@ function Cape:update(s, root, rig, dt, reset)
 		ac = outside(f, cf, ac)
 		ar = outside(f, cf, ar)
 	end
-	self.part.CFrame = CFrame.new(ac + world)
+	self.part.CFrame = CFrame.new((ac + world) * Units.studs)
 	local elapsed = math.min(dt, 0.05)
-	if reset then self.timer, d.time = 0, 0 end
+	if reset then
+		self.timer, d.time = 0, 0
+	end
 	self.timer += elapsed
 	d.time = self.clock or (d.time + elapsed)
 	if not reset and self.timer < tickLength then return end
@@ -206,7 +240,11 @@ function Cape:update(s, root, rig, dt, reset)
 		local gust = (1 + 0.22 * math.sin(d.time * 0.7) + 0.12 * math.sin(d.time * 1.9 + 1.3))
 			* (if d.still > 0 then wind.breezeStill else 1)
 		local sp = s.speed
-		d.wind = Vector3.new((breezeX + breezeSpX * sp) * gust, (breezeY + breezeSpY * sp) * gust, (breezeZ + breezeSpZ * sp) * gust)
+		d.wind = Vector3.new(
+			(breezeX + breezeSpX * sp) * gust,
+			(breezeY + breezeSpY * sp) * gust,
+			(breezeZ + breezeSpZ * sp) * gust
+		)
 		local vel = Vector3.new(s.vx, s.vy, s.vz)
 		d.vel = vel
 		local headCF = root * rig.Head
@@ -227,7 +265,7 @@ function Cape:update(s, root, rig, dt, reset)
 		else
 			-- Subtract bike travel from positions, never from velocities.
 			-- A diving bike leaves the hem up, and a landing carries it down.
-			cloth:rebase(Vector3.new(self.lastX-s.x, self.lastY-s.y, self.lastZ-s.z))
+			cloth:rebase(Vector3.new(self.lastX - s.x, self.lastY - s.y, self.lastZ - s.z))
 		end
 		self.lastX, self.lastY, self.lastZ = s.x, s.y, s.z
 		while self.timer >= tickLength do
@@ -258,7 +296,8 @@ function Cape:update(s, root, rig, dt, reset)
 			local rowBase = j * cols
 			for i = 0, cols - 1 do
 				local x = (i * invCols - 0.5) * w
-				points[rowBase + i + 1] = bodyRight * (x + sway - 0.14 * v) + baseBack
+				points[rowBase + i + 1] = bodyRight * (x + sway - 0.14 * v)
+					+ baseBack
 					+ up * (baseUp + 0.024 * math.sin(17 * x))
 			end
 		end
@@ -275,25 +314,28 @@ function Cape:update(s, root, rig, dt, reset)
 	-- The last centimetre of silk moves below the resolution of the
 	-- simulation. Use CapeView's two waves, following the actual fold.
 	if cloth then
-		local wave=cut.hemWave*(0.25+0.75*cloth.energy)
-		local t, tau = d.time, math.pi*2
-		for r=math.ceil((rows-1)*0.6),rows-1 do
-			local amp=((r/(rows-1)-0.6)/0.4)^2*wave
-			for c=1,cols do
-				local i=r*cols+c
-				local u=(c-1)/(cols-1)
-				local a=points[if c<cols then i+1 else i]-points[if c>1 then i-1 else i]
-				local b=points[if r<rows-1 then i+cols else i]-points[i-cols]
-				local n=vector.cross(b,a)
-				local k=amp*(math.sin(tau*(u*3.1-t*2.3)+r*0.63)+0.5*math.sin(tau*(u*5.3+t*3.1)-r*0.99))
-				points[i]+=n*(k/math.max(1e-6,vector.magnitude(n)))
+		local wave = cut.hemWave * (0.25 + 0.75 * cloth.energy)
+		local t, tau = d.time, math.pi * 2
+		for r = math.ceil((rows - 1) * 0.6), rows - 1 do
+			local amp = ((r / (rows - 1) - 0.6) / 0.4) ^ 2 * wave
+			for c = 1, cols do
+				local i = r * cols + c
+				local u = (c - 1) / (cols - 1)
+				local a = points[if c < cols then i + 1 else i] - points[if c > 1 then i - 1 else i]
+				local b = points[if r < rows - 1 then i + cols else i] - points[i - cols]
+				local n = vector.cross(b, a)
+				local k = amp * (
+						math.sin(tau * (u * 3.1 - t * 2.3) + r * 0.63)
+						+ 0.5 * math.sin(tau * (u * 5.3 + t * 3.1) - r * 0.99)
+					)
+				points[i] += n * (k / math.max(1e-6, vector.magnitude(n)))
 			end
 		end
 	end
 	local m = self.mesh
 	local verts, colors, lastShade = self.verts, self.colors, self.lastShade
-	local lightBand=128*math.clamp(math.round((self.lane or 0)*16),0,16)
-	local toEye=workspace.CurrentCamera.CFrame.Position-(world+ac)
+	local lightBand = 128 * math.clamp(math.round((self.lane or 0) * 16), 0, 16)
+	local toEye = workspace.CurrentCamera.CFrame.Position / Units.studs - (world + ac)
 	for r = 0, rows - 1 do
 		local base = r * cols
 		local hasUp = r > 0
@@ -306,9 +348,9 @@ function Cape:update(s, root, rig, dt, reset)
 			local b = (if hasDn then points[i + cols] else p) - (if hasUp then points[i - cols] else p)
 			local n = vector.cross(b, a)
 			local mag = vector.magnitude(n)
-			local side=if vector.dot(n,toEye)<0 then -1 else 1
-			local nd=side*vector.dot(n,sun)/math.max(0.0001,mag)
-			local idx=lightBand+math.clamp(math.floor(64+nd*63.5),0,127)
+			local side = if vector.dot(n, toEye) < 0 then -1 else 1
+			local nd = side * vector.dot(n, sun) / math.max(0.0001, mag)
+			local idx = lightBand + math.clamp(math.floor(64 + nd * 63.5), 0, 127)
 			if idx ~= lastShade[i] then
 				lastShade[i] = idx
 				m:SetColor(colors[i], shadeLUT[idx])

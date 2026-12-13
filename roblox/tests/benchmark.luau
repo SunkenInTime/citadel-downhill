@@ -44,7 +44,7 @@ local function trial()
 		end
 	end
 	local scene=app.scene
-	for _,pair in {{"sky","update"},{"meadow","update"},{"ground","horizon"},{"ground","update"},{"structures","update"},
+	for _,pair in {{"sky","update"},{"meadow","update"},{"ground","update"},{"structures","update"},
 		{"flocks","update"},{"rider","update"},{"shadow","update"},{"spray","update"}} do
 		tap(scene[pair[1]],pair[2],pair[1]..pair[2])
 	end
