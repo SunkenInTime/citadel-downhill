@@ -143,6 +143,7 @@ local function decode(chunk, rigged)
 		end
 	end
 	local city = string.match(chunk.id, "^city") ~= nil
+	local shelf = string.match(chunk.id, "^shelf") ~= nil
 	local displace = if chunk.id:find("cliff", 1, true) then Strata.grid(m, chunk.id, center, size) else nil
 	local shear = string.match(chunk.id, "^wall")
 		or string.match(chunk.id, "^aqueduct")
@@ -182,6 +183,10 @@ local function decode(chunk, rigged)
 		if chunk.texture then
 			uvs[i] = m:AddUV(Vector2.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2)) / 65535)
 			k += 4
+		elseif shelf then
+			-- Match HangingValley's rock.zy + rock.x * 0.41 projection.
+			local point = center + p * scale - size * 0.5
+			uvs[i] = m:AddUV(Vector2.new(point.Z + point.X * 0.41, point.Y + point.X * 0.41) / 32)
 		elseif rigged then
 			vertexBones(m, vertex, bytes, k, skeleton)
 			k += 8
@@ -200,7 +205,7 @@ local function decode(chunk, rigged)
 			paint[1], paint[2], paint[3] = colors[a], colors[b], colors[c]
 			m:SetFaceColors(face, paint)
 		end
-		if city or chunk.texture then m:SetFaceUVs(face, { uvs[a], uvs[b], uvs[c] }) end
+		if city or shelf or chunk.texture then m:SetFaceUVs(face, { uvs[a], uvs[b], uvs[c] }) end
 		k += 6
 	end
 	assert(k == buffer.len(bytes), "Unexpected mesh length")
@@ -217,10 +222,11 @@ local function decode(chunk, rigged)
 			or string.match(chunk.id, "^grille") ~= nil
 			or string.find(chunk.id, "Moss", 1, true) ~= nil
 			or string.match(chunk.id, "^spruce") ~= nil
-			or string.match(chunk.id, "^shelf") ~= nil
+			or shelf
 	)
 	if chunk.texture then part.TextureContent = pigment(chunk.texture) end
 	if city then part.TextureContent = Aerial.texture() end
+	if shelf then part.TextureContent = pigment({ id = "ShelfGrain", size = 256 }) end
 	if displace then Strata.mount(part, chunk.id) end
 	if shear then
 		for i, name in { "Uphill", "Downhill" } do

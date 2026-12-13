@@ -8,7 +8,6 @@ local Data = require(script.Parent.Data)
 local Ledges = {}
 local falls
 
-local function color(n) return Color3.fromRGB(bit32.rshift(n, 16), bit32.extract(n, 8, 8), bit32.band(n, 255)) end
 local function smooth(a, b, x)
 	local v = math.clamp((x - a) / (b - a), 0, 1)
 	return v * v * (3 - 2 * v)
@@ -18,34 +17,8 @@ end
 -- stationary spray. The UV height of the source mesh measures flight time
 -- along a parabolic arc, so a streak accelerates continuously as it falls.
 local function waterSurface(data)
-	local water, foam = color(data.water), color(data.foam)
 	local image = assert(game:GetService("AssetService"):CreateEditableImage({ Size = Vector2.new(512, 256) }))
-	local pixels = buffer.create(512 * 256 * 4)
-	for j = 0, 255 do
-		local t = j / 256 * math.pi * 2
-		local x, y = math.cos(t), math.sin(t)
-		for i = 0, 511 do
-			local u = (i % 256) / 128 - 1
-			local veil = 0.5 + math.noise(u * 5, 1.11 * x, 1.11 * y)
-			local streak = 0.5 + math.noise(u * 26, 2.47 * x, 2.47 * y)
-			local white = smooth(0.31, 0.76, veil * 0.59 + streak * 0.58)
-			local shade = water:Lerp(foam, white):Lerp(Color3.new(1, 1, 1), white * white * 0.58)
-			local alpha = (1 - smooth(0.58, 1, math.abs(u))) * (white * 0.66 + 0.33)
-			if i >= 256 then
-				local r = math.sqrt(u * u + (j / 128 - 1) ^ 2) + (veil - 0.5) * 0.3
-				alpha = (1 - smooth(0.02, 0.85, r)) * (white * 0.15 + 0.25)
-			end
-			buffer.writeu32(
-				pixels,
-				(j * 512 + i) * 4,
-				math.round(shade.R * 255)
-					+ 256 * math.round(shade.G * 255)
-					+ 65536 * math.round(shade.B * 255)
-					+ 16777216 * math.round(255 * alpha)
-			)
-		end
-	end
-	image:WritePixelsBuffer(Vector2.zero, image.Size, pixels)
+	image:WritePixelsBuffer(Vector2.zero, image.Size, Data.read(data.texture))
 	return Mesh.freeze(image)
 end
 
@@ -54,16 +27,26 @@ local function waterfall()
 	local data = game:GetService("HttpService"):JSONDecode(buffer.tostring(Data.read("Waterfall")))
 	local surface = waterSurface(data)
 	local m, ids, uv, shades, flow = Mesh.editable(), {}, {}, {}, {}
+	local lip = {}
 	for k = 1, #data.xyz, 3 do
 		local i = #ids + 1
 		local x, y, z = data.xyz[k], data.xyz[k + 1], data.xyz[k + 2]
 		ids[i] = m:AddVertex(Vector3.new(x, y, z))
 		local u, v = data.uv[2 * i - 1], data.uv[2 * i]
 		local mist = v >= 1.5
-		local a, b = if mist then 0.75 else 0.25, if mist then (v - 2) / 2 else v + z * 0.025
+		local a, b = if mist then 0.75 else 0.25, if mist then 0.02 + (v - 2) * 0.49 else v + z * 0.025
 		local coord = Vector2.new(a + u * 0.245, b)
 		uv[i] = m:AddUV(coord)
 		if not mist then flow[i] = { id = uv[i], origin = coord } end
+		-- The foaming lip stays on the rock as the streaks accelerate
+		-- through it. It occupies a narrow strip in the mist atlas.
+		if v <= 0.20 then
+			lip[i] = {
+				m:AddVertex(Vector3.new(x - 0.021, y + 0.026, z)),
+				m:AddUV(Vector2.new(0.75 + u * 0.245, 2 / 256)),
+				m:AddColor(Color3.new(1, 1, 1), 1 - smooth(0.05, 0.19, v)),
+			}
+		end
 		shades[i] = m:AddColor(Color3.new(1, 1, 1), if mist then 1 else 1 - smooth(0.69, 1, v))
 	end
 	for i = 1, #data.index, 3 do
@@ -71,6 +54,12 @@ local function waterfall()
 		local f = m:AddTriangle(ids[a], ids[b], ids[c])
 		m:SetFaceUVs(f, { uv[a], uv[b], uv[c] })
 		m:SetFaceColors(f, { shades[a], shades[b], shades[c] })
+		local p, q, r = lip[a], lip[b], lip[c]
+		if p and q and r then
+			local foam = m:AddTriangle(p[1], q[1], r[1])
+			m:SetFaceUVs(foam, { p[2], q[2], r[2] })
+			m:SetFaceColors(foam, { p[3], q[3], r[3] })
+		end
 	end
 	local part, packed = Mesh.animated(m, "Bridal falls")
 	part.TextureContent, part.Transparency = surface, 0.015
@@ -110,11 +99,8 @@ function Ledges.place(parent, course, p)
 			local water = waterfall()
 			local fall = water.template:Clone()
 			fall.CFrame = Units.frame(cf)
-			fall.Size = water.template.Size * Vector3.new(
-				0.8 + rand() * 0.36,
-				y / 160,
-				width * (0.54 + rand() * 0.62)
-			)
+			fall.Size = water.template.Size
+				* Vector3.new(0.8 + rand() * 0.36, y / 160, width * (0.54 + rand() * 0.62))
 			fall.Parent = parent
 		end
 	end

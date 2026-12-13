@@ -4,6 +4,7 @@ import { BufferAttribute, BufferGeometry, Color, TextureLoader, Texture } from '
 import { createCanvas } from '@napi-rs/canvas';
 import { pack, web } from './data.mjs';
 import { moss } from './moss.mjs';
+import { hangingGardens } from './rock.mjs';
 
 function surface(geometry,colorAt) {
   const position=geometry.attributes.position.array;
@@ -78,15 +79,22 @@ export async function scenery(look,emit) {
       const line=new SpruceLine(near);
       emit('spruce',canopy(line.mesh.geometry,look));
       pack('Spruces',Buffer.from(JSON.stringify({period:p.tileZ,rim:[...line.trees],far})));
+      hangingGardens(look.LEDGES);
       const valley=new HangingValley();
+      const haze=new Color(look.LEDGES.haze);
       for (const [i,mesh] of valley.group.children.entries()) {
         const {tint,position,uv}=mesh.geometry.attributes;
         if (tint) {
-          emit('shelf'+(i+1),surface(mesh.geometry,j=>srgb(new Color().fromBufferAttribute(tint,j))));
+          // Bake the air at the middle of the visible corridor. Retain
+          // highlight headroom for the projected grain in HangingValley.
+          emit('shelf'+(i+1),surface(mesh.geometry,j=>{
+            const pigment=new Color().fromBufferAttribute(tint,j).lerp(haze,.106);
+            return srgb(pigment.multiplyScalar(1.32));
+          }));
         } else {
           pack('Waterfall',Buffer.from(JSON.stringify({
             xyz:[...position.array],uv:[...uv.array],index:[...mesh.geometry.index.array],
-            foam:look.LEDGES.foam,water:look.LEDGES.water,
+            texture:"WaterSheet",
           })));
         }
       }

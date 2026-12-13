@@ -44,6 +44,42 @@ function byte(n) {
   return Math.round(255*sat(n<0.0031308 ? n*12.92 : 1.055*n**(1/2.4)-0.055));
 }
 
+// HangingValley draws pigment on the cut face, and uses the water's
+// flight-time coordinate to carry two scales of streaks down the falls.
+// Put both noise fields in shared tiles. Studio only animates UV offsets.
+export function hangingGardens(L) {
+  const span = 32, size = 256;
+  const grain = Buffer.alloc(size*size*4, 255);
+  const sheet = Buffer.alloc(size*size*8);
+  const streak = (x,y,period) => lerp(noise(x,y),noise(x,y-period),smooth(period-1,period,y));
+  for (let j=0;j<size;j++) {
+    for (let i=0;i<size;i++) {
+      const x=i*span/size,y=j*span/size;
+      const stroke=noise(x*1.25,y*.24)*.63+noise(x*2,y*2)*.32+.56;
+      const value=byte(stroke/1.32);
+      const a=(j*size+i)*4;
+      grain[a]=grain[a+1]=grain[a+2]=value;
+      const u=(i+.5)/size*2-1,v=(j+.5)/size;
+      const veil=streak(u*5,v*7,7);
+      const white=smooth(.21,.85,veil*.64+streak(u*19,v*13,13)*.48);
+      const edge=1-smooth(.58,1,Math.abs(u));
+      const radius=Math.hypot(u,v*2-1)+(veil-.5)*.3;
+      const c=mix(col(L.water),col(L.foam),white);
+      const p=(j*size*2+i)*4, mist=p+size*4;
+      for (let k=0;k<3;k++) sheet[p+k]=sheet[mist+k]=byte(c[k]*1.18);
+      sheet[p+3]=Math.round(255*edge*(white*.52+.45));
+      sheet[mist+3]=Math.round(255*(1-smooth(.02,.85,radius))*(white*.15+.25));
+      // Reserve four otherwise transparent rows for the fixed foaming lip.
+      if (j<4) {
+        sheet[mist]=240;sheet[mist+1]=253;sheet[mist+2]=255;
+        sheet[mist+3]=Math.round(255*edge);
+      }
+    }
+  }
+  pack('ShelfGrain',grain);
+  pack('WaterSheet',sheet);
+}
+
 // The first three colour channels of both meshes carry surface attributes.
 // The tangent .w is the handedness of this UV island.
 // A shared GLB faces five directions in the valley. Bake the displaced
