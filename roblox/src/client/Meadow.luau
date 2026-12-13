@@ -45,6 +45,7 @@ function Meadow.new(parent, course)
 		stamps = stamps,
 		stamp = 0,
 		animList = {},
+		retired = {},
 		pools = { other = {} },
 		track = {},
 		trackMinZ = math.huge,
@@ -225,12 +226,13 @@ local function place(self, kind, x, z)
 		if isFar then
 			-- Set once in farRoots, after the distance fade is known.
 			fadeArr[i] = -1
-		elseif flipped then
-			bones[i].Transform = CFrame.new(ax, ay, az, -1, 0, 0, 0, 1, 0, 0, 0, -1)
 		else
-			bones[i].Transform = CFrame.new(ax, ay, az)
+			local frame = if flipped
+				then CFrame.new(ax, ay, az, -1, 0, 0, 0, 1, 0, 0, 0, -1)
+				else CFrame.new(ax, ay, az)
+			bones[i].Transform = frame
+			entry.sweep[i].Transform = frame
 		end
-		if entry.sweep then entry.sweep[i].Transform = bones[i].Transform end
 		axArr[i], ayArr[i], azArr[i] = ax, ay, az
 		if not isFar then
 			local ns = 0.72 * pz - px
@@ -241,6 +243,7 @@ local function place(self, kind, x, z)
 		end
 	end
 
+	entry.released = false
 	entry.material.Color = tint
 	entry.slope, entry.shadow = slope, shade
 	-- The wind and the wheels push the stems toward -X. On an uphill
@@ -272,17 +275,26 @@ local function farRoots(patch, eyeX, eyeZ)
 	local xx, zz = patch.x - eyeX, patch.z - eyeZ
 	local flipped = patch.flipped
 	local dir = if flipped then -1 else 1
+	local inner, full, roll, outer = 20, 30, 45, 60
+	if patch.kind == "strokes" then
+		inner, full, roll, outer = 40, 58, 139, 186
+	end
+	local in2, full2, roll2, out2 = inner * inner, full * full, roll * roll, outer * outer
+	local bx, bz, fadeAmp = patch.bx, patch.bz, patch.fadeAmp
 	for i = 1, patch.boneCount do
-		local dx, dz = xx + dir * patch.bx[i], zz + dir * patch.bz[i]
-		local d = math.sqrt(dx * dx + dz * dz)
-		local fade = if patch.kind == "strokes"
-			then math.clamp(math.max((d - 139) / 47, (58 - d) / 18), 0, 1)
-			else math.clamp(math.max((d - 45) / 15, (30 - d) / 10), 0, 1)
-		-- The 5 mm steps project to a fraction of a pixel even at the
-		-- inner boundary. Most roots are fully raised or fully hidden.
-		local level = math.round(fade * fade * (3 - 2 * fade) * 96)
-		if patch.fadeAmp[i] == level then continue end
-		patch.fadeAmp[i] = level
+		local dx, dz = xx + dir * bx[i], zz + dir * bz[i]
+		local d2 = dx * dx + dz * dz
+		-- Only the two transition bands need a distance and smoothstep.
+		local level = 0
+		if d2 >= out2 or d2 <= in2 then
+			level = 96
+		elseif d2 < full2 or d2 > roll2 then
+			local d = math.sqrt(d2)
+			local fade = if d < full then (full - d) / (full - inner) else (d - roll) / (outer - roll)
+			level = math.round(fade * fade * (3 - 2 * fade) * 96)
+		end
+		if fadeAmp[i] == level then continue end
+		fadeAmp[i] = level
 		local y = patch.ay[i] - (0.49 * Units.studs / 96) * level
 		if flipped then
 			patch.bones[i].Transform = CFrame.new(patch.ax[i], y, patch.az[i], -1, 0, 0, 0, 1, 0, 0, 0, -1)
@@ -434,17 +446,14 @@ function Meadow:plan(view)
 	end
 
 	local animList = self.animList
-	local pools = self.pools
+	local pools, retired = self.pools, self.retired
 	for _, kind in KINDS do
 		local actMap, stMap = active[kind], stamps[kind]
 		for h, patch in actMap do
 			if stMap[h] ~= stamp then
 				if patch then
-					local bones = patch.bones
-					for bi = 1, patch.boneCount do
-						bones[bi].Transform = CFrame.identity
-						if patch.sweep then patch.sweep[bi].Transform = CFrame.identity end
-					end
+					patch.released = true
+					table.insert(retired, patch)
 					local ai = patch.animIndex
 					if ai > 0 then
 						local lastIdx = #animList
@@ -467,6 +476,18 @@ function Meadow:plan(view)
 		local kind = todoKind[i]
 		active[kind][todoHash[i]] = place(self, kind, todoX[i], todoZ[i])
 	end
+	-- A patch normally leaves one edge of the view and re-enters at
+	-- the other in this same call. Only park roots that stayed unused.
+	for _, patch in retired do
+		if patch.released then
+			local bones, sweep = patch.bones, patch.sweep
+			for i = 1, patch.boneCount do
+				bones[i].Transform = CFrame.identity
+				if sweep then sweep[i].Transform = CFrame.identity end
+			end
+		end
+	end
+	table.clear(retired)
 	for _, patch in actFar do
 		if patch then farRoots(patch, eyeX, eyeZ) end
 	end
@@ -572,6 +593,8 @@ function Meadow:update(view, rider, t, sample)
 	local exposure = shutter.shutter * open * Units.studs
 	Exposure.update(open)
 
+	local inner = shutter.riderInner ^ 2
+	local inverse = 1 / (shutter.riderOuter ^ 2 - inner)
 	local velocity = Vector3.new(-rider.vx, -math.clamp(rider.vy, -8, 8), -rider.vz)
 	local tWave = t * 2.6
 	local tFlut = t * 5.1
@@ -609,7 +632,7 @@ function Meadow:update(view, rider, t, sample)
 		local sweep = patch.sweep
 		local proportion = if isNear then -0.88 elseif kind == "middle" then -0.64 else 0.69
 		local offset = velocity * (exposure * proportion * math.min(1, 0.4 + dist * 0.09))
-		local grass = isNear or kind == "middle"
+		local press = if isNear or kind == "middle" then open * Units.studs else 0
 		local bx, bz = patch.bx, patch.bz
 		local x0, z0 = patch.x - rider.x, patch.z - rider.z
 		local sign = if patch.flipped then -1 else 1
@@ -625,32 +648,40 @@ function Meadow:update(view, rider, t, sample)
 			local cx, sx = math.cos(rx), math.sin(rx)
 			local cz, sz = math.cos(rz), math.sin(rz)
 			local dy = -patch.press * pushed - fadeArr[i] * fade
-			local frame = CFrame.new(
-				axArr[i],
-				ayArr[i] + dy * Units.studs,
-				azArr[i],
-				sign * cz,
-				-sign * sz,
-				0,
-				cx * sz,
-				cx * cz,
-				-sx,
-				sign * sx * sz,
-				sign * sx * cz,
-				sign * cx
-			)
-
 			local x, z = x0 + sign * bx[i], z0 + sign * bz[i]
-			local distance = x * x + z * z
-			local k = math.clamp(
-				(distance - shutter.riderInner ^ 2) / (shutter.riderOuter ^ 2 - shutter.riderInner ^ 2),
-				0,
-				1
-			)
+			local k = math.clamp((x * x + z * z - inner) * inverse, 0, 1)
 			local stroke = offset * (0.5 * k)
-			local press = if grass then open * k * Units.studs else 0
-			bones[i].Transform = frame - stroke + Vector3.new(0, 0.033 * press, 0)
-			sweep[i].Transform = frame + stroke - Vector3.new(0, 0.087 * press, 0)
+			local ax, ay, az = axArr[i], ayArr[i] + dy * Units.studs, azArr[i]
+			local r00, r01, r10, r11 = sign * cz, -sign * sz, cx * sz, cx * cz
+			local r20, r21, r22 = sign * sx * sz, sign * sx * cz, sign * cx
+			bones[i].Transform = CFrame.new(
+				ax - stroke.X,
+				ay - stroke.Y + 0.033 * press * k,
+				az - stroke.Z,
+				r00,
+				r01,
+				0,
+				r10,
+				r11,
+				-sx,
+				r20,
+				r21,
+				r22
+			)
+			sweep[i].Transform = CFrame.new(
+				ax + stroke.X,
+				ay + stroke.Y - 0.087 * press * k,
+				az + stroke.Z,
+				r00,
+				r01,
+				0,
+				r10,
+				r11,
+				-sx,
+				r20,
+				r21,
+				r22
+			)
 		end
 	end
 end

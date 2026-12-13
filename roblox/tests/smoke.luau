@@ -70,6 +70,36 @@ local function ridingPose()
 	return {hand=fingers,boot=feet,span=span/count}
 end
 
+-- Read back the actual moving mesh. The UV grid and the height window
+-- have to stay over the bike as it crosses the three-metre rebase.
+local function groundCover()
+	local meadow=app.scene.meadow
+	local root=meadow.roots
+	local field=require(script.Field)
+	local unit=require(script.Units).studs
+	local hf=app.run.course.hf
+	local x,z=root.x,root.z
+	assert(root.visible and math.abs(x-app.run.draw.x)<=0.51 and math.abs(z-app.run.draw.z)<=0.51,
+		"Ground detail did not follow the bike")
+	local center=root.part.Position/unit
+	local count=0
+	for i,v in root.verts do
+		local pos=root.m:GetPosition(v)+center
+		if math.abs(pos.X-x)<=9 and math.abs(pos.Z-z)<=9 then
+			local h=field.height(hf,hf.h.data,pos.X,pos.Z)
+			assert(math.abs(pos.Y-h-0.018)<0.001,"Undergrowth separated from the slope")
+			count+=1
+		end
+	end
+	assert(count==19*19,"The ground detail left part of the wheel path uncovered")
+	for _,pool in meadow.pools do
+		for _,patch in pool do
+			assert(patch.bones[1].Transform==CFrame.identity,"Retired grass was left on the course")
+		end
+	end
+	return count
+end
+
 local function trial()
 	local storage=game:GetService("ReplicatedStorage")
 	local Ride,Pose=require(storage.Race.Ride),require(storage.Race.Pose)
@@ -271,6 +301,8 @@ local function trial()
 			assert(resultText():find("best "..math.round(r.result.distance).." m",1,true))
 			app:command("heavy","pad","ButtonB")
 			ready("title")
+		else
+			report.cover=groundCover()
 		end
 	end
 	app.state="boot"
