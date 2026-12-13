@@ -186,6 +186,7 @@ function App:frame(elapsed)
 	local view,run = workspace.CurrentCamera,self.run
 	if (self.state=="ride" or self.state=="title") and not GuiService.MenuIsOpen and self.crew:canAdvance() then
 		local dt=run:advance(elapsed,self.controls)
+		if run.mode~="park" and run.mode~="title" then self.feedback.indicator:update(run.s,dt,false) end
 		run:camera(view,dt)
 		self.scene:draw(run,dt,view,self.showGhost)
 		if run.done then self:setState("results") end

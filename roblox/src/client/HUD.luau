@@ -1,5 +1,6 @@
 local CrewPanel=require(script.Parent.CrewPanel)
 local Front = require(script.Parent.Front)
+local TrickDisplay = require(script.Parent.TrickDisplay)
 local PracticeDisplay = require(script.Parent.PracticeDisplay)
 local InputDisplay = require(script.Parent.InputDisplay)
 local UI = require(script.Parent.UI)
@@ -67,7 +68,7 @@ local function descent(hud,app)
 	end
 end
 
-local function result(run,source,feedback)
+local function practiceResult(run)
 	local s=run.s
 	local trick = s.trick
 	if s.mode=="air" then
@@ -77,16 +78,33 @@ local function result(run,source,feedback)
 		if math.abs(trick.yaw)>0.49 then add(math.round(math.abs(math.deg(trick.yaw))).."°") end
 		if math.abs(trick.pitch)>0.49 then add(if trick.pitch>0 then "Backflip" else "Frontflip") end
 		if chip~="" then return chip end
-		if s.airT>0.15 and run.mode~="park" and feedback.landings<2 then
-			return if source=="pad" then "X   Trick     Y   Spin or flip   +   Direction"
-				elseif source=="touch" then "Trick or spin    +    Stick direction" else "LMB   trick    ·    RMB   spin / flip    ·    + a direction"
-		end
 	elseif s.mode=="grind" then
 		if s.railSlideCharge>0 then return "RAIL SLIDE",s.railSlideCharge end
 		return if s.manual then "RAIL MANUAL" else "GRIND"
 	elseif s.mode=="wall" then return "WALL RIDE",s.wallGrip
 	elseif s.drifting then return "DRIFT",s.driftCharge
-	elseif s.manual then return if run.mode=="park" then "WHEELIE" else "MANUAL" end
+	elseif s.manual then return "WHEELIE" end
+end
+
+local function practiceMoves(hud,run,bottom)
+	local chips = UI.frame(hud.root,hud.w/2-158,hud.h-bottom,316,36,UI.navy,0.18,18)
+	local text = UI.label(chips,"",11,1,294,32,16,UI.white,true)
+	text.TextScaled = true
+	Instance.new("UITextSizeConstraint",text).MaxTextSize=15
+	local track = UI.frame(chips,94,33,128,2,UI.white,0.68)
+	local charge = UI.frame(track,0,0,0,2,UI.green)
+	return function()
+		local label,value = practiceResult(run)
+		chips.Visible=label~=nil
+		if label then
+			text.Text=label
+			track.Visible=value~=nil
+			if track.Visible then
+				charge.Size=UDim2.fromScale(math.clamp(value or 0,0,1),1)
+				charge.BackgroundColor3=if (value or 0)>=1 then UI.gold else UI.green
+			end
+		end
+	end
 end
 
 local function ride(hud,app)
@@ -103,14 +121,8 @@ local function ride(hud,app)
 	end
 	local controls = if touch then InputDisplay.mobile(hud,app) else InputDisplay.desktop(hud,app)
 	local status = if practice then PracticeDisplay.new(hud,app) else descent(hud,app)
-	local bottom = if practice then (if touch and w<818 and h>=640 then 345 else 130) elseif touch then 207 else 115
-	local chips = UI.frame(hud.root,w/2-158,h-bottom,316,36,if practice then UI.navy else nil,0.18,18)
-	local text = UI.label(chips,"",if practice then 11 else -30,1,if practice then 294 else 376,32,16,UI.white,true)
-	if not practice then UI.softText(text) end
-	text.TextScaled = true
-	Instance.new("UITextSizeConstraint",text).MaxTextSize=if practice then 15 else 16
-	local track = UI.frame(chips,94,33,128,2,UI.white,0.68)
-	local charge = UI.frame(track,0,0,0,2,UI.green)
+	local bottom = if practice then (if touch and w<818 and h>=640 then 345 else 130) elseif touch then (if w<818 and h>=610 then 282 else 207) else 115
+	local moves=if practice then practiceMoves(hud,run,bottom) else TrickDisplay.new(hud,app,bottom)
 	local toastY = if practice then math.max(hud.safe+20,h*0.24) else h-bottom-42
 	local p = UI.frame(hud.root,w/2-206,toastY,412,41,if practice then UI.navy else nil,0.09,9)
 	local notice = UI.label(p,"",14,0,384,41,16,UI.white,true)
@@ -124,16 +136,7 @@ local function ride(hud,app)
 	local previous
 	return function(view)
 		controls()
-		local label,value = result(run,app.controls.source,feedback)
-		chips.Visible=label~=nil
-		if label then
-			text.Text=label
-			track.Visible=value~=nil or (not practice and (label=="MANUAL" or label=="WALL RIDE"))
-			if track.Visible then
-				charge.Size=UDim2.fromScale(math.clamp(value or 0,0,1),1)
-				charge.BackgroundColor3=if (value or 0)>=1 then UI.gold else UI.green
-			end
-		end
+		moves()
 		local visible = run.t<feedback.deadline and feedback.message~=""
 		p.Visible=visible
 		if visible then

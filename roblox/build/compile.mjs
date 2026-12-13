@@ -13,7 +13,7 @@ const src = path.join(root, 'src');
 const inputs = [
   'app/save', 'audio/AudioEngine', 'core/events', 'sim/step', 'sim/RiderState', 'sim/parkItems', 'sim/cape/ClothSim', 'sim/testRide',
   'world/course/descent', 'world/course/yard', 'world/course/park', 'world/course/endless',
-  'ui/PracticeCoach', 'render/camera/CameraDirector', 'render/Whitebox', 'render/objects/Birds', 'render/objects/Particles',
+  'ui/PracticeCoach', 'ui/Hud', 'render/camera/CameraDirector', 'render/Whitebox', 'render/objects/Birds', 'render/objects/Particles',
   'config/controls', 'config/giLook', 'world/geology',
 ].map(name => path.join(src, name + '.ts'));
 
@@ -54,6 +54,26 @@ function section(source, start, end) {
 
 function adapt(file, s) {
   switch (file) {
+    case 'ui/Hud.ts': {
+      s = s.replaceAll('\r\n','\n');
+      const game = fs.readFileSync(path.join(src,'app/Game.ts'),'utf8').replaceAll('\r\n','\n');
+      const frame = change(section(game,'  private rideFrame():','  /**'),
+        'rideFrame(): RideFrame {\n    const s = this.s,', 'rideFrame(s: RiderState): RideFrame {\n    const');
+      const moments = section(s, '  private showResult(', '  // ---------------------------------------------------------------- per frame')
+        .replace(/    if \(e.type === 'zone'[\s\S]*?(?=    switch \(e.type\))/, '')
+        .replace(/        if \(this.kind\(\) !== this.railKind\).*\n/, '');
+      const hints = section(s,'    const hint = air &&','    if (railUp !==')
+        .replace(/    this.airHint.classList.*\n/, '');
+      return fs.readFileSync(path.join(here,'Indicator.ts'),'utf8')
+        .replace('// VIEW TYPES', section(s,'const RAIL_HINT_GRINDS', 'export class Hud'))
+        .replace('// INDICATOR STATE', section(s,'  private banked:', '  private shownKey'))
+        .replace('// RIDE STATE', section(game,'  private ride: RideFrame', '\n'))
+        .replace('// RIDE FRAME', frame)
+        .replace('// MOMENTS', moments)
+        .replace('// INDICATOR VIEW', change(section(s,"    const air = ride.mode === 'air'",'    this.renderTrick(view);'),
+          "this.root.classList.contains('in-lab')", 'practice'))
+        .replace('// HINTS', hints);
+    }
     case 'app/save.ts':
       // Share the medal thresholds. Studio keeps bests in the ride
       // session and has no browser localStorage.

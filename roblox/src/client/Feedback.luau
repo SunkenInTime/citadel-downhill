@@ -1,4 +1,7 @@
 local E = game:GetService("ReplicatedStorage").Engine
+local new = require(E.lualib_bundle).__TS__New
+local shared = require(E.ui.Hud)
+local Units = require(script.Parent.Units)
 local coach = require(E.ui.PracticeCoach)
 local yard = require(E.world.course.yard)
 local runs = require(E.world.course.park)
@@ -20,7 +23,7 @@ local labels = {
 }
 
 function Feedback.new(gameRun)
-	local self = setmetatable({run=gameRun,landings=0},Feedback)
+	local self = setmetatable({run=gameRun,indicator=new(shared.Indicator),floating={}},Feedback)
 	gameRun.onNotice = function(text,bad) self:show(text,bad) end
 	gameRun.onEvent = function(e,s) self:event(e,s) end
 	gameRun.onReset = function() self:reset() end
@@ -32,7 +35,9 @@ end
 function Feedback:reset()
 	self.readout,self.message,self.trick,self.deadline = "","","",0
 	self.braking,self.braked,self.last,self.trickTime = nil,nil,nil,nil
-	self.zone,self.split,self.airMax=nil,nil,0
+	self.zone,self.split=nil,nil
+	self.indicator:resetRide()
+	table.clear(self.floating)
 end
 
 function Feedback:show(text,bad)
@@ -52,16 +57,36 @@ function Feedback:measure(spot,s)
 	self:show(if hit then "In the box" else where.." · "..(if dx>4 then "stay centered" else action),not hit)
 end
 
+-- Two brief calls beside the rider. Landing grades, trick chains and
+-- slide payouts have their own place below the bike.
+function Feedback:callout(s,text,quiet)
+	local view=workspace.CurrentCamera
+	local p=view:WorldToViewportPoint(Vector3.new(s.x,s.y+1.2,s.z)*Units.studs)
+	local size=view.ViewportSize
+	if #self.floating>=2 then table.remove(self.floating,1) end
+	table.insert(self.floating,{
+		start=self.run.t,text=text,quiet=quiet,
+		x=math.clamp(p.X/math.max(1,size.X)+0.08,0.15,0.85),
+		y=math.clamp(p.Y/math.max(1,size.Y),0.72,0.8),
+	})
+end
+
 function Feedback:event(e,s)
 	local kind = e.type
 	if self.onEffect then self.onEffect(e,s) end
+	if self.run.mode~="park" then
+		self.indicator:onEvent(e)
+		if kind=="zone" and e.index>0 then self.zone,self.split=string.lower(e.name),e.split
+		elseif kind=="pump" and e.good then
+			self:callout(s,if e.streak>1 then "pump ×"..e.streak else "pump",true)
+		elseif kind=="callout" and not shared.PILL_CALLOUTS:has(e.text) then
+			self:callout(s,string.lower(e.text)..(if e.value and e.value~=0 then " "..e.value else ""))
+		elseif kind=="bail" then self:show(reasons[s.bailReason] or "Hit "..s.bailReason,true)
+		end
+		return
+	end
+	-- In the sandbox the distance and result are part of the experiment.
 	if kind=="land" then
-		if self.airMax>0.45 then self.landings+=1 end
-		self.airMax=0
-		-- As in the downhill HUD, let short clean hops pass quietly. In the
-		-- sandbox the distance and the result are part of the experiment.
-		if self.run.mode~="park" and self.trickTime~=s.t and e.grade~="butter" and e.grade~="sketchy"
-			and s.airT<=(if e.grade=="clean" then 1.4 else 0.9) then return end
 		local mark = self.last
 		if mark and mark.piece=="landing" and s.takeoffZ<mark.z and s.takeoffZ>mark.z-16 then
 			self:measure(mark,s)
@@ -87,20 +112,12 @@ function Feedback:event(e,s)
 		local name = if kind=="railSnap" then "Rail snap" elseif kind=="carveSnap" then "Carve" else "Slide boost"
 		self:show(string.format("%s  +%.1f m/s",name,e.gain))
 	elseif kind=="bail" then
-		self.airMax=0
 		self:show(reasons[s.bailReason] or "Hit "..s.bailReason,true)
 	elseif labels[kind] and self.trickTime~=s.t then self:show(labels[kind])
-	elseif self.run.mode~="park" then
-		if kind=="gate" or kind=="ring" then self:show((if kind=="ring" then "Ring" else "Gate").." ×"..e.chain)
-		elseif kind=="lineBank" then self:show(string.format("Banked  +%d",math.round(e.score)))
-		elseif kind=="callout" then self:show(e.text..(if e.value then "  +"..e.value else ""))
-		elseif kind=="zone" and e.index>0 then self.zone,self.split=string.lower(e.name),e.split
-		elseif kind=="pop" and e.crest=="perfect" then self:show("Perfect pop") end
 	end
 end
 
 function Feedback:tick(s)
-	if s.mode=="air" then self.airMax=math.max(self.airMax,s.airT) end
 	local run = self.run
 	if run.route~="yard" then return end
 	if self.braked and s.z>self.braked.z+5 then self.braked=nil end

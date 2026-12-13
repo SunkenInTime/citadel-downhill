@@ -187,6 +187,8 @@ local function trial()
 		local pivot=engine.DRIFT.pivotFwd
 		local x=draw.x-pivot*math.sin(draw.heading)+(pivot+engine.PHYS.wheelOffset)*math.sin(draw.heading-draw.driftAngle)
 		assert(r.s.drifting and math.abs(draw.driftAngle)>0.2 and math.abs(tyre.x-x)<0.001,"Trail missed sliding wheel")
+		local charge=app.feedback.indicator.view
+		assert(charge and charge.chips[1]=="DRIFT" and charge.bar>0,"Slide charge hidden during a braking turn")
 		assert(tyre.touching and #tyre.marks>=5,"Sliding tyre left no marks")
 		for i=2,#tyre.marks do
 			local gap=(tyre.marks[i].center-tyre.marks[i-1].center).Magnitude
@@ -197,6 +199,8 @@ local function trial()
 		controls:down("Space","light","key")
 		started=r.s.runTime
 		waitFor("preload",function() return r.s.runTime-started>0.25 end)
+		local payout=app.feedback.indicator.view
+		assert(payout and payout.tone=="boost" and payout.score:match("^%+%d+%.%d m/s$"),"No speed readout on release")
 		controls:up("Space")
 		waitFor("leaving grass",function() return r.s.mode=="air" end)
 		local last=tyre.marks[1].time

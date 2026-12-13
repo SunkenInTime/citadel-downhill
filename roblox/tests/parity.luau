@@ -11,6 +11,52 @@ local coach = require("./generated/Engine/ui/PracticeCoach")
 local yard = require("./generated/Engine/world/course/yard")
 local park = require("./generated/Engine/world/course/park")
 local dt = 1 / 120
+-- The browser HUD decides what to show. Exercise the generated view model
+-- across real air-to-ground transitions, including zero-based live indices.
+local function checkIndicator()
+	local hud=new(require("./generated/Engine/ui/Hud").Indicator)
+	local s=state:createRiderState(0,0,0,0)
+	local function frame(mode,seconds)
+		s.mode=mode
+		hud:update(s,seconds or dt,false)
+		return hud.view
+	end
+	s.airT=0.65
+	assert(not frame("air") and hud.airHint)
+	table.insert(s.trick.pending,{name="Barspin",score=125})
+	s.trick.yaw,s.trick.yawV=2*math.pi,1
+	local air=frame("air")
+	assert(air.chips[1]=="BARSPIN" and air.chips[2]=="360" and air.live==1 and not hud.airHint)
+	hud:onEvent({type="trick",name="Barspin",score=125})
+	hud:onEvent({type="trick",name="360",score=300})
+	hud:onEvent({type="land",grade="butter",stomp=true})
+	local result=frame("ground")
+	assert(result.score=="+425" and result.badge=="butter stomp" and result.tone=="butter")
+	hud:resetRide()
+	assert(frame("air"))
+	hud:onEvent({type="land",grade="sketchy"})
+	local lost=frame("ground")
+	assert(lost.lost and lost.chips[2]=="360" and lost.tone=="sketchy")
+	hud:resetRide()
+	table.clear(s.trick.pending)
+	s.trick.yaw,s.trick.yawV=0,0
+	assert(not frame("air") and not hud.airHint,"First jump controls never retired")
+	s.drifting,s.driftCharge,s.driftT=true,0.75,0.62
+	local drift=frame("ground")
+	assert(drift.stage==1 and math.abs(drift.bar-0.5)<0.001)
+	s.driftT=1.1
+	assert(frame("ground").stage==2)
+	hud:onEvent({type="driftBoost",tier="super",gain=5.63})
+	s.drifting=false
+	local boost=frame("ground")
+	assert(boost.badge=="super whip" and boost.score=="+5.6 m/s")
+	s.railSlideT,s.railSlideCharge=0.3,0.61
+	local rail=frame("grind",0.85)
+	assert(rail.chips[1]=="RAIL SLIDE" and rail.stage==1 and hud.railHint)
+	print("Trick chain, landings, hint retirement and charged slides matched")
+end
+checkIndicator()
+
 local layout = {}
 for i in ipairs(yard.defaults) do layout[i] = yard:defaultPlot(i - 1) end
 local field = yard:buildYard(layout)
