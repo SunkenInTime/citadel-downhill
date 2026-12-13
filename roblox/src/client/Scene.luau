@@ -169,7 +169,8 @@ function Scene:load(run, progress)
 			"Growing the meadow",
 			function()
 				if practice then return end
-				self.meadow = self.meadow or Meadow.new(self.world, c)
+				self.grass = self.grass or Meadow.pool(self.root)
+				self.meadow = self.meadow or Meadow.new(self.world, c, self.grass)
 				self.meadow:update(Units.metres(view.CFrame), s, run.t)
 			end,
 		},

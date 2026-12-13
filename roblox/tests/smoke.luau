@@ -273,6 +273,7 @@ local function trial()
 	end
 
 	ready("title")
+	local grass=assert(scene.grass,"Missing title meadow")
 	local gui=app.hud.gui
 	local origin=game:GetService("GuiService"):GetGuiInset()
 	assert((gui.AbsoluteSize-workspace.CurrentCamera.ViewportSize).Magnitude<2
@@ -282,6 +283,17 @@ local function trial()
 	app:command("confirm","key")
 	checkMode()
 	assert(r.spot==2 and r.waiting and r.route=="yard" and not scene.lens.Enabled)
+	-- Track and lighting data must retire with the hill. Keep just
+	-- the skins, with both ends of every moving blade off the grid.
+	assert(not scene.meadow and scene.grass==grass)
+	for _,patches in grass do
+		for _,patch in patches do
+			for i,bone in patch.bones do
+				assert(bone.Transform==CFrame.identity,"Grass over the sandbox")
+				assert(not patch.sweep or patch.sweep[i].Transform==CFrame.identity,"Blade streak over the sandbox")
+			end
+		end
+	end
 	local before=app.audio.engine.muted
 	app:command("mute","key")
 	assert(app.audio.engine.muted~=before)
@@ -385,6 +397,7 @@ local function trial()
 			app:command("heavy","pad","ButtonB")
 			ready("title")
 		else
+			assert(scene.meadow.pools==grass,"Returning to the descent rebuilt the meadow")
 			report.cover=groundCover()
 			testTrail()
 		end

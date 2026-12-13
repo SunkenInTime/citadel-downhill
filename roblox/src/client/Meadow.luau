@@ -28,42 +28,13 @@ local function blooms(x, z)
 	return math.clamp(0.58 + puff * 1.93, 0, 1)
 end
 
-function Meadow.new(parent, course)
-	-- Isolate these skinned meshes from changing skeletons in the course.
-	-- Parent the complete rig once so Studio can bind the roots together.
+-- Each skinned patch takes time to bind after entering Workspace. Keep
+-- the rig for the session and let Roblox prepare the nearest blades first.
+function Meadow.pool(parent)
 	local model = Instance.new("Model")
 	model.Name = "Meadow"
-	local active = {}
-	local stamps = {}
-	for _, kind in KINDS do
-		active[kind] = {}
-		stamps[kind] = {}
-	end
-	local self = setmetatable({
-		course = course,
-		parent = model,
-		active = active,
-		stamps = stamps,
-		stamp = 0,
-		animList = {},
-		retired = {},
-		pools = { other = {} },
-		track = {},
-		tyre = Trail.new(),
-		trackMinZ = math.huge,
-		trackMaxZ = -math.huge,
-		hasTrack = false,
-		todoKind = {},
-		todoHash = {},
-		todoX = {},
-		todoZ = {},
-		last = Vector3.one * 1e6,
-		gaze = Vector3.zero,
-		nextWind = 0,
-		nextClean = 0,
-		windTick = 0,
-	}, Meadow)
-
+	model.Parent = parent
+	local pools = {}
 	-- Fixed skinned buffers with 8x8m flower patches and 16x16m far grass patches.
 	-- Keep a little margin for diagonal approaches on a 32:9 display.
 	-- A single bound around all the skins keeps rendering the spare
@@ -73,10 +44,11 @@ function Meadow.new(parent, course)
 	local slot = 0
 	local cell = 128 -- studs
 	local counts = { near = 32, middle = 32, flower = 16, other = 16, buttercup = 10, far = 28, strokes = 32 }
-	for pool, count in counts do
+	for _, pool in { "near", "middle", "flower", "other", "buttercup", "far", "strokes" } do
+		local count = counts[pool]
 		local template = if pool == "other" then Blades.template("flower", 2) else Blades.template(pool, 1)
 		local list = table.create(count)
-		self.pools[pool] = list
+		pools[pool] = list
 		local animated = pool ~= "far" and pool ~= "strokes"
 		for idx = 1, count do
 			local item = template:Clone()
@@ -127,6 +99,44 @@ function Meadow.new(parent, course)
 			table.insert(list, entry)
 		end
 	end
+	return pools
+end
+
+-- Keep the course, its height samples and wheel marks local to a run.
+function Meadow.new(parent, course, pools)
+	local model = Instance.new("Model")
+	model.Name = "Wheel path"
+	local active = {}
+	local stamps = {}
+	for _, kind in KINDS do
+		active[kind] = {}
+		stamps[kind] = {}
+	end
+	local self = setmetatable({
+		course = course,
+		parent = model,
+		active = active,
+		stamps = stamps,
+		stamp = 0,
+		animList = {},
+		retired = {},
+		pools = pools,
+		track = {},
+		tyre = Trail.new(),
+		trackMinZ = math.huge,
+		trackMaxZ = -math.huge,
+		hasTrack = false,
+		todoKind = {},
+		todoHash = {},
+		todoX = {},
+		todoZ = {},
+		last = Vector3.one * 1e6,
+		gaze = Vector3.zero,
+		nextWind = 0,
+		nextClean = 0,
+		windTick = 0,
+	}, Meadow)
+
 	self.furrow = Furrow.new(model)
 	self.roots = Undergrowth.new(model)
 	model.Parent = parent
@@ -316,10 +326,23 @@ local function farRoots(patch, eyeX, eyeZ)
 	end
 end
 
+local function park(patch)
+	local bones, sweep = patch.bones, patch.sweep
+	for i = 1, patch.boneCount do
+		bones[i].Transform = CFrame.identity
+		if sweep then sweep[i].Transform = CFrame.identity end
+	end
+end
+
 function Meadow:plan(view)
 	local eye, direction = view.Position, view.LookVector
-	if (eye - self.last).Magnitude < 2 and vector.dot(direction, self.gaze) > 0.98 then return end
-	self.last, self.gaze = eye, direction
+	-- Rotating a phone can expose both flanks while the bike is still.
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize
+	if vp == self.viewport and (eye - self.last).Magnitude < 2 and vector.dot(direction, self.gaze) > 0.98 then
+		return
+	end
+	self.last, self.gaze, self.viewport = eye, direction, vp
 	local field = self.course.hf
 	local mapData = field.map.data
 	local stamp = self.stamp + 1
@@ -336,10 +359,8 @@ function Meadow:plan(view)
 
 	local eyeX, eyeZ = eye.X, eye.Z
 	local dirX, dirZ = direction.X, direction.Z
-	local cam = workspace.CurrentCamera
 	local cosCone = 0.29
 	if cam then
-		local vp = cam.ViewportSize
 		local tanH = math.tan(math.rad(cam.FieldOfView * 0.5)) * (vp.X / math.max(1, vp.Y))
 		-- Dynamically match horizontal FOV with generous peripheral margin (wider on ultrawide).
 		cosCone = math.clamp((0.98 - 0.2 * tanH) / math.sqrt(1 + tanH * tanH), 0.29, 0.66)
@@ -491,13 +512,7 @@ function Meadow:plan(view)
 	-- A patch normally leaves one edge of the view and re-enters at
 	-- the other in this same call. Only park roots that stayed unused.
 	for _, patch in retired do
-		if patch.released then
-			local bones, sweep = patch.bones, patch.sweep
-			for i = 1, patch.boneCount do
-				bones[i].Transform = CFrame.identity
-				if sweep then sweep[i].Transform = CFrame.identity end
-			end
-		end
+		if patch.released then park(patch) end
 	end
 	table.clear(retired)
 	for _, patch in actFar do
@@ -681,6 +696,15 @@ function Meadow:update(view, rider, t, sample, reset)
 end
 
 function Meadow:destroy()
+	for _, patches in self.active do
+		for _, patch in patches do
+			if patch then
+				park(patch)
+				patch.animIndex = 0
+				table.insert(self.pools[patch.pool], patch)
+			end
+		end
+	end
 	self.parent:Destroy()
 	self.roots.m:Destroy()
 end
