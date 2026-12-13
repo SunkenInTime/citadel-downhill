@@ -1,6 +1,7 @@
 --!native
 --!optimize 2
 local Light = require(script.Parent.MeadowLight)
+local Exposure = require(script.Parent.Exposure)
 local Blades = require(script.Parent.Blades)
 local shutter = require(game:GetService("ReplicatedStorage").Engine.config.giLook).MOTION_BLUR
 local Terrain = require(script.Parent.Terrain)
@@ -13,11 +14,9 @@ local flowerShade = Color3.fromRGB(142, 158, 255)
 local flowerBase = Color3.fromRGB(156, 167, 187)
 local KINDS = { "near", "middle", "flower", "buttercup", "far", "strokes" }
 local Field = require(script.Parent.Field)
-local fastHeightAt,fastMapAt = Field.height,Field.map
+local fastHeightAt, fastMapAt = Field.height, Field.map
 
-local function hash(x, z)
-	return math.floor(x) * 1048576 + math.floor(z)
-end
+local function hash(x, z) return math.floor(x) * 1048576 + math.floor(z) end
 
 local function blooms(x, z)
 	local puff = math.noise(x / 9.1, z / 8.2, 1.2) * 0.66 + math.noise(x / 3.9, z / 4.2, 2.7) * 0.34
@@ -36,21 +35,33 @@ function Meadow.new(parent, course)
 		stamps[kind] = {}
 	end
 	local self = setmetatable({
-		course = course, parent = model,
-		active = active, stamps = stamps, stamp = 0,
+		course = course,
+		parent = model,
+		active = active,
+		stamps = stamps,
+		stamp = 0,
 		animList = {},
 		pools = { other = {} },
-		track = {}, trackMinZ = math.huge, trackMaxZ = -math.huge, hasTrack = false,
-		todoKind = {}, todoHash = {}, todoX = {}, todoZ = {},
-		last = Vector3.one * 1e6, gaze = Vector3.zero,
-		nextWind = 0, nextClean = 0, windTick = 0,
+		track = {},
+		trackMinZ = math.huge,
+		trackMaxZ = -math.huge,
+		hasTrack = false,
+		todoKind = {},
+		todoHash = {},
+		todoX = {},
+		todoZ = {},
+		last = Vector3.one * 1e6,
+		gaze = Vector3.zero,
+		nextWind = 0,
+		nextClean = 0,
+		windTick = 0,
 	}, Meadow)
 
 	-- Fixed skinned buffers with 8x8m flower patches and 16x16m far grass patches.
 	-- Keep a little margin for diagonal approaches on a 32:9 display.
 	local counts = { near = 32, middle = 32, flower = 16, other = 16, buttercup = 10, far = 28, strokes = 32 }
 	for pool, count in counts do
-		local template = if pool == "other" then Blades.template("flower",2) else Blades.template(pool,1)
+		local template = if pool == "other" then Blades.template("flower", 2) else Blades.template(pool, 1)
 		local list = table.create(count)
 		self.pools[pool] = list
 		local animated = pool ~= "far" and pool ~= "strokes"
@@ -59,21 +70,29 @@ function Meadow.new(parent, course)
 			item.CFrame = CFrame.new(0, -180, 0)
 			item.Parent = model
 			local children = item:GetChildren()
-			local nBones = if animated then #children/2 else #children
+			local skin = item:FindFirstChildWhichIsA("SurfaceAppearance")
+			local nBones = if animated then (#children - (if skin then 1 else 0)) / 2 else #children
 			local bones = table.create(nBones)
 			local sweep = if animated then table.create(nBones) else nil
 			local bx = table.create(nBones)
 			local bz = table.create(nBones)
 			for i = 1, nBones do
-				local b = if animated then item["Root"..(i-1)] else children[i]
+				local b = if animated then item["Root" .. (i - 1)] else children[i]
 				bones[i] = b
-				if sweep then sweep[i]=item["SweepRoot"..(i-1)] end
+				if sweep then sweep[i] = item["SweepRoot" .. (i - 1)] end
 				local pos = b.CFrame.Position
 				bx[i], bz[i] = pos.X, pos.Z
 			end
 			local entry = {
-				part = item, pool = pool, kind = "",
-				bones = bones, sweep = sweep, bx = bx, bz = bz, boneCount = nBones,
+				part = item,
+				material = skin or item,
+				pool = pool,
+				kind = "",
+				bones = bones,
+				sweep = sweep,
+				bx = bx,
+				bz = bz,
+				boneCount = nBones,
 				ax = table.create(nBones, 0),
 				ay = table.create(nBones, 0),
 				az = table.create(nBones, 0),
@@ -83,7 +102,10 @@ function Meadow.new(parent, course)
 				rkey = if animated then table.create(nBones, 0) else nil,
 				flipped = false,
 				parity = idx % 2,
-				x = 0, z = 0, tint = white, lastShade = 0,
+				x = 0,
+				z = 0,
+				tint = white,
+				lastShade = 0,
 				animIndex = 0,
 			}
 			table.insert(list, entry)
@@ -95,29 +117,30 @@ end
 
 -- Re-evaluate the moving pools of light in fieldLight, including for a
 -- stationary rider. Grass and its flowers use the same wind coordinates.
-local function pigment(x,z,t,slope,shade,flower)
-	local lawn,crest = Light.tone(x,z,t)
-	local light = (0.48+0.63*Terrain.cloud(x,z,t))*slope*(0.76+0.2*lawn+0.17*crest)
-	local k = math.clamp((light-0.72)*1.16+0.75,0,1)
-	if flower then
-		return flowerBase:Lerp(white,k):Lerp(flowerShade,shade)
-	end
-	local tint = Color3.new(math.min(1,0.22+0.99*k),math.min(1,0.25+0.84*k),math.min(1,0.44+0.6*k))
-	return tint:Lerp(coolShade,shade)
+local function pigment(x, z, t, slope, shade, flower)
+	local lawn, crest = Light.tone(x, z, t)
+	local light = (0.48 + 0.63 * Terrain.cloud(x, z, t)) * slope * (0.76 + 0.2 * lawn + 0.17 * crest)
+	local k = math.clamp((light - 0.72) * 1.16 + 0.75, 0, 1)
+	if flower then return flowerBase:Lerp(white, k):Lerp(flowerShade, shade) end
+	local tint =
+		Color3.new(math.min(1, 0.22 + 0.99 * k), math.min(1, 0.25 + 0.84 * k), math.min(1, 0.44 + 0.6 * k))
+	return tint:Lerp(coolShade, shade)
 end
 
-local function paint(patch,t,dist)
-	local flower = patch.kind=="flower" or patch.kind=="buttercup"
-	if t>=patch.nextLight then
-		patch.nextLight=t+0.14
-		patch.tint=pigment(patch.x,patch.z,t,patch.slope,patch.shadow,flower)
-		patch.lastShade=-1
+local function paint(patch, t, dist)
+	local flower = patch.kind == "flower" or patch.kind == "buttercup"
+	if t >= patch.nextLight then
+		patch.nextLight = t + 0.14
+		patch.tint = pigment(patch.x, patch.z, t, patch.slope, patch.shadow, flower)
+		patch.lastShade = -1
 	end
-	local shade = if flower then 0 else math.clamp((9-dist)*0.2,0,1)
-	if math.abs(shade-patch.lastShade)>0.002 then
-		patch.lastShade=shade
-		local c=patch.tint
-		patch.part.Color=if shade==0 then c else Color3.new(c.R*(1-0.135*shade),c.G*(1-0.052*shade),c.B*(1-0.07*shade))
+	local shade = if flower then 0 else math.clamp((9 - dist) * 0.2, 0, 1)
+	if math.abs(shade - patch.lastShade) > 0.002 then
+		patch.lastShade = shade
+		local c = patch.tint
+		patch.material.Color = if shade == 0
+			then c
+			else Color3.new(c.R * (1 - 0.135 * shade), c.G * (1 - 0.052 * shade), c.B * (1 - 0.07 * shade))
 	end
 end
 
@@ -127,11 +150,13 @@ local function place(self, kind, x, z)
 	if kind == "far" or kind == "strokes" then
 		-- Keep patches if the centre or any quadrant has grass.
 		local q = if kind == "strokes" then 10 else 4
-		if fastMapAt(field, mapData, x, z, 0) < 0.12
+		if
+			fastMapAt(field, mapData, x, z, 0) < 0.12
 			and fastMapAt(field, mapData, x - q, z - q, 0) < 0.12
 			and fastMapAt(field, mapData, x + q, z - q, 0) < 0.12
 			and fastMapAt(field, mapData, x - q, z + q, 0) < 0.12
-			and fastMapAt(field, mapData, x + q, z + q, 0) < 0.12 then
+			and fastMapAt(field, mapData, x + q, z + q, 0) < 0.12
+		then
 			return false
 		end
 	else
@@ -152,7 +177,7 @@ local function place(self, kind, x, z)
 
 	local flipped = (not flower) and (math.floor(random * 50) % 2 == 1)
 	local shade, _, slope = Terrain.light(field, x, z, self.course:wallX(z))
-	local tint = pigment(x,z,self.t,slope,shade,flower)
+	local tint = pigment(x, z, self.t, slope, shade, flower)
 
 	local isFar = kind == "far" or kind == "strokes"
 	local isMiddle = kind == "middle"
@@ -174,7 +199,7 @@ local function place(self, kind, x, z)
 			drop += 0.012 + scatter * 0.105
 		elseif flower then
 			local mass = fastMapAt(field, mapData, px, pz, flowerCh)
-			drop += (1 - math.max(Light.bloom(px, pz, mass), mass*0.68)) * 0.215 + math.max(0, scatter * 0.41)
+			drop += (1 - math.max(Light.bloom(px, pz, mass), mass * 0.68)) * 0.215 + math.max(0, scatter * 0.41)
 		elseif isMiddle then
 			drop -= 0.018
 		end
@@ -186,7 +211,7 @@ local function place(self, kind, x, z)
 		else
 			bones[i].Transform = CFrame.new(ax, ay, az)
 		end
-		if entry.sweep then entry.sweep[i].Transform=bones[i].Transform end
+		if entry.sweep then entry.sweep[i].Transform = bones[i].Transform end
 		axArr[i], ayArr[i], azArr[i] = ax, ay, az
 		if not isFar then
 			local ns = 0.72 * pz - px
@@ -197,13 +222,13 @@ local function place(self, kind, x, z)
 		end
 	end
 
-	entry.part.Color = tint
-	entry.slope,entry.shadow = slope,shade
+	entry.material.Color = tint
+	entry.slope, entry.shadow = slope, shade
 	-- The wind and the wheels push the stems toward -X. On an uphill
 	-- bank the tips need a little lift to keep the track above the soil.
-	local bank=(fastHeightAt(field,hData,x-1,z)-fastHeightAt(field,hData,x+1,z))*0.5
-	entry.press=0.052-math.clamp(bank,0,0.51)*0.205
-	entry.nextLight = self.t+math.abs(random)*0.36
+	local bank = (fastHeightAt(field, hData, x - 1, z) - fastHeightAt(field, hData, x + 1, z)) * 0.5
+	entry.press = 0.052 - math.clamp(bank, 0, 0.51) * 0.205
+	entry.nextLight = self.t + math.abs(random) * 0.36
 	entry.kind = kind
 	entry.pool = pool
 	entry.flipped = flipped
@@ -224,20 +249,21 @@ end
 -- Ease the canopy into the painted ground, one root at a time. A single
 -- fade for an entire 16 m square leaves a straight line across the grass.
 -- Do this only when the streaming window moves, at most once per 2 m.
-local function farRoots(patch,eyeX,eyeZ)
-	local xx,zz=patch.x-eyeX,patch.z-eyeZ
+local function farRoots(patch, eyeX, eyeZ)
+	local xx, zz = patch.x - eyeX, patch.z - eyeZ
 	local flipped = patch.flipped
 	local dir = if flipped then -1 else 1
-	for i=1,patch.boneCount do
-		local dx,dz=xx+dir*patch.bx[i],zz+dir*patch.bz[i]
-		local d=math.sqrt(dx*dx+dz*dz)
-		local fade=if patch.kind=="strokes" then math.clamp(math.max((d-103)/41,(57-d)/17),0,1)
-			else math.clamp(math.max((d-45)/15,(30-d)/10),0,1)
-		local y=patch.ay[i]-0.49*fade*fade*(3-2*fade)
+	for i = 1, patch.boneCount do
+		local dx, dz = xx + dir * patch.bx[i], zz + dir * patch.bz[i]
+		local d = math.sqrt(dx * dx + dz * dz)
+		local fade = if patch.kind == "strokes"
+			then math.clamp(math.max((d - 103) / 41, (57 - d) / 17), 0, 1)
+			else math.clamp(math.max((d - 45) / 15, (30 - d) / 10), 0, 1)
+		local y = patch.ay[i] - 0.49 * fade * fade * (3 - 2 * fade)
 		if flipped then
-			patch.bones[i].Transform=CFrame.new(patch.ax[i],y,patch.az[i],-1,0,0,0,1,0,0,0,-1)
+			patch.bones[i].Transform = CFrame.new(patch.ax[i], y, patch.az[i], -1, 0, 0, 0, 1, 0, 0, 0, -1)
 		else
-			patch.bones[i].Transform=CFrame.new(patch.ax[i],y,patch.az[i])
+			patch.bones[i].Transform = CFrame.new(patch.ax[i], y, patch.az[i])
 		end
 	end
 end
@@ -362,22 +388,22 @@ function Meadow:plan(view)
 	end
 
 	-- Cover the slopes beyond the last blade with crests and seed heads.
-	local actOuter,stOuter = active.strokes, stamps.strokes
-	local u0,v0 = math.floor(eyeX/40)*40+20,math.floor(eyeZ/40)*40+20
-	for j=-4,4 do
-		local z = v0 + j*40
+	local actOuter, stOuter = active.strokes, stamps.strokes
+	local u0, v0 = math.floor(eyeX / 40) * 40 + 20, math.floor(eyeZ / 40) * 40 + 20
+	for j = -4, 4 do
+		local z = v0 + j * 40
 		local dz = z - eyeZ
-		for i=-4,4 do
-			local x = u0 + i*40
+		for i = -4, 4 do
+			local x = u0 + i * 40
 			local dx = x - eyeX
-			local dist2 = dx*dx+dz*dz
-			if dist2<400 or dist2>25600 then continue end
-			if dx*dirX+dz*dirZ < math.sqrt(dist2)*cosCone-30 then continue end
-			local h=hash(x,z)
-			stOuter[h]=stamp
-			if actOuter[h]==nil then
-				nTodo+=1
-				todoKind[nTodo],todoHash[nTodo],todoX[nTodo],todoZ[nTodo]="strokes",h,x,z
+			local dist2 = dx * dx + dz * dz
+			if dist2 < 400 or dist2 > 25600 then continue end
+			if dx * dirX + dz * dirZ < math.sqrt(dist2) * cosCone - 30 then continue end
+			local h = hash(x, z)
+			stOuter[h] = stamp
+			if actOuter[h] == nil then
+				nTodo += 1
+				todoKind[nTodo], todoHash[nTodo], todoX[nTodo], todoZ[nTodo] = "strokes", h, x, z
 			end
 		end
 	end
@@ -392,7 +418,7 @@ function Meadow:plan(view)
 					local bones = patch.bones
 					for bi = 1, patch.boneCount do
 						bones[bi].Transform = CFrame.identity
-						if patch.sweep then patch.sweep[bi].Transform=CFrame.identity end
+						if patch.sweep then patch.sweep[bi].Transform = CFrame.identity end
 					end
 					local ai = patch.animIndex
 					if ai > 0 then
@@ -416,11 +442,11 @@ function Meadow:plan(view)
 		local kind = todoKind[i]
 		active[kind][todoHash[i]] = place(self, kind, todoX[i], todoZ[i])
 	end
-	for _,patch in actFar do
-		if patch then farRoots(patch,eyeX,eyeZ) end
+	for _, patch in actFar do
+		if patch then farRoots(patch, eyeX, eyeZ) end
 	end
-	for _,patch in actOuter do
-		if patch then farRoots(patch,eyeX,eyeZ) end
+	for _, patch in actOuter do
+		if patch then farRoots(patch, eyeX, eyeZ) end
 	end
 end
 
@@ -447,7 +473,7 @@ function Meadow:land(s, t, force)
 end
 
 function Meadow:update(view, rider, t)
-	self.t=t
+	self.t = t
 	self:plan(view)
 	local track = self.track
 	if rider.mode == "ground" and rider.speed > 1 then
@@ -487,11 +513,11 @@ function Meadow:update(view, rider, t)
 	if t < self.nextWind then return end
 	self.nextWind = t + 1 / 35
 	-- Distant, static geometry still catches wind-driven light.
-	for _,kind in {"far","strokes"} do
-		for _,patch in self.active[kind] do
-			if patch and t>=patch.nextLight then
-				paint(patch,t,100)
-				patch.nextLight=t+0.36
+	for _, kind in { "far", "strokes" } do
+		for _, patch in self.active[kind] do
+			if patch and t >= patch.nextLight then
+				paint(patch, t, 100)
+				patch.nextLight = t + 0.36
 			end
 		end
 	end
@@ -511,12 +537,14 @@ function Meadow:update(view, rider, t)
 		tanH = math.tan(math.rad(cam.FieldOfView * 0.5)) * (vp.X / math.max(1, vp.Y)) * 1.18
 	end
 
-	-- Studio doesn't expose the velocity buffer. A second set of bone
-	-- positions carries just the leading edge of each leaf and flower.
-	-- Stems stay rooted and strokes shorten next to the bicycle.
-	local blend=math.clamp((rider.speed-shutter.speedLo)/(shutter.speedHi-shutter.speedLo),0,1)
-	local exposure=shutter.shutter*blend*blend*(3-2*blend)
-	local velocity=Vector3.new(-rider.vx,-math.clamp(rider.vy,-8,8),-rider.vz)
+	-- Share the web shutter curve. Bend the leading and trailing edges
+	-- about the root so the whole patch stays put. Preserve the cut
+	-- made by the wheels and the edge of the rider's silhouette.
+	local blend = math.clamp((rider.speed - shutter.speedLo) / (shutter.speedHi - shutter.speedLo), 0, 1)
+	local open = shutter.enabled * blend * blend * (3 - 2 * blend)
+	local exposure = shutter.shutter * open
+	Exposure.update(open)
+	local velocity = Vector3.new(-rider.vx, -math.clamp(rider.vy, -8, 8), -rider.vz)
 	local tWave = t * 2.6
 	local tFlut = t * 5.1
 	local hasTrack = self.hasTrack
@@ -542,42 +570,59 @@ function Meadow:update(view, rider, t)
 		if d2 > 256 and not checkTrack and patch.parity ~= tickParity then continue end
 
 		local dist = math.sqrt(d2)
-		paint(patch,t,dist)
+		paint(patch, t, dist)
 
-		local fade = if isNear then math.clamp((dist - 9) * 0.25, 0, 1)
-			else math.clamp((dist - 22) * 0.1, 0, 1)
+		local fade = if isNear then math.clamp((dist - 9) * 0.25, 0, 1) else math.clamp((dist - 22) * 0.1, 0, 1)
 
 		local bones = patch.bones
 		local axArr, ayArr, azArr = patch.ax, patch.ay, patch.az
 		local phaseArr, noiseArr, fadeArr, keyArr = patch.phase, patch.noise, patch.fadeAmp, patch.rkey
 		local nBones = patch.boneCount
 		local sweep = patch.sweep
-		local proportion=if isNear then 0.32 elseif kind=="middle" then 0.22 else 0.19
-		local offset=velocity*(exposure*proportion*math.min(1,0.4+dist*0.09))
-		local bx,bz=patch.bx,patch.bz
-		local x0,z0=patch.x-rider.x,patch.z-rider.z
-		local sign=if patch.flipped then -1 else 1
-		for i=1,nBones do
-			local pushed=0
+		local proportion = if isNear then 1.19 elseif kind == "middle" then 0.83 else 0.4
+		local offset = velocity * (exposure * proportion * math.min(1, 0.4 + dist * 0.09))
+		local grass = isNear or kind == "middle"
+		local bx, bz = patch.bx, patch.bz
+		local x0, z0 = patch.x - rider.x, patch.z - rider.z
+		local sign = if patch.flipped then -1 else 1
+		for i = 1, nBones do
+			local pushed = 0
 			if checkTrack then
-				local ts=track[keyArr[i]]
-				if ts then pushed=math.clamp((ts-t)*0.75,0,1) end
+				local ts = track[keyArr[i]]
+				if ts then pushed = math.clamp((ts - t) * 0.75, 0, 1) end
 			end
-			local flutter=math.sin(tFlut+noiseArr[i])
-			local rz=0.13+0.11*math.sin(tWave+phaseArr[i])+0.048*flutter+pushed*0.65
-			local rx=0.075*flutter
-			local cx,sx=math.cos(rx),math.sin(rx)
-			local cz,sz=math.cos(rz),math.sin(rz)
-			local dy=-patch.press*pushed-fadeArr[i]*fade
-			local frame=CFrame.new(axArr[i],ayArr[i]+dy,azArr[i],
-				sign*cz,-sign*sz,0,
-				cx*sz,cx*cz,-sx,
-				sign*sx*sz,sign*sx*cz,sign*cx)
-			bones[i].Transform=frame
-			local x,z=x0+sign*bx[i],z0+sign*bz[i]
-			local distance=x*x+z*z
-			local k=math.clamp((distance-shutter.riderInner^2)/(shutter.riderOuter^2-shutter.riderInner^2),0,1)
-			sweep[i].Transform=frame+offset*k
+			local flutter = math.sin(tFlut + noiseArr[i])
+			local rz = 0.13 + 0.11 * math.sin(tWave + phaseArr[i]) + 0.048 * flutter + pushed * 0.65
+			local rx = 0.075 * flutter
+			local cx, sx = math.cos(rx), math.sin(rx)
+			local cz, sz = math.cos(rz), math.sin(rz)
+			local dy = -patch.press * pushed - fadeArr[i] * fade
+			local frame = CFrame.new(
+				axArr[i],
+				ayArr[i] + dy,
+				azArr[i],
+				sign * cz,
+				-sign * sz,
+				0,
+				cx * sz,
+				cx * cz,
+				-sx,
+				sign * sx * sz,
+				sign * sx * cz,
+				sign * cx
+			)
+
+			local x, z = x0 + sign * bx[i], z0 + sign * bz[i]
+			local distance = x * x + z * z
+			local k = math.clamp(
+				(distance - shutter.riderInner ^ 2) / (shutter.riderOuter ^ 2 - shutter.riderInner ^ 2),
+				0,
+				1
+			)
+			local stroke = offset * (0.5 * k)
+			local press = if grass then open * k else 0
+			bones[i].Transform = frame - stroke + Vector3.new(0, 0.033 * press, 0)
+			sweep[i].Transform = frame + stroke - Vector3.new(0, 0.131 * press, 0)
 		end
 	end
 end
