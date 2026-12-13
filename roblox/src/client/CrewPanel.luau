@@ -14,8 +14,10 @@ function CrewPanel.shortcut(hud,app)
 	local text=if n<2 then "My grid" elseif title then "Ride together" else "Riders  ·  "..n
 	local width=if title then 171 else 123
 	local x,y=if title then w-width-19 else (w-width)/2, hud.safe+3
-	if not title and app.run.mode=="park" and w<860 then y+=45 end
-	local b=UI.button(hud.root,text..extra,x,y,width,34,function() crew:toggle() end,UI.navy,UI.ivory,14,17)
+	local touch=hud.source=="touch"
+	if title and h>w then x,y=(w-width)/2,h-134 end
+	if not title and app.run.mode=="park" and w<860 then y+=if touch then 59 else 45 end
+	local b=UI.button(hud.root,text..extra,x,y,width,if touch then 45 else 34,function() crew:toggle() end,UI.navy,UI.ivory,14,17)
 	b.BackgroundTransparency=0.17
 	if title then return end
 	local label=UI.button(hud.root,"",math.floor((w-270)/2),math.max(y+46,h*0.29),270,52,

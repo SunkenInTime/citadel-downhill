@@ -113,7 +113,9 @@ function App:command(name,source,key)
 			self:start(Front.modes[self.selection],"yard")
 		end
 	elseif state=="guide" then
-		if name~="up" and name~="down" then self:setState(self.beforeGuide) end
+		if name=="up" or name=="down" then
+			self.hud.scrollGuide(if name=="up" then -1 else 1)
+		else self:setState(self.beforeGuide) end
 	elseif state=="map" then
 		self.panel:action(name,source,key)
 	elseif state=="results" then

@@ -48,9 +48,17 @@ function UI.screen()
 	return gui,canvas,scale
 end
 
-function UI.resize(canvas,scale,size)
+function UI.resize(canvas,scale,size,touch,ride)
 	local small = math.min(size.X,size.Y)
 	local k = math.clamp(math.min(math.max(size.X,size.Y)/1100,small/660),0.68,1.85)
+	-- Keep text and tap targets close to device points on a phone.
+	-- A ride needs room for both thumbs and the cue between them.
+	if touch then
+		local wide = size.X > size.Y*1.38
+		local minWidth = if ride then (if wide then 840 else 500) else 420
+		local minHeight = if ride then 470 else 420
+		k = math.max(k,math.min(size.X/minWidth,size.Y/minHeight,1))
+	end
 	scale.Scale = k
 	local w,h = math.ceil(size.X/k),math.ceil(size.Y/k)
 	canvas.Size = UDim2.fromOffset(w,h)
@@ -88,6 +96,18 @@ end
 
 function UI.frame(parent,x,y,w,h,fill,alpha,radius)
 	return widget("Frame",parent,x,y,w,h,fill,alpha,radius)
+end
+
+-- Use native inertia and drag cancellation. The content height stays
+-- fixed when a player selects a different course in a scrolled list.
+function UI.scroll(parent,x,y,w,h,contentHeight)
+	local pane = widget("ScrollingFrame",parent,x,y,w,h)
+	pane.ScrollingDirection = Enum.ScrollingDirection.Y
+	pane.CanvasSize = UDim2.fromOffset(0,math.ceil(contentHeight))
+	pane.ScrollBarThickness = 4
+	pane.ScrollBarImageColor3 = UI.dim
+	pane.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+	return pane
 end
 
 function UI.text(o,str,size,ink,bold,align)

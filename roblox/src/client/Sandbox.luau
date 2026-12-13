@@ -46,9 +46,9 @@ function Sandbox:apply()
 	self.app:start("park",page,self.choice)
 end
 
-function Sandbox:select(index)
+function Sandbox:select(index,hover)
 	self.choice = index
-	if self.highlight then self.highlight() end
+	if self.highlight then self.highlight(hover) end
 end
 
 local function move(old,choices,dir)
@@ -86,7 +86,7 @@ function Sandbox:action(name,source,key)
 		elseif self.page=="yard" then
 			self:select((self.choice+(if vertical then -dir*5 else dir))%#yard.defaults)
 		else
-			self:select((self.choice+(if vertical then dir else dir*10))%#runs.stations)
+			self:select((self.choice+(if vertical then dir else dir*self.rows))%#runs.stations)
 		end
 	end
 end
@@ -94,59 +94,96 @@ end
 function Sandbox:map(hud)
 	local app,r = self.app,self.app.run
 	local grid = self.page=="yard"
+	local touch = hud.source=="touch"
 	local w,h = hud.w,hud.h
-	local width = math.min(865,w-32)
-	local height = math.min(648,h-hud.safe-16)
-	local compact = height<522 or width<690
+	local height = math.min(662,h-hud.safe-12)
+	local side = height<530 and w>=766
+	local width = math.min(if side then 982 else 865,w-22)
+	local narrow = width<655
 	local x,y = (w-width)/2,math.max(hud.safe,(h-height)/2)
 	UI.frame(hud.root,0,0,w,h,UI.ink,0.69)
 	local panel = UI.panel(hud.root,x,y,width,height)
-	UI.icon(panel,"cube",20,16,27)
-	UI.label(panel,"Sandbox",56,8,width-105,44,23,UI.ink,true,"left")
-	local close = UI.button(panel,"",width-58,5,52,48,function() app:resume() end)
-	UI.icon(close,"close",16,14,20,UI.ink)
-	local tabs = {{"yard","Practice grid",114},{"park","Downhill courses",158},{"edit","Edit spot",98}}
-	local dx = 18
-	for _, tab in tabs do
+	local bar = if side then math.min(width*0.24,218) else width
+	local pad = if narrow or side then 11 else 18
+	local target = if touch then 44 else 38
+	UI.icon(panel,"cube",pad+2,15,25)
+	UI.label(panel,"Sandbox",pad+36,6,bar-pad-81,44,if side then 18 else 22,UI.ink,true,"left")
+	local close = UI.button(panel,"",bar-48,4,44,48,function() app:resume() end)
+	UI.icon(close,"close",12,14,20,UI.ink)
+	local tabs = {{"yard","Practice grid",118},{"park","Downhill courses",158},{"edit","Edit spot",98}}
+	local dx,dy = pad,53
+	for _,tab in tabs do
 		local current = self.page==tab[1]
-		UI.button(panel,tab[2],dx,51,tab[3],34,function()
+		local span = if side then bar-pad*2 elseif narrow then (bar-pad*2-8)*tab[3]/374 else tab[3]
+		UI.button(panel,tab[2],dx,dy,span,target,function()
 			self:open(tab[1],if grid and tab[1]=="edit" then self.choice else nil)
 		end,if current then UI.blue else nil,if current then UI.white else UI.ink,14)
-		dx+=tab[3]+6
+		if side then dy+=target+2 else dx+=span+4 end
 	end
-	local hint = if grid then "Pick a spot to ride or edit. Ride ↑ to reach the next one." else "30 downhill courses   ·   410 m each"
-	local caption = UI.label(panel,hint,19,88,width-36,31,if compact then 13 else 14,UI.dim,false,"left")
-	local cols,rows = if grid then 5 else 3,if grid then 6 else 10
-	local gap = if compact then 3 else 5
-	local top = 122
-	local cw = (width-36-(cols-1)*gap)/cols
-	local ch = (height-top-76-(rows-1)*gap)/rows
+	local hint = if grid then (if touch then "Pick a spot, then ride or edit it." else "Pick a spot to ride or edit. Ride ↑ to reach the next one.") else ""
+	local captionY = if side then dy+2 else dy+target+3
+	local captionH = if side then height-captionY-2*target-21 elseif narrow then 51 else 34
+	local caption = UI.label(panel,hint,pad+2,captionY,bar-2*pad-4,math.max(1,captionH),14,UI.dim,false,"left")
+	caption.TextWrapped=true
+	caption.Visible=captionH>=36 or (not side and not narrow)
+	if side then
+		caption.TextScaled=true
+		Instance.new("UITextSizeConstraint",caption).MaxTextSize=14
+		UI.frame(panel,bar,14,1,height-28,UI.edge)
+	end
+
+	-- The grid matches the physical yard, with the start at the bottom.
+	-- Courses scroll independently so each row stays an easy tap.
+	local cols = if grid then 5 elseif narrow then 2 else 3
+	local rows = 30/cols
+	self.rows=rows
+	local gap = if side or narrow then 4 else 6
+	local top = if side then 10 else captionY+captionH+3
+	local left = if side then bar+9 else pad
+	local span = width-left-pad
+	local listHeight = height-top-(if side then 10 else target+27)
+	local ch = math.max(if touch then 44 else 32,(listHeight-4-(rows-1)*gap)/rows)
+	local fullHeight = math.ceil(rows*(ch+gap)-gap+4)
+	local scroll = fullHeight>listHeight+1
+	local list = UI.scroll(panel,left,top,span,listHeight,fullHeight)
+	local cw = (span-4-(if scroll then 7 else 0)-(cols-1)*gap)/cols
 	local tiles = {}
 	for i = 0,29 do
-		local row = if grid then 5-math.floor(i/5) else i%10
-		local col = if grid then i%5 else math.floor(i/10)
-		local px,py = 18+col*(cw+gap),top+row*(ch+gap)
+		local row = if grid then 5-math.floor(i/5) else i%rows
+		local col = if grid then i%5 else math.floor(i/rows)
+		local px,py = 2+col*(cw+gap),2+row*(ch+gap)
 		local piece = r.layout[i+1].piece
 		local name = if grid then yard.pieces[piece] else runs.stations[i+1].name
-		local btn = UI.button(panel,"",px,py,cw,ch,function() self.choice=i;self:apply() end,UI.white)
+		local btn = UI.button(list,"",px,py,cw,ch,function()
+			local chosen=self.choice==i
+			self:select(i)
+			if chosen or app.controls.source~="touch" then self:apply() end
+		end,UI.white)
 		local edge = UI.stroke(btn,UI.edge)
 		local icon,title
 		if grid then
-			local size = math.clamp(ch*0.45,13,28)
-			icon=UI.icon(btn,piece,(cw-size)/2,ch*0.11,size)
-			title=UI.label(btn,name,2,ch*0.51,cw-4,ch*0.44,math.clamp(cw/10,11,14),UI.ink,true)
+			local size = math.clamp(ch*0.4,15,28)
+			icon=UI.icon(btn,piece,(cw-size)/2,ch*0.09,size)
+			title=UI.label(btn,name,2,ch*0.50,cw-4,ch*0.47,14,UI.ink,true)
 		else
-			icon=UI.label(btn,string.format("%02d",i+1),3,0,32,ch,12,UI.blue,true)
-			title=UI.label(btn,name..(if r.best[i] then "  ✓" else ""),36,0,cw-39,ch,if compact then 12 else 14,UI.ink,true,"left")
+			icon=UI.label(btn,string.format("%02d",i+1),2,0,29,ch,12,UI.blue,true)
+			title=UI.label(btn,name..(if r.best[i] then "  ✓" else ""),32,0,cw-36,ch,14,UI.ink,true,"left")
 		end
-		if compact then title.TextScaled=true;local size=Instance.new("UITextSizeConstraint",title);size.MaxTextSize=13 end
-		btn.MouseEnter:Connect(function() if app.controls.source=="key" then self:select(i) end end)
-		table.insert(tiles,{button=btn,border=edge,title=title,icon=icon,name=name})
+		if cw<143 or ch<44 then
+			title.TextScaled=true
+			Instance.new("UITextSizeConstraint",title).MaxTextSize=if grid and narrow then 12 else 14
+		end
+		btn.MouseEnter:Connect(function() if app.controls.source=="key" then self:select(i,true) end end)
+		table.insert(tiles,{button=btn,border=edge,title=title,icon=icon,name=name,top=py})
 	end
-	UI.frame(panel,18,height-62,width-36,1,UI.edge)
-	UI.button(panel,"Exit sandbox",16,height-52,130,39,function() app:start("title") end,nil,UI.ink,14)
-	local ride = UI.button(panel,"",width-255,height-52,236,39,function() self:apply() end,UI.blue,UI.white,14)
-	self.highlight = function()
+	if not side then UI.frame(panel,pad,height-target-20,width-2*pad,1,UI.edge) end
+	UI.button(panel,"Exit sandbox",pad,height-target-10,if side then bar-2*pad else 130,target,function() app:start("title") end,nil,UI.ink,14)
+	local rideWidth=if side then bar-2*pad else math.min(236,width-2*pad-134)
+	local ride = UI.button(panel,"",bar-pad-rideWidth,height-target-10-(if side then target+3 else 0),rideWidth,target,function() self:apply() end,UI.blue,UI.white,14)
+	local rideLimit=Instance.new("UITextSizeConstraint",ride)
+	ride.TextScaled=true
+	rideLimit.MaxTextSize=14
+	self.highlight = function(hover)
 		for j,tile in tiles do
 			local on = self.choice==j-1
 			tile.button.BackgroundColor3 = if on then UI.blue else UI.white
@@ -157,6 +194,11 @@ function Sandbox:map(hud)
 			if on then
 				ride.Text = "Ride "..tile.name
 				if not grid then caption.Text=runs.stations[j].hint end
+				if scroll and not hover then
+					local scale = hud.scale.Scale
+					local offset = math.clamp(list.CanvasPosition.Y/scale,tile.top+ch+2-listHeight,tile.top-2)
+					list.CanvasPosition=Vector2.new(0,offset*scale)
+				end
 			end
 		end
 	end
@@ -191,48 +233,64 @@ function Sandbox:editor(hud)
 	self.highlight = nil
 	local app = self.app
 	local w,h = hud.w,hud.h
-	local below = w<720
-	local width,height = math.min(w-28,402),math.min(if below then math.min(h*0.59,500) else 530,h-hud.safe-16)
-	local x = if below then (w-width)/2 else 22
-	local y = if below then h-height-16 else math.max(hud.safe,(h-height)/2)
+	local below = w<700
+	local width = math.min(if below then w-22 else w*0.51,416)
+	local height = math.min(if below then math.min(h*0.61,508) else 530,h-hud.safe-14)
+	local short = height<460
+	local side = short and not below
+	local x = if below then (w-width)/2 else 16
+	local y = if below then h-height-14 else math.max(hud.safe,(h-height)/2)
 	UI.frame(hud.root,0,0,w,h,UI.paper)
 	local left = if below then 0 else x+width-14
-	self.bench = Workbench.new(hud.root,left,0,w-left,if below then y+3 else h)
+	local previewH = if below then y+3 elseif side then h-108 else h
+	self.bench = Workbench.new(hud.root,left,0,w-left,previewH)
 	local p = UI.panel(hud.root,x,y,width,height)
-	UI.icon(p,"edit",18,18,24)
-	UI.label(p,string.format("Edit spot %02d",self.choice+1),52,10,width-100,40,22,UI.ink,true,"left")
+	UI.icon(p,"edit",17,17,22)
+	UI.label(p,string.format("Edit spot %02d",self.choice+1),49,7,width-100,40,20,UI.ink,true,"left")
 	local cancel = function() app:resume() end
-	local close = UI.button(p,"",width-56,7,49,46,cancel)
-	UI.icon(close,"close",15,13,20,UI.ink)
-	self.note=UI.label(p,"Tracing your ride…",20,51,width-40,26,13,Color3.fromHex("AF3A26"),false,"left")
-	self.entries={}
-	local step = (height-198)/6
-	for i=1,6 do
-		local row = UI.frame(p,18,86+(i-1)*step,width-36,step)
-		local name = UI.label(row,"",0,0,136,step,14,UI.ink,true,"left")
-		local box = UI.frame(row,137,3,width-173,step-6,UI.white,0,6)
-		local edge = UI.stroke(box,UI.edge)
-		local value = UI.label(box,"",29,0,width-231,step-6,14,UI.ink,true)
-		value.TextScaled=true
-		local limit=Instance.new("UITextSizeConstraint",value)
-		limit.MaxTextSize=14
-		for _,dir in {-1,1} do
-			UI.button(box,if dir<0 then "‹" else "›",if dir<0 then 0 else width-207,0,34,step-6,function()
-				self.row=i;self:adjust(dir)
-			end,nil,UI.blue,24)
-		end
-		UI.button(box,"",35,0,width-243,step-6,function() self.row=i;self:adjust(1) end)
-		self.entries[i] = {row=row,name=name,value=value,border=edge,box=box}
-	end
-	UI.button(p,"Restore this spot",13,height-109,142,40,function()
+	local close = UI.button(p,"",width-53,4,48,46,cancel)
+	UI.icon(close,"close",14,13,20,UI.ink)
+	local restore = function()
 		self.draft=yard:defaultPlot(self.choice)
 		self.draft.solo,self.draft.speed=false,0
 		self.row=1
 		self:paintEditor(true)
-	end,nil,UI.blue,14)
-	UI.frame(p,17,height-64,width-34,1,UI.edge)
-	UI.button(p,"Cancel",16,height-53,75,40,cancel,nil,UI.ink,15)
-	UI.button(p,"Apply & ride",width-161,height-53,142,40,function() self:apply() end,UI.blue,UI.white,15)
+	end
+	UI.button(p,"Restore",width-141,6,81,44,restore,nil,UI.blue,14)
+	local bottom = if side then UI.frame(hud.root,x+width+8,h-108,w-x-width-16,108,UI.paper) else p
+	local footerW = if side then w-x-width-16 else width
+	local footerH = if side then 108 else height
+	local noteTop = if side then 2 else 50
+	self.note=UI.label(bottom,"Tracing your ride…",16,noteTop,footerW-32,if side then 41 else 30,13,Color3.fromHex("AF3A26"),false,if side then nil else "left")
+	self.note.TextWrapped=true
+	self.entries={}
+	local top = if side then 54 else 84
+	local step = (height-top-(if side then 12 else 70))/6
+	local fieldWidth=math.min(129,math.floor(width*0.32))
+	local boxWidth=width-fieldWidth-32
+	local arrow=if hud.source=="touch" then 51 else 36
+	for i=1,6 do
+		local row = UI.frame(p,16,top+(i-1)*step,width-32,step)
+		local name = UI.label(row,"",0,0,fieldWidth-6,step,14,UI.ink,true,"left")
+		name.TextWrapped=true
+		local box = UI.frame(row,fieldWidth,3,boxWidth,step-6,UI.white,0,6)
+		local edge = UI.stroke(box,UI.edge)
+		local value = UI.label(box,"",34,0,boxWidth-68,step-6,14,UI.ink,true)
+		value.TextScaled=true
+		Instance.new("UITextSizeConstraint",value).MaxTextSize=14
+		-- Give each arrow the full height of the row, including the gutter.
+		for _,dir in {-1,1} do
+			local hit=UI.button(box,"",if dir<0 then 0 else boxWidth-arrow,-3,arrow,step,function()
+				self.row=i;self:adjust(dir)
+			end)
+			UI.label(hit,if dir<0 then "‹" else "›",if dir<0 then 0 else arrow-34,0,34,step,24,UI.blue,true)
+		end
+		UI.button(box,"",arrow,-3,boxWidth-2*arrow,step,function() self.row=i;self:adjust(1) end)
+		self.entries[i] = {row=row,name=name,value=value,border=edge,box=box}
+	end
+	UI.frame(bottom,17,footerH-62,footerW-34,1,UI.edge)
+	UI.button(bottom,"Cancel",16,footerH-54,79,44,cancel,nil,UI.ink,15)
+	UI.button(bottom,"Apply & ride",footerW-162,footerH-54,146,44,function() self:apply() end,UI.blue,UI.white,15)
 	self:paintEditor(true)
 end
 

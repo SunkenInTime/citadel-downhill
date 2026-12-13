@@ -22,7 +22,7 @@ function InputDisplay.mobile(hud,app)
 	local knob = ring(field,radius,radius,radius*0.48,0.35)
 	knob.BackgroundColor3 = UI.white
 	for _,entry in {{"PEDAL",-1},{"BRAKE",1}} do
-		UI.softText(UI.label(field,entry[1],0,radius+(radius+12)*entry[2]-10,2*radius,20,10,UI.white,true))
+		UI.softText(UI.label(field,entry[1],0,radius+(radius+12)*entry[2]-10,2*radius,20,12,UI.white,true))
 	end
 	local thumb,center
 	local function position(input)
@@ -58,7 +58,7 @@ function InputDisplay.mobile(hud,app)
 	} do
 		local o = ring(root,w-v[3]*factor,h-v[4]*factor,v[5]*factor,0.5)
 		o.Active = true
-		UI.softText(UI.label(o,v[2],0,0,2*v[5]*factor,2*v[5]*factor,12,UI.white,true))
+		UI.softText(UI.label(o,v[2],0,0,2*v[5]*factor,2*v[5]*factor,14,UI.white,true))
 		o.InputBegan:Connect(function(input)
 			if input.UserInputType==Enum.UserInputType.Touch then controls:down(input,v[1],"touch") end
 		end)

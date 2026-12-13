@@ -27,7 +27,17 @@ function Front.title(hud,app)
 	local w,h = hud.w,hud.h
 	local root = hud.root
 	local portrait = w<h
-	UI.image(root,"Wash",0,0,w,h)
+	if portrait then
+		local tint=UI.frame(root,0,0,w,h,Color3.fromHex("102654"))
+		local gradient=Instance.new("UIGradient",tint)
+		gradient.Transparency=NumberSequence.new({
+			NumberSequenceKeypoint.new(0,0.29), NumberSequenceKeypoint.new(0.56,0.46),
+			NumberSequenceKeypoint.new(0.80,0.93),NumberSequenceKeypoint.new(1,0.53),
+		})
+		gradient.Rotation=90
+	else
+		UI.image(root,"Wash",0,0,w,h)
+	end
 	local width = if portrait then math.min(w*0.79,h*0.36) else math.min(w*0.281,h*0.55,540)
 	local height = width*224/520
 	local x = if portrait then (w-width)/2 else w*0.054
@@ -35,7 +45,8 @@ function Front.title(hud,app)
 	UI.image(root,"Logo",x,y,width,height)
 	local step = math.clamp(h*0.061,38,61)
 	local listY = y+height+math.clamp(h*0.052,22,65)
-	local size = math.clamp(width*0.048,15,23)
+	if hud.source=="touch" then step=math.max(step,math.min(49,(h-listY-55)/4)) end
+	local size = math.clamp(width*0.048,if hud.source=="touch" then 16 else 15,23)
 	local selected,labels = {},{}
 	local function illuminate()
 		for i,bg in selected do
@@ -93,7 +104,7 @@ local rows = {
 	{"K  /  RMB","Y","Spin","Spin left or right. Pull back or push forward to flip."},
 	{"R  /  C","View  /  L3","Retry / View","Retry your run or switch the camera."},
 	{"M  /  B  /  T","↑  /  RB  /  ↓","Grid / Edit / ½","Sandbox grid, spot editor and half speed."},
-	{"P  /  H","←  /  R3","Menu","Return to the title or hide the display."},
+	{"P  /  H","←  /  R3","×","Return to the title or hide the display."},
 }
 
 function Front.guide(hud,app)
@@ -104,18 +115,29 @@ function Front.guide(hud,app)
 	local y = math.max(hud.safe,(h-height)/2)
 	local p = UI.panel(hud.root,(w-width)/2,y,width,height)
 	UI.label(p,"Riding controls",23,10,width-88,46,24,UI.ink,true,"left")
-	local step = (height-111)/#rows
+	local n = width<556
+	local column = if n then 109 else 138
+	local room = height-118
+	local step = math.max(room/#rows,if n then 59 else 41)
+	local list = UI.scroll(p,14,54,width-28,room,#rows*step)
+	hud.scrollGuide = function(dir)
+		local maxY = math.max(0,list.AbsoluteCanvasSize.Y-list.AbsoluteWindowSize.Y)
+		local shift = dir*step*hud.scale.Scale*3
+		list.CanvasPosition=Vector2.new(0,math.clamp(list.CanvasPosition.Y+shift,0,maxY))
+	end
 	for i,row in rows do
-		local top = 54+(i-1)*step
-		UI.frame(p,22,top,width-44,1,UI.edge)
-		UI.label(p,row[source],22,top,112,step,14,UI.blue,true,"left")
-		local hint = UI.label(p,row[4],140,top,width-158,step,14,UI.ink,false,"left")
+		local top = (i-1)*step
+		UI.frame(list,4,top,width-45,1,UI.edge)
+		local key = UI.label(list,row[source],6,top,column-24,step,14,UI.blue,true,"left")
+		key.TextWrapped=true
+		local description = if i==#rows and source==3 then "Leave a ride and return to the title." else row[4]
+		local hint = UI.label(list,description,column-12,top,width-column-29,step,14,UI.ink,false,"left")
 		hint.TextWrapped=true
 	end
 	local muted=app.audio.engine.muted
-	UI.button(p,(if source==1 then "N    " else "")..(if muted then "Sound off" else "Sound on"),22,height-48,132,35,
+	UI.button(p,(if source==1 then "N    " else "")..(if muted then "Sound off" else "Sound on"),20,height-55,132,44,
 		function() app:command("mute","pointer") end,UI.pale,UI.ink)
-	UI.button(p,"Back",width-116,height-48,94,35,function() app:command("back","pointer") end,UI.blue,UI.white)
+	UI.button(p,"Back",width-114,height-55,94,44,function() app:command("back","pointer") end,UI.blue,UI.white)
 end
 
 function Front.results(hud,app)

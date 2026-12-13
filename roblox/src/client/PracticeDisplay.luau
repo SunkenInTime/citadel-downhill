@@ -78,33 +78,40 @@ end
 
 local function toolbar(hud,app)
 	local run,w,h = app.run,hud.w,hud.h
-	local compact = w<735
+	local touch = hud.source=="touch"
+	local compact = w<(if touch then 830 else 735)
+	local side = if touch then 52 else 39
+	local height = side-6
+	local glyph = if touch then 21 else 17
 	local y = math.max(12,hud.safe)
 	local function group(items,right)
 		local width = 6
-		for _,v in items do width+=v[4] end
+		for _,v in items do
+			v[4]=math.max(v[4],if touch then side else 0)
+			width+=v[4]
+		end
 		local x = if right then w-17-width else 17
-		local bar = UI.frame(hud.root,x,y,width,39,UI.white,0.025,8)
+		local bar = UI.frame(hud.root,x,y,width,side,UI.white,0.025,8)
 		UI.stroke(bar,UI.ink,0.87)
 		local px=3
 		for _,v in items do
 			local selected=v[5]==true
 			local ink = if selected then UI.white else UI.ink
-			local button = UI.button(bar,"",px,3,v[4],33,function()
+			local button = UI.button(bar,"",px,3,v[4],height,function()
 				app:command(v[1],"pointer")
 			end,if selected then UI.blue else UI.white)
-			if v[2] then UI.icon(button,v[2],(if v[3]=="" then (v[4]-17)/2 else 8),8,17,ink) end
-			local space=if v[2] then 25 else 0
-			UI.label(button,v[3],space,0,v[4]-space,33,13,ink,true)
+			if v[2] then UI.icon(button,v[2],(if v[3]=="" then (v[4]-glyph)/2 else 7),(height-glyph)*0.5,glyph,ink) end
+			local space=if v[2] then glyph+8 else 0
+			UI.label(button,v[3],space,0,v[4]-space,height,if touch then 14 else 13,ink,true)
 			px += v[4]
 		end
 	end
 	group(if compact then {{"grid","map","",39},{"edit","edit","",39},{"lines","lines","",39}} else
 		{{"grid","map","Grid",69},{"edit","edit","Edit",64},{"lines","lines","Downhill",98}})
-	group(if compact then {{"camera","camera","",39,run.side},{"slow",nil,"½",39,run.slow},{"restart","retry","",39},{"pause","close","",39}} else
+	group(if compact then {{"camera","camera","",39,run.side},{"slow",nil,"½",39,run.slow},{"restart","retry","",39},{"guide",nil,"?",39},{"pause","close","",39}} else
 		{{"camera","camera",if run.side then "Follow" else "Side view",105,run.side},{"slow",nil,"½ speed",78,run.slow},
 		 {"restart","retry","Retry",76},{"guide",nil,"?",33},{"pause","close","",37}},true)
-	return y+49
+	return y+side+8
 end
 
 function PracticeDisplay.new(hud,app)
@@ -119,18 +126,21 @@ function PracticeDisplay.new(hud,app)
 	local speed = UI.label(hud.root,"",x,y,108,46,if left then 25 else 39,UI.ink,true,"left")
 	local unit = UI.label(hud.root,"km/h",x,y+6,62,40,14,UI.ink,false,"left")
 	local readout = UI.label(hud.root,"",x,y+41,242,20,13,UI.ink,true,"left")
-	local top = if touch and w<818 then h-258 else h-20
-	local width = math.min(w-40,if touch then math.max(272,math.min(w-460,430)) else 413)
+	local top = if touch and w<818 and h>=640 then h-226 else h-20
+	local headingSize=if touch then 13 else 11
+	local hintSize=if touch then 17 else 15
+	local goalSize=if touch then 15 else 13
+	local width = math.min(w-40,if touch then (if h>=640 and w<818 then 368 else math.clamp(w-460,272,430)) else 413)
 	local plate = UI.frame(hud.root,0,0,width,75,UI.navy,0.02,7)
 	UI.stroke(plate,UI.white,0.86)
-	local title = UI.label(plate,"",5,6,width-10,19,11,Color3.fromHex("A5CAEF"),true)
+	local title = UI.label(plate,"",5,6,width-10,19,headingSize,Color3.fromHex("A5CAEF"),true)
 	local key = UI.frame(plate,0,30,28,23,UI.gold,0,4)
 	local cap = UI.label(key,"",0,0,28,23,13,UI.navy,true)
-	local action = UI.label(plate,"",0,27,width,28,15,UI.white,true)
-	local goal = UI.label(plate,"",12,53,width-24,28,13,UI.edge,true)
+	local action = UI.label(plate,"",0,27,width,28,hintSize,UI.white,true)
+	local goal = UI.label(plate,"",12,53,width-24,28,goalSize,UI.edge,true)
 	goal.TextWrapped=true
 	action.TextScaled=true
-	Instance.new("UITextSizeConstraint",action).MaxTextSize=15
+	Instance.new("UITextSizeConstraint",action).MaxTextSize=hintSize
 	local previous = ""
 	local progress
 	if not grid then
@@ -153,9 +163,9 @@ function PracticeDisplay.new(hud,app)
 		if content~=previous then
 			previous=content
 			local kb = if button=="" then 0 else math.max(27,measure(button,13)+13)
-			local room = math.min(width-32,measure(hint,15)+kb+(if kb>0 then 10 else 0))
-			local box = math.min(width,math.max(204,room+32,measure(taskText,13)+34,measure(title.Text,11)+34))
-			local tall = if taskText=="" then 64 elseif measure(taskText,13)>box-24 then 99 else 87
+			local room = math.min(width-32,measure(hint,hintSize)+kb+(if kb>0 then 10 else 0))
+			local box = math.min(width,math.max(204,room+32,measure(taskText,goalSize)+34,measure(title.Text,headingSize)+34))
+			local tall = if taskText=="" then 64 elseif measure(taskText,goalSize)>box-24 then (if touch then 106 else 99) else 87
 			plate.Position=UDim2.fromOffset((w-box)/2,top-tall)
 			plate.Size=UDim2.fromOffset(box,tall)
 			title.Size=UDim2.fromOffset(box,20)

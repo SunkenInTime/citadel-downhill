@@ -22,9 +22,9 @@ local function descent(hud,app)
 	if touch then
 		for i,cmd in {"pause","camera","restart"} do
 			local key = if cmd=="camera" then "camera" elseif cmd=="restart" then "retry" else "close"
-			local b = UI.button(hud.root,"",w-57*i,13,45,41,function() app:command(cmd,"pointer") end,UI.navy)
+			local b = UI.button(hud.root,"",w-62*i,9,51,51,function() app:command(cmd,"pointer") end,UI.navy)
 			b.BackgroundTransparency=0.31
-			UI.icon(b,key,12,10,21,UI.white)
+			UI.icon(b,key,14,14,23,UI.white)
 		end
 	end
 	local prompt=UI.softText(UI.label(hud.root,"",w*0.5-155,h-70,310,19,15,UI.white,true))
@@ -102,7 +102,7 @@ local function ride(hud,app)
 	end
 	local controls = if touch then InputDisplay.mobile(hud,app) else InputDisplay.desktop(hud,app)
 	local status = if practice then PracticeDisplay.new(hud,app) else descent(hud,app)
-	local bottom = if practice then (if touch and w<818 then 377 else 121) elseif touch then 207 else 115
+	local bottom = if practice then (if touch and w<818 and h>=640 then 345 else 130) elseif touch then 207 else 115
 	local chips = UI.frame(hud.root,w/2-158,h-bottom,316,36,if practice then UI.navy else nil,0.18,18)
 	local text = UI.label(chips,"",if practice then 11 else -30,1,if practice then 294 else 376,32,16,UI.white,true)
 	if not practice then UI.softText(text) end
@@ -161,9 +161,13 @@ function HUD:render(app)
 	for _,connection in self.bindings do connection:Disconnect() end
 	table.clear(self.bindings)
 	if self.root then self.root:Destroy() end
-	self.w,self.h,self.safe=UI.resize(self.canvas,self.scale,self.size)
+	-- Rebuilding detaches touch movement and release handlers, for
+	-- example when the camera changes with the left thumb still down.
+	app.controls.touch=Vector2.zero
+	if self.source=="touch" then app.hide=false end
+	self.w,self.h,self.safe=UI.resize(self.canvas,self.scale,self.size,self.source=="touch",app.state=="ride")
 	self.root=UI.frame(self.canvas,0,0,self.w,self.h)
-	self.refresh,self.select,self.progress = nil,nil,nil
+	self.refresh,self.select,self.progress,self.scrollGuide = nil,nil,nil,nil
 	if app.state=="ride" then
 		self.refresh=ride(self,app)
 		self.root.Visible=not app.hide
