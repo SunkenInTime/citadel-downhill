@@ -62,6 +62,10 @@ function Rider.new(parent, remote, ghost)
 	local model = Instance.new("Model")
 	model.Name = if ghost then "Best run" else "Rider"
 	local parts = Mesh.place("rider", model, CFrame.identity)
+	local mounts = {}
+	for i, part in parts do
+		mounts[i] = part.CFrame
+	end
 	local joints, rig = {}, {}
 	for name, offset in bind do
 		joints[name] = {}
@@ -83,6 +87,7 @@ function Rider.new(parent, remote, ghost)
 		opacity = if ghost then 0.45 else 1,
 		alpha = 0,
 		parts = parts,
+		mounts = mounts,
 		cape = cape,
 		joints = joints,
 		rig = rig,
@@ -524,10 +529,16 @@ function Rider:update(s, elapsed, reset)
 		sat(shoulder / 0.55) * groundK
 	)
 
-	-- Apply world motion in bone space so skinning and the dynamic cloth
-	-- use the same pose even on a frame that streams new terrain.
+	-- When another rider appears the renderer can use the bind bounds
+	-- for a frame. Keep both MeshParts at the bike, including at rest.
+	-- Only the pose and rotation belong in the bone transforms.
+	local offset = here * Units.studs
+	for i, part in self.parts do
+		part.CFrame = self.mounts[i] + offset
+	end
+	local tilt = root - here
 	for name, deformation in rig do
-		local delta = Units.frame(CFrame.new(-bind[name]) * root * deformation * CFrame.new(bind[name]))
+		local delta = Units.frame(CFrame.new(-bind[name]) * tilt * deformation * CFrame.new(bind[name]))
 		for _, joint in self.joints[name] do
 			joint.Transform = delta
 		end

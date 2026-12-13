@@ -72,15 +72,23 @@ local function trial()
 	assert(run.s.runTime==0,"Bike moved before the signal")
 	-- Keep the guest just behind the host. Both clients must see the
 	-- other bike leave the edited four-metre ramp, not just spawn.
+	local studs=require(script.Units).studs
+	local function checkBounds(bike)
+		for _,part in bike.parts do
+			assert((part.Position/studs-bike.root.Position).Magnitude<2,"Rider mesh off the course")
+		end
+	end
 	local furthest,viewed,peak,names=0,0,0,0
 	local untilTime=start+8
 	repeat
 		local now=workspace:GetServerTimeNow()
 		if first or now-start>1.2 then app.controls.held.up=1 end
 		if now<start and run.s.runTime>0 then error("False start") end
+		checkBounds(app.scene.rider)
 		for _,slot in crew.rivals.pool do
 			if slot.bike.model.Parent and slot.current then
-				assert((slot.anchor.WorldPosition/require(script.Units).studs-slot.bike.root.Position).Magnitude<0.03,"Rider label detached")
+				checkBounds(slot.bike)
+				assert((slot.anchor.WorldPosition/studs-slot.bike.root.Position).Magnitude<0.03,"Rider label detached")
 				assert(slot.label.Text==slot.current.player.DisplayName,"Rider name mismatch")
 				if slot.tag.Enabled then names+=1 end
 				peak=math.max(peak,slot.bike.root.Position.Y)

@@ -22,8 +22,8 @@ local function makeBike()
 	local name = Instance.new("BillboardGui")
 	name.StudsOffsetWorldSpace = nameOffset
 	name.Enabled = false
-	-- The skin moves in bone space. Its MeshPart stays at the origin,
-	-- so its centre is not a useful anchor for a player's name.
+	-- A chunk's centre is offset from the bike. Anchor the label at
+	-- the animated root so riders on banks keep their names overhead.
 	local anchor = Instance.new("Attachment")
 	anchor.Name = "Nameplate"
 	anchor.Parent = bike.parts[1]

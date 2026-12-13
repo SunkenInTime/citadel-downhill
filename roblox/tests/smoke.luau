@@ -26,6 +26,7 @@ local function ridingPose()
 	local cape=b.cape
 	local s=require(engine.sim.RiderState):emptySnapshot()
 	local mesh=require(script.Mesh)
+	local studs=require(script.Units).studs
 	local function bind(name) return Vector3.new(unpack(mesh.nodes[name].offset)) end
 	local hand=bind("ForearmL")+Vector3.new(.00439379,-.08236206,-.2655265)
 	local grip=bind("ForkGroup")+Vector3.new(-.277,.153,-.078)
@@ -40,6 +41,17 @@ local function ridingPose()
 		cape.clock=t
 		b:update(s,dt,i==1)
 		local rig,c=b.rig,cape.cloth
+		-- A remote bike joining the scene must not evict the local
+		-- rider for a frame. Check the actual mesh bounds and bones
+		-- together, including when a frame spans a couple of metres.
+		for _,part in b.parts do
+			assert((part.Position/studs-b.root.Position).Magnitude<2,"Bike outside its mesh bounds")
+			for _,name in {"Head","ForearmL","BootL","FrontWheel","RearWheel"} do
+				local expected=b.root*rig[name]*bind(name)
+				local actual=part[name].TransformedWorldCFrame.Position/studs
+				assert((actual-expected).Magnitude<0.001,"Rider mesh separated at "..name)
+			end
+		end
 		fingers=math.max(fingers,(rig.ForearmL*hand-rig.ForkGroup*grip).Magnitude)
 		feet=math.max(feet,(rig.BootL*ankle-(rig.CrankGroup*spindle+Vector3.new(0,.081,.08))).Magnitude)
 		if t>1 then
