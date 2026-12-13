@@ -590,8 +590,21 @@ local function dispatch(self, limit)
 	end
 end
 
-function Terrain:fill()
+function Terrain:fill(rearLimit)
 	self.streaming = false
+	-- The opening camera looks straight down the valley. Keep the tiles
+	-- behind it in their priority order, but let the first ride frame
+	-- dispatch them at the normal streaming budget.
+	local deferred
+	if rearLimit then
+		deferred = {}
+		local opening = {}
+		for _, job in self.queue do
+			local z = job.z * (if job.distant then 192 else tile)
+			table.insert(if z > rearLimit then deferred else opening, job)
+		end
+		self.queue = opening
+	end
 	if #self.queue > 0 then
 		texture(if self.yard then "Grid" else "Meadow")
 		-- Keep enough tiles in flight to fill the three build slots
@@ -602,6 +615,7 @@ function Terrain:fill()
 		task.wait()
 	end
 	if self.failure then error(self.failure) end
+	if deferred then self.queue = deferred end
 end
 
 function Terrain:update(point)

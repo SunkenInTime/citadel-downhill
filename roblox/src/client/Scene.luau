@@ -129,12 +129,17 @@ function Scene:load(run, progress)
 			end,
 		},
 		{
-			if practice then "Setting the slopes" else "Shaping the valley",
+			"Carving the lower valley",
 			function()
 				if changed and not practice then Basin.place(self.world, c) end
+			end,
+		},
+		{
+			if practice then "Setting the slopes" else "Shaping the valley",
+			function()
 				self.ground.titleOnly = run.mode == "title"
 				self.ground:plan(point)
-				self.ground:fill()
+				self.ground:fill(if c.kind == "descent" and run.mode ~= "title" then point.Z + 35 else nil)
 			end,
 		},
 		{
