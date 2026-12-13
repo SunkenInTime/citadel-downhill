@@ -1,6 +1,8 @@
 --!native
 --!optimize 2
 local Units = require(script.Parent.Units)
+local Undergrowth = require(script.Parent.Undergrowth)
+local Furrow = require(script.Parent.Furrow)
 local Light = require(script.Parent.MeadowLight)
 local Exposure = require(script.Parent.Exposure)
 local Blades = require(script.Parent.Blades)
@@ -99,7 +101,7 @@ function Meadow.new(parent, course)
 				az = table.create(nBones, 0),
 				phase = if animated then table.create(nBones, 0) else nil,
 				noise = if animated then table.create(nBones, 0) else nil,
-				fadeAmp = if animated then table.create(nBones, 0) else nil,
+				fadeAmp = table.create(nBones, 0),
 				rkey = if animated then table.create(nBones, 0) else nil,
 				flipped = false,
 				parity = idx % 2,
@@ -112,6 +114,8 @@ function Meadow.new(parent, course)
 			table.insert(list, entry)
 		end
 	end
+	self.furrow = Furrow.new(model)
+	self.roots = Undergrowth.new(model)
 	model.Parent = parent
 	return self
 end
@@ -200,14 +204,17 @@ local function place(self, kind, x, z)
 			drop += 0.012 + scatter * 0.105
 		elseif flower then
 			local mass = fastMapAt(field, mapData, px, pz, flowerCh)
-			drop += (1 - math.max(Light.bloom(px, pz, mass), mass * 0.68)) * 0.215 + math.max(0, scatter * 0.41)
+			drop += (1 - math.max(Light.bloom(px, pz, mass), mass * 0.68)) * 0.193 + math.max(0, scatter * 0.28)
 		elseif isMiddle then
-			drop -= 0.018
+			drop -= 0.012
 		end
 		local ax = (if flipped then x - 2 * lx else x) * Units.studs
 		local ay = (h + 180 - drop) * Units.studs
 		local az = (if flipped then z - 2 * lz else z) * Units.studs
-		if flipped then
+		if isFar then
+			-- Set once in farRoots, after the distance fade is known.
+			fadeArr[i] = -1
+		elseif flipped then
 			bones[i].Transform = CFrame.new(ax, ay, az, -1, 0, 0, 0, 1, 0, 0, 0, -1)
 		else
 			bones[i].Transform = CFrame.new(ax, ay, az)
@@ -260,7 +267,12 @@ local function farRoots(patch, eyeX, eyeZ)
 		local fade = if patch.kind == "strokes"
 			then math.clamp(math.max((d - 103) / 41, (57 - d) / 17), 0, 1)
 			else math.clamp(math.max((d - 45) / 15, (30 - d) / 10), 0, 1)
-		local y = patch.ay[i] - 0.49 * Units.studs * fade * fade * (3 - 2 * fade)
+		-- The 5 mm steps project to a fraction of a pixel even at the
+		-- inner boundary. Most roots are fully raised or fully hidden.
+		local level = math.round(fade * fade * (3 - 2 * fade) * 96)
+		if patch.fadeAmp[i] == level then continue end
+		patch.fadeAmp[i] = level
+		local y = patch.ay[i] - (0.49 * Units.studs / 96) * level
 		if flipped then
 			patch.bones[i].Transform = CFrame.new(patch.ax[i], y, patch.az[i], -1, 0, 0, 0, 1, 0, 0, 0, -1)
 		else
@@ -295,7 +307,7 @@ function Meadow:plan(view)
 		local vp = cam.ViewportSize
 		local tanH = math.tan(math.rad(cam.FieldOfView * 0.5)) * (vp.X / math.max(1, vp.Y))
 		-- Dynamically match horizontal FOV with generous peripheral margin (wider on ultrawide).
-		cosCone = math.clamp(1 / math.sqrt(1 + tanH * tanH) - 0.08, 0.29, 0.46)
+		cosCone = math.clamp((0.98 - 0.2 * tanH) / math.sqrt(1 + tanH * tanH), 0.29, 0.66)
 	end
 
 	-- Near (4x4m, <=13.8m), Middle (8x8m, <32m) and Flowers (8x8m, <32m)
@@ -473,7 +485,7 @@ function Meadow:land(s, t, force)
 	end
 end
 
-function Meadow:update(view, rider, t)
+function Meadow:update(view, rider, t, sample)
 	self.t = t
 	self:plan(view)
 	local track = self.track
@@ -511,6 +523,10 @@ function Meadow:update(view, rider, t)
 			self.trackMinZ, self.trackMaxZ = math.huge, -math.huge
 		end
 	end
+	local blend = math.clamp((rider.speed - shutter.speedLo) / (shutter.speedHi - shutter.speedLo), 0, 1)
+	local open = shutter.enabled * blend * blend * (3 - 2 * blend)
+	self.furrow:update(self, sample or rider, t, open)
+	self.roots:update(self.course, sample or rider, t, open)
 	if t < self.nextWind then return end
 	self.nextWind = t + 1 / 35
 	-- Distant, static geometry still catches wind-driven light.
@@ -541,10 +557,9 @@ function Meadow:update(view, rider, t)
 	-- Share the web shutter curve. Bend the leading and trailing edges
 	-- about the root so the whole patch stays put. Preserve the cut
 	-- made by the wheels and the edge of the rider's silhouette.
-	local blend = math.clamp((rider.speed - shutter.speedLo) / (shutter.speedHi - shutter.speedLo), 0, 1)
-	local open = shutter.enabled * blend * blend * (3 - 2 * blend)
 	local exposure = shutter.shutter * open * Units.studs
 	Exposure.update(open)
+
 	local velocity = Vector3.new(-rider.vx, -math.clamp(rider.vy, -8, 8), -rider.vz)
 	local tWave = t * 2.6
 	local tFlut = t * 5.1
@@ -580,7 +595,7 @@ function Meadow:update(view, rider, t)
 		local phaseArr, noiseArr, fadeArr, keyArr = patch.phase, patch.noise, patch.fadeAmp, patch.rkey
 		local nBones = patch.boneCount
 		local sweep = patch.sweep
-		local proportion = if isNear then 1.37 elseif kind == "middle" then 0.95 else 0.49
+		local proportion = if isNear then -0.88 elseif kind == "middle" then -0.64 else 0.69
 		local offset = velocity * (exposure * proportion * math.min(1, 0.4 + dist * 0.09))
 		local grass = isNear or kind == "middle"
 		local bx, bz = patch.bx, patch.bz
@@ -623,9 +638,14 @@ function Meadow:update(view, rider, t)
 			local stroke = offset * (0.5 * k)
 			local press = if grass then open * k * Units.studs else 0
 			bones[i].Transform = frame - stroke + Vector3.new(0, 0.033 * press, 0)
-			sweep[i].Transform = frame + stroke - Vector3.new(0, 0.131 * press, 0)
+			sweep[i].Transform = frame + stroke - Vector3.new(0, 0.087 * press, 0)
 		end
 	end
+end
+
+function Meadow:destroy()
+	self.parent:Destroy()
+	self.roots.m:Destroy()
 end
 
 return Meadow

@@ -11,7 +11,7 @@ local cache = {}
 
 local Exposure = require(script.Parent.Exposure)
 
-local function lattice(size, cells, moving)
+local function lattice(size, cells, moving, detail)
 	local mesh, grid, swept = Mesh.editable(), {}, {}
 	local step = size / cells
 	for j = 0, cells do
@@ -46,7 +46,7 @@ local function lattice(size, cells, moving)
 	local mixed, ratio = table.create(4), table.create(4)
 	local function point(p, exposure)
 		local id = mesh:AddVertex(p)
-		if not exposure or exposure == 0 then
+		if not moving or not exposure or exposure == 0 then
 			mesh:SetVertexBones(id, bones)
 			mesh:SetVertexBoneWeights(id, weights)
 		else
@@ -77,34 +77,46 @@ local function lattice(size, cells, moving)
 		return id
 	end
 	local colors = table.create(3)
-	local n = if moving then mesh:AddNormal(up) else nil
+	local n = if moving or detail then mesh:AddNormal(up) else nil
 	local normals = { n, n, n }
 	local samples = {}
 	local function tri(a, b, c, ca, cb, cc, uv)
 		colors[1], colors[2], colors[3] = ca, cb, cc
 		local f = mesh:AddTriangle(a, b, c)
 		if samples[ca] then
-			colors[1], colors[2], colors[3] = samples[ca], samples[cb], samples[cc]
+			local lo, hi = samples[ca], samples[cb]
+			-- The middle triangle of the near blade spans the two right
+			-- vertices and the left knee. All other faces point upward.
+			if uv == "knee" then
+				colors[1], colors[2], colors[3] = lo[1], hi[1], samples[cc][-1]
+			else
+				colors[1], colors[2], colors[3] = lo[-1], hi[1], samples[cc][if uv == "base" then -1 else 0]
+			end
 			mesh:SetFaceUVs(f, colors)
 		else
 			mesh:SetFaceColors(f, colors)
 		end
-		if moving then mesh:SetFaceNormals(f, normals) end
-		if uv then mesh:SetFaceUVs(f, uv) end
+		if n then mesh:SetFaceNormals(f, normals) end
+		if type(uv) == "table" then mesh:SetFaceUVs(f, uv) end
 		return f
 	end
 	return mesh, grid, root, point, tri, swept, samples
 end
 
 local function grow(kind, variant)
-	local near = kind == "near"
+	local detail = kind == "furrow"
+	local near = kind == "near" or detail
 	local flower = kind == "flower" or kind == "buttercup"
 	-- Distant strokes share a larger lattice. Sampling it every five metres
 	-- keeps the strokes grounded on ridges without drawing another near field.
 	local distant = kind == "strokes"
 	local size = if near then 4 elseif distant then 40 elseif kind == "far" then 16 else 8
-	local m, grid, root, point, tri, swept, samples =
-		lattice(size, if distant then 8 else 4, near or flower or kind == "middle")
+	local m, grid, root, point, tri, swept, samples = lattice(
+		size,
+		if distant or detail then 8 else 4,
+		(near and not detail) or flower or kind == "middle",
+		detail
+	)
 	local random = Random.new(440 + variant * 718 + string.byte(kind))
 	local function rand(a, b) return random:NextNumber(a, b) end
 	local function pigment(hex) return m:AddColor(Color3.fromHex(hex), 1) end
@@ -122,7 +134,7 @@ local function grow(kind, variant)
 	}
 	local cupSeed = pigment("E49522")
 	local skin, atlas
-	if near or kind == "middle" then
+	if (near and not detail) or kind == "middle" then
 		skin = Exposure.blades(m, columns, samples)
 	elseif flower then
 		skin, atlas =
@@ -174,7 +186,7 @@ local function grow(kind, variant)
 		end
 		-- Three planes give the moving flower a soft edge even in a side view.
 		if uv then
-			local half = radius * 1.54
+			local half = radius * 1.43
 			local slope = Vector3.new(0, 0.05, -0.8) * half
 			for arc = 0, 2 do
 				local axis = Vector3.new(math.cos(arc * math.pi / 3), math.sin(arc * math.pi / 3), 0) * half
@@ -219,13 +231,13 @@ local function grow(kind, variant)
 		end
 	elseif flower then
 		local half = size / 2
-		for _ = 1, 24 do
+		for _ = 1, 36 do
 			local x, z = rand(-half, half), rand(-half, half)
 			local roll = rand(0, 1)
-			local cup = kind == "buttercup" or roll < palette.buttercupShare * 0.31
-			local purple = not cup and roll > (if variant == 2 then 0.27 else 0.95)
+			local cup = kind == "buttercup" or roll < palette.buttercupShare * 0.68
+			local purple = not cup and roll > (if variant == 2 then 0.45 else 0.87)
 			local seed = if cup then cupSeed elseif purple then ivory else amber
-			local stalk = rand(0.267, 0.365)
+			local stalk = palette.bladeH[2] * rand(0.67, 0.97)
 			for _ = 1, random:NextInteger(4, 8) do
 				local a, r = rand(0, tau), rand(0.07, 0.94)
 				local u, v = (x + math.cos(a) * r + half) % size - half, (z + math.sin(a) * r + half) % size - half
@@ -237,13 +249,13 @@ local function grow(kind, variant)
 				local height = between(palette.flowerStand) * stalk
 				local radius = palette.flowerNearSize
 					* between(palette.flowerR)
-					* (if cup then 0.77 elseif purple then 1.035 else 1.015)
+					* (if cup then 0.93 elseif purple then 1.25 else 1.31)
 				blossom(Vector3.new(u, 0, v), Vector3.new(math.sin(a), 0, math.cos(a)), height, tint, seed, radius)
 			end
 		end
 	else
 		local far = kind == "far"
-		local count = if near then 2170 elseif far then 3050 else 2460
+		local count = if detail then 1820 elseif near then 2170 elseif far then 3050 else 2460
 		local n = if far then 2 else 3
 		for _ = 1, count do
 			local x, z = rand(-size / 2, size / 2), rand(-size / 2, size / 2)
@@ -255,11 +267,15 @@ local function grow(kind, variant)
 			local span = between(palette.fanOpen)
 			local skew = rand(-0.5, 0.5) * palette.fanSkew * n
 			local height = between(palette.bladeH) * (1 + crown * 0.54 + patch * 0.34)
-			local tone = 3.08 + patch * 3.53 + crown * 2.46 + bend * 1.26 + rand(-0.42, 0.42)
+			local tone = (if detail then 3.23 else 3.08)
+				+ patch * 3.53
+				+ crown * 2.46
+				+ bend * 1.26
+				+ rand(-0.42, 0.42)
 			local az = rand(0, tau)
 			local gust = Vector3.new(-0.29 + 0.55 * crown, 0, 0.05 + bend * 0.58)
 			local half = if near
-				then between(palette.bladeW) * 1.19
+				then between(palette.bladeW) * (if detail then 1.07 else 1.19)
 				elseif far then rand(0.04, 0.092)
 				else rand(0.018, 0.037)
 			for leaf = 0, n - 1 do
@@ -289,8 +305,8 @@ local function grow(kind, variant)
 					local knee = p + (up * 0.135 + control * 0.375 + endPoint * 0.125) * h
 					local w1 = width * (0.5 ^ between(palette.fanTip) * 1.1)
 					local c, d = point(knee - w1, 0.37), point(knee + w1, 0.37)
-					tri(a, b, c, dark, dark, mid)
-					tri(b, d, c, dark, mid, mid)
+					tri(a, b, c, dark, dark, mid, "base")
+					tri(b, d, c, dark, mid, mid, "knee")
 					tri(c, d, tip, mid, mid, light)
 				else
 					tri(a, b, tip, mid, if far then mid else dark, light)
@@ -334,9 +350,9 @@ local function grow(kind, variant)
 	if flower then
 		part.Transparency = 0.052
 	elseif distant then
-		part.Transparency = 0.59
+		part.Transparency = 0.63
 	elseif kind == "far" then
-		part.Transparency = 0.48
+		part.Transparency = 0.56
 	elseif skin then
 		part.Transparency = 0.01
 	end

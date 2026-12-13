@@ -156,7 +156,7 @@ end
 
 local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover)
 	local facing = (0.47 - dx * 0.79 - dz * 0.39) / math.sqrt(dx * dx + 1 + dz * dz)
-	local shade, value =
+	local shade, value, slope =
 		surface(x, z, wall, facing, buffer.readf32(ceilData, offset), Terrain.cloud(x, z, 0), cover)
 	local crop = buffer.readu8(mapData, offset) * (1 / 255)
 	local flowers = buffer.readu8(mapData, offset + 1) * (1 / 255)
@@ -185,8 +185,20 @@ local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cov
 	ug += (blueG - ug) * stone
 	ub += (blueB - ub) * stone
 
-	return sr + (ur - sr) * shade, sg + (ug - sg) * shade, sb + (ub - sb) * shade
+	return sr + (ur - sr) * shade, sg + (ug - sg) * shade, sb + (ub - sb) * shade, shade, slope, crop
 end
+
+-- These samples use the exact same diagonal, dye and UVs as the 64 m
+-- ground tiles. The root layer can therefore fade back to the baked hill.
+function Terrain.turf(hf, x, z, wall)
+	local h, dx, dz, offset = sample(hf, hf.h.data, x, z)
+	local cover = if x > wall + 8 then fieldSample(hf, hf.ceil.data, wall - 0.6, z) else 0
+	local r, g, b, shade, slope, crop =
+		groundColorRGB(hf.ceil.data, hf.map.data, x, z, wall, dx, dz, offset, cover)
+	return h, Color3.new(r, g, b), shade, slope, crop, Vector2.new((cs * x - sn * z) / 96, (sn * x + cs * z) / 96)
+end
+
+function Terrain.meadowTexture() return texture("Meadow") end
 
 local function tilePart(self, tx, tz, stride, distant)
 	local c, hf, yard = self.course, self.course.hf, self.yard

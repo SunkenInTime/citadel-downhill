@@ -101,6 +101,7 @@ function Scene:load(run, progress)
 			self.nextGround.parent:Destroy()
 			self.nextGround = nil
 		end
+		if self.meadow then self.meadow:destroy() end
 		if self.world then self.world:Destroy() end
 		self.world = folder("Course", self.root)
 		self.ground = Terrain.new(folder("Slopes", self.world), c, practice)
@@ -205,7 +206,7 @@ function Scene:draw(run, delta, view, showGhost)
 	if self.blocks then
 		self.blocks:update(run.s.runTime, sample.z)
 	else
-		self.meadow:update(Units.metres(view.CFrame), run.s, run.t)
+		self.meadow:update(Units.metres(view.CFrame), run.s, run.t, sample)
 		self.structures:update(point, run.s, eye, run.t)
 		if run.snap then self.flocks.flock:reset() end
 		self.flocks:update(view, run, delta)

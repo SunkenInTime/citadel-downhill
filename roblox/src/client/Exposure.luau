@@ -30,28 +30,53 @@ local function create(size, sample)
 end
 
 function Exposure.blades(mesh, columns, samples)
+	-- Each swatch spans a whole blade. The taper is in the geometry, so
+	-- contract the horizontal UV range with it to soften both edges all
+	-- the way up. A single UV per row leaves a hard cut along the sides.
+	local stride = 12
+	local width = stride * #columns
 	if not grass then
-		grass = create(8, function(pixels, offset, i, j)
-			local v = math.clamp(i, 1, 5)
-			local mean = Color3.fromHex("4a7535"):Lerp(Color3.fromHex("91a93c"), (v - 1) / 4)
-			local column = columns[v]
-			local l = math.clamp((j - 1) / 2, 0, 2)
-			local a, b, c = mesh:GetColor(column[1]), mesh:GetColor(column[2]), mesh:GetColor(column[3])
-			local pigment = if l > 1 then b:Lerp(c, l - 1) else a:Lerp(b, l)
+		local palette = {}
+		for i, column in columns do
+			palette[i] = {
+				mesh:GetColor(column[1]),
+				mesh:GetColor(column[2]),
+				mesh:GetColor(column[3]),
+				Color3.fromHex("246340"):Lerp(Color3.fromHex("b4cd44"), (i - 1) / 4),
+			}
+		end
+		grass = create(width, function(pixels, offset, i, j)
+			local v = i // stride + 1
+			local column = palette[v]
+			local h = math.clamp(((j + 0.5) / width - 0.1) / 0.8, 0, 1)
+			local w = if h < 0.5 then 1 - h * 0.54 else 1.46 * (1 - h)
+			local x = math.abs((i % stride + 0.5) - 0.5 * stride) / math.max(0.9, w * 5)
+			local pigment = if h > 0.5
+				then column[2]:Lerp(column[3], h * 2 - 1)
+				else column[1]:Lerp(column[2], h * 2)
+			local falloff = math.clamp((1 - x) * 1.42, 0, 1)
+			local soft = falloff * falloff * (3 - 2 * falloff)
 			for step, px in pixels do
 				local t = step / STEPS
-				local color = pigment:Lerp(mean, 0.96 * t)
+				local color = pigment:Lerp(column[4], 0.52 * t)
+				local edge = 1 - (1 - soft) * (0.35 + 0.65 * math.sqrt(t))
+				local alpha = edge / (1 + 8.3 * t) * (1 - 0.17 * t) * (1 - t * math.abs(2 * h - 1) ^ 2 * 0.52)
 				buffer.writeu8(px, offset, math.round(color.R * 255))
 				buffer.writeu8(px, offset + 1, math.round(color.G * 255))
 				buffer.writeu8(px, offset + 2, math.round(color.B * 255))
-				buffer.writeu8(px, offset + 3, math.round(255 * (1 - (0.81 - 0.025 * l) * t)))
+				buffer.writeu8(px, offset + 3, math.round(255 * alpha))
 			end
 		end)
 	end
 	if not grass then return nil end
 	for i, column in columns do
 		for j, id in column do
-			samples[id] = mesh:AddUV(Vector2.new((i + 0.5) / 8, (j * 2 - 0.5) / 8))
+			local band = {}
+			for side = -1, 1 do
+				local x = stride * (i - 0.5) + side * (if j == 1 then 5 else 3.65)
+				band[side] = mesh:AddUV(Vector2.new(x / width, 0.1 + 0.4 * (j - 1)))
+			end
+			samples[id] = band
 		end
 	end
 	grass.skin.AlphaMode = Enum.AlphaMode.Transparency
@@ -80,7 +105,7 @@ function Exposure.flowers(mesh, colors)
 			local rgb = math.round(c.R * 255) + math.round(c.G * 255) * 256 + math.round(c.B * 255) * 65536
 			for step, px in pixels do
 				local t = step / STEPS
-				local alpha = if x < 8 then 1 - 0.975 * t else falloff * t * 0.42
+				local alpha = if x < 8 then 1 - 0.962 * math.sqrt(t) else falloff * math.sqrt(t) * 0.20
 				buffer.writeu32(px, offset, rgb + math.round(alpha * 255) * 0x1000000)
 			end
 		end)

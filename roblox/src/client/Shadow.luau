@@ -28,10 +28,12 @@ end
 
 local function decals(count, parent, shade, pigment)
 	local m = Mesh.editable()
-	local uv =
-		{ m:AddUV(Vector2.new(0, 0)), m:AddUV(Vector2.new(1, 0)), m:AddUV(Vector2.new(1, 1)), m:AddUV(
-			Vector2.new(0, 1)
-		) }
+	local uv = {
+		m:AddUV(Vector2.new(0, 0)),
+		m:AddUV(Vector2.new(1, 0)),
+		m:AddUV(Vector2.new(1, 1)),
+		m:AddUV(Vector2.new(0, 1)),
+	}
 	local verts = {}
 	for j = 1, count do
 		local a, b = m:AddVertex(Vector3.new(-4, 0, -3)), m:AddVertex(Vector3.new(2, 0, -3))
@@ -100,8 +102,8 @@ local function track(self, course, s, ground, along, across)
 				self.base,
 				i + 1,
 				step.center - ground.Position - Vector3.yAxis * 0.035,
-				step.along * 0.82,
-				step.across * (0.59 * fade)
+				step.along * 0.74,
+				step.across * (0.376 * fade)
 			)
 		else
 			disc(self.base, i + 1, Vector3.zero, Vector3.zero, Vector3.zero)
@@ -114,7 +116,7 @@ function Shadow:update(course, rider, s, reset)
 	local h = course:heightAt(x, z, s.y + 0.35)
 	local height = math.clamp(s.y - h, 0, 12)
 	local cast, base = self.cast, self.base
-	base.part.Transparency = if s.air > 0.5 or s.wallRoll > 0.5 then 1 elseif self.practice then 0.6 else 0.46
+	base.part.Transparency = if s.air > 0.5 or s.wallRoll > 0.5 then 1 elseif self.practice then 0.6 else 0.37
 	cast.part.Transparency = math.clamp((if self.practice then 0.785 else 0.72) + 0.024 * height, 0, 1)
 	if height >= 12 or math.abs(h - s.y) > 17 then return end
 	local origin = Vector3.new(x, h, z)
