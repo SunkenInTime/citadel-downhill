@@ -28,7 +28,6 @@ local function sample(angle)
 	return sky[#sky][2]
 end
 local mist=color(stone.mist)
-local highShade=color(stone.shadowUp)
 local srgb={}
 for i=0,4096 do
 	local x=i/4096
@@ -42,8 +41,8 @@ local pigment,reference={},{}
 for i=0,255 do
 	local g=i/255
 	local t=math.clamp((g-0.27)/0.695,0,1)
-	local r=0.204+0.796*t^1.12
-	local b=0.811+0.189*math.min(t*1.57,1)
+	local r=0.154+0.846*t^1.09
+	local b=0.75+0.22*math.min(t*1.57,1)-0.115*ramp(0.79,0.95,g)
 	reference[i]=Color3.new(r,g,b)
 end
 for i=0,w-1 do
@@ -57,7 +56,9 @@ end
 
 function Aerial.encode(col,y)
 	local p=reference[math.round(col.G*255)]
-	local relief=if col.G<0.66 then 0.39 else 1
+	-- Dye is part of the stone. Attenuate its contribution at the foot
+	-- of the town so the mist keeps its lilac tint on a cream facade.
+	local relief=(0.24+0.76*ramp(0.2,2.2,y*city.scale/stone.mistH))*(if col.G<0.66 then 0.39 else 1)
 	local tint=Color3.new(1+math.min(col.R/p.R-1,0)*relief,1,1+math.min(col.B/p.B-1,0)*relief)
 	local uv=Vector2.new((0.5+col.G*(w-1))/w,(0.5+math.clamp(y*city.scale/ceiling,0,1)*(h-1))/h)
 	return tint,uv
@@ -78,19 +79,19 @@ function Aerial.update(eye,origin)
 		local dy=y-v.Y
 		local d=math.sqrt(planar*planar+dy*dy)
 		local elevation=math.deg(math.atan2(dy,planar))
-		local behind=sample(math.max(elevation,0.5)):Lerp(mist,0.385*math.clamp(1-(elevation-3)/13,0,1))
-		local skylight=sample(math.clamp(elevation,2,35)):Lerp(highShade,0.39)
+		local behind=sample(math.max(elevation,0.5))
+		local skylight=sample(math.clamp(elevation,2,35))
 		local ef=math.exp((air.hazeH0Offset-y)/air.hazeHs)
 		local integral=if math.abs(dy)>0.5 then air.hazeHs*(ec-ef)/dy else ec
 		local depth=air.hazeBeta*d*math.max(integral,0)*ramp(air.hazeNear,air.hazeFar,d)
 		local transmit=math.max(air.hazeMinTransmit,math.exp(-depth))
 		local convergence=1-math.exp(-d/air.convergeDist)
-		local foot=0.79*math.exp(-y/stone.mistH)*ramp(stone.mistDist[1],stone.mistDist[2],d)*stone.mistMax
+		local foot=math.exp(-y/stone.mistH)*ramp(stone.mistDist[1],stone.mistDist[2],d)*stone.mistMax
 		for i=0,w-1 do
 			local a=pigment[i]
 			local rgb=a.base:Lerp(skylight,a.fill):Lerp(behind,a.band*convergence)
 			rgb=behind:Lerp(rgb,transmit):Lerp(mist,foot)
-			rgb=Vector3.new(math.min(1,rgb.X*1.024),math.min(1,rgb.Y*1.09),math.min(1,rgb.Z*1.135))
+			rgb=Vector3.new(math.min(1,rgb.X*1.055),math.min(1,rgb.Y*0.995),math.min(1,rgb.Z*1.04))
 			local r,g,b=srgb[math.round(rgb.X*4096)],srgb[math.round(rgb.Y*4096)],srgb[math.round(rgb.Z*4096)]
 			buffer.writeu32(pixels,(j*w+i)*4,0xff000000+r+g*256+b*65536)
 		end

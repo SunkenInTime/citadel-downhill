@@ -264,11 +264,11 @@ local function tilePart(self, tx, tz, stride, distant)
 			local x = columns[column]
 			local h, dx, dz, offset = sample(hf, hData, x, z)
 			if distant then
-				-- The rampart has its own geometry. The coarse valley stops
-				-- at the wall so it cannot poke through the near battlements.
-				h -= 1.25
-				if x > wall - 9 then
-					h = math.min(h, base + 0.12 - math.max(x - wall, 0) * 0.037)
+				-- Recess only the bedding under the wall. The hill behind
+				-- its walkway rises another fifty metres in the heightfield.
+				h -= 0.54
+				if x > wall - 8 and x < wall + 12 then
+					h = math.min(h,base + math.max(x-wall-2,0)*0.86)
 				end
 			end
 			local r, g, b

@@ -7,6 +7,7 @@ import { readGLB, reduce, shadowMap } from './glb.mjs';
 import { shader } from './palette.mjs';
 import { rockTexture, massif } from './rock.mjs';
 import { scenery } from './scenery.mjs';
+import { limestone } from './limestone.mjs';
 
 const sources = {
   city: ['citadel', 1],
@@ -98,9 +99,14 @@ function createAsset(name, primitives, ratio, look, bones, texture, outputName=n
   const sun = [x * c - z * s, y, z * c + x * s];
   const city = name === 'city';
   const shade = shader(name, look, sun, city || /^(gate|wall)/.test(name) || ['aqueduct', 'ramp', 'turretL', 'turretLB', 'turretS'].includes(name)
-    ? shadowMap(primitives, sun, city ? 4096 : 768) : null);
+    ? shadowMap(primitives, sun, city ? look.SHADOW.citadelSize : 768,
+      city ? { pad: 4/look.CITADEL_PLACEMENT.scale, taps: look.SHADOW.taps } : null) : null);
   const faces = [];
   for (const p of primitives) {
+    if (city && p.material === 'Citadel_Limestone') {
+      limestone(p, shade, sun, faces);
+      continue;
+    }
     const indices = reduce(p, p.material === 'Meridian' ? 1 : p.material === 'Rider_Hair' ? 0.043 : ratio);
     const vertices = new Map();
     function vertex(i) {

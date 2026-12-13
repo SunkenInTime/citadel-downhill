@@ -6,6 +6,7 @@ local assets = game:GetService("AssetService")
 local storage = game:GetService("ReplicatedStorage")
 local Data = require(script.Parent.Data)
 local Aerial = require(script.Parent.Aerial)
+local Strata = require(script.Parent.Strata)
 local catalogue = game:GetService("HttpService"):JSONDecode(storage:WaitForChild("Manifest").Value)
 local Mesh = { nodes = catalogue.nodes, bones = catalogue.bones, backs = catalogue.backs }
 local white = Color3.new(1, 1, 1)
@@ -124,6 +125,7 @@ local function decode(chunk, rigged)
 		end
 	end
 	local city = string.match(chunk.id,"^city") ~= nil
+	local displace = if chunk.id:find("cliff",1,true) then Strata.grid(m,chunk.id,center,size) else nil
 	local shear = string.match(chunk.id, "^wall") or string.match(chunk.id, "^aqueduct") or string.match(chunk.id, "^ramp") or string.match(chunk.id, "^parapet") or string.match(chunk.id, "^grille")
 	if shear then
 		for i, name in { "Uphill", "Downhill" } do
@@ -135,6 +137,7 @@ local function decode(chunk, rigged)
 	for i = 1, chunk.vertices do
 		local p = Vector3.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2), buffer.readu16(bytes, k + 4))
 		local vertex = m:AddVertex(p * scale - size * 0.5)
+		if displace then displace(vertex,center+p*scale-size*0.5) end
 		verts[i] = vertex
 		local rgb = bit32.band(buffer.readu32(bytes, k + 6), 0xffffff)
 		local id = palette[rgb]
@@ -177,10 +180,11 @@ local function decode(chunk, rigged)
 		k += 6
 	end
 	assert(k == buffer.len(bytes), "Unexpected mesh length")
-	local part = Mesh.part(m, chunk.id, rigged or string.match(chunk.id, "^pine") ~= nil or string.match(chunk.id, "^ship") ~= nil or string.match(chunk.id, "^alpine") ~= nil
+	local part = Mesh.part(m, chunk.id, displace~=nil or rigged or string.match(chunk.id, "^pine") ~= nil or string.match(chunk.id, "^ship") ~= nil or string.match(chunk.id, "^alpine") ~= nil
 		or string.match(chunk.id,"^gate")~=nil or string.match(chunk.id,"^lamp")~=nil or string.match(chunk.id,"^grille")~=nil or string.match(chunk.id,"^spruce")~=nil or string.match(chunk.id,"^shelf")~=nil)
 	if chunk.texture then part.TextureContent=pigment(chunk.texture) end
 	if city then part.TextureContent=Aerial.texture() end
+	if displace then Strata.mount(part,chunk.id) end
 	if shear then
 		for i, name in { "Uphill", "Downhill" } do
 			local bone = Instance.new("Bone")

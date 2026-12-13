@@ -36,7 +36,7 @@ local function section(course,x0,z0)
 			-- Tuck the coarse surface beneath sharp crests and the road.
 			local floor=math.min(h,sample(hf,data,x+5,z),sample(hf,data,x-5,z),
 				sample(hf,data,x,z+5),sample(hf,data,x,z-5))-2.7
-			if x>wall-18 then floor=math.min(floor,xWall-2) end
+			if x>wall-18 and x<wall+18 then floor=math.min(floor,xWall-2) end
 			if x<hf.x0 then
 				floor+=(x-hf.x0)*0.038
 				albedo=albedo:Lerp(far,smooth(380,755,-x)*0.76)

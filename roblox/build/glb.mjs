@@ -89,7 +89,7 @@ export function reduce(p, ratio) {
 
 // Orthographic depth bake in the original sun direction. It retains the light
 // between the seven nested arch rings, even in Studio's lowest lighting mode.
-export function shadowMap(primitives, sun, size) {
+export function shadowMap(primitives, sun, size, fit) {
   const [sx, sy, sz] = sun;
   const len = Math.hypot(sx, sz);
   const u = [sz / len, 0, -sx / len], v = [-sy * sx / len, len, -sy * sz / len];
@@ -99,9 +99,12 @@ export function shadowMap(primitives, sun, size) {
     const x = dot(p, i, u), y = dot(p, i, v);
     x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
   }
-  const k = (size - 3) / Math.max(x1 - x0, y1 - y0);
+  const pad = fit?.pad ?? 0;
+  const k = (size - 3) / (Math.max(x1 - x0, y1 - y0) + 2 * pad);
+  const kx = fit ? (size - 3) / (x1 - x0 + 2 * pad) : k;
+  const ky = fit ? (size - 3) / (y1 - y0 + 2 * pad) : k;
   const depth = new Float32Array(size * size).fill(-Infinity);
-  const project = (p, i) => [1 + (dot(p, i, u) - x0) * k, 1 + (dot(p, i, v) - y0) * k, dot(p, i, sun)];
+  const project = (p, i) => [1 + (dot(p, i, u) - x0 + pad) * kx, 1 + (dot(p, i, v) - y0 + pad) * ky, dot(p, i, sun)];
   for (const { indices, position: p } of primitives) for (let f = 0; f < indices.length; f += 3) {
     const [x, y, z] = project(p, 3 * indices[f]);
     const [a, b, c] = project(p, 3 * indices[f + 1]);
@@ -116,16 +119,26 @@ export function shadowMap(primitives, sun, size) {
           depth[j * size + i] = Math.max(depth[j * size + i], z + l * (c - z) + r * (h - z));
       }
   }
+  const taps = fit?.taps ?? 7;
+  const disk = Array.from({length:taps}, (_,i) => {
+    const r = fit ? Math.sqrt((i+0.5)/taps) : Math.sqrt(i/6);
+    const angle = i * 2.399963229728653;
+    return [kx*r*Math.cos(angle), ky*r*Math.sin(angle)];
+  });
   const sample = (position, index, kernel) => {
     const [x, y, z] = project(position, index);
     if (!kernel) return depth[Math.round(y) * size + Math.round(x)] < z + 1.8 / k;
     let lit = 0;
-    for (let i = 0; i < 7; i++) {
-      const r = k * kernel * Math.sqrt(i / 6), a = i * 2.399963;
-      const col = Math.round(x + r * Math.cos(a)), row = Math.round(y + r * Math.sin(a));
-      if (col < 0 || col >= size || row < 0 || row >= size || depth[row * size + col] < z + 1.8 / k) lit++;
+    for (const [dx,dy] of disk) {
+      const col = Math.round(x + kernel * dx), row = Math.round(y + kernel * dy);
+      if (col < 0 || col >= size || row < 0 || row >= size ||
+          depth[row * size + col] < z + (fit ? 1.6 : 1.8) / k) lit++;
     }
-    return lit / 7;
+    if (!fit) return lit / taps;
+    // As in SunMap.visibility, fade to open sun at the edge of the fit.
+    const edge = Math.max(Math.abs(x/size-0.5),Math.abs(y/size-0.5));
+    const fade = Math.min(1,Math.max(0,(edge-0.47)/0.03));
+    return (lit + (taps-lit) * fade*fade*(3-2*fade)) / taps;
   };
   sample.texel=1/k;
   return sample;

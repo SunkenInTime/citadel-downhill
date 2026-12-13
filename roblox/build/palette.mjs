@@ -152,8 +152,9 @@ export function shader(asset, look, sun, unoccluded) {
       // A single depth comparison at each vertex loses the light on the
       // thin upright flutes that frame the arch.
       const normal = unoccluded.texel * 1.3;
-      const sample = [x+nx*normal,y+ny*normal,z+nz*normal];
-      const penumbra = look.SHADOW.citadelPenumbra / look.CITADEL_PLACEMENT.scale;
+      const penumbra = Math.max(unoccluded.texel * 1.25, look.SHADOW.citadelPenumbra / look.CITADEL_PLACEMENT.scale);
+      const slope = Math.min(Math.sqrt(clamp(1-light*light))/Math.max(light,0.22),3.2) * penumbra * 0.85;
+      const sample = [x+nx*normal+sun[0]*slope,y+ny*normal+sun[1]*slope,z+nz*normal+sun[2]*slope];
       const vis = spire ? 1 : light>0.05 ? unoccluded(sample,0,penumbra) : 0;
       const lit = mix(mix(shadow,mid,smooth(0.05,0.19,light)),top,smooth(0.33,0.47,light));
       return mix(shadow,lit,vis).map(linear);

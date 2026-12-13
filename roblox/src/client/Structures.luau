@@ -3,6 +3,7 @@
 -- Kit placements are the same records the simulator indexes. Even in Endless
 -- a new chunk gets its geometry from the live generator, never a second layout.
 local Mesh = require(script.Parent.Mesh)
+local Strata = require(script.Parent.Strata)
 local Shapes = require(script.Parent.Shapes)
 local Ledges = require(script.Parent.Ledges)
 local Structures = {}
@@ -69,10 +70,11 @@ end
 -- are the same bays and towers at skyline detail, without the moving cloth
 -- or climbing plants. Their near replacements are ready before the swap.
 local vistas = {gate=true,wall=true,wallB=true,wallC=true,turretL=true,turretLB=true,turretS=true,aqueduct=true}
-local function panorama(p)
+local function panorama(p,cliff)
 	local out=Instance.new("Folder")
 	out.Name="Distant "..p.asset
-	local frame=CFrame.new(p.x,p.y,p.z)*CFrame.Angles(0,p.rotY,0)*CFrame.Angles(math.atan(p.shear),0,0)
+	local frame=CFrame.new(p.x,p.y,p.z)*CFrame.Angles(0,p.rotY,0)
+	if not cliff then frame*=CFrame.Angles(math.atan(p.shear),0,0) end
 	Mesh.place("vista_"..p.asset,out,frame,Vector3.new(p.sx,p.sy,p.sz))
 	return out
 end
@@ -86,7 +88,8 @@ local function project(folder,course,p,far,cliff)
 	local group = {pos=pos,scale=1,items={},distant=far,cliff=cliff}
 	for _,part in folder:GetChildren() do
 		local cf=part.CFrame
-		table.insert(group.items,{part=part,size=part.Size,pos=cf.Position,rot=cf.Rotation})
+		local profile=if cliff then Strata.fit(course,p,part) else nil
+		table.insert(group.items,{part=part,size=part.Size,pos=cf.Position,rot=cf.Rotation,profile=profile})
 	end
 	return group
 end
@@ -101,7 +104,7 @@ function Structures:build(point,streaming)
 		local cliff = string.sub(p.asset, 1, 5) == "cliff"
 		local ahead = z - p.z
 		if ahead>(if cliff then 2160 else 1200) or ahead< -178 then continue end
-		local distant=if cliff then ahead>960 and p.asset~="cliff" else ahead>365
+		local distant=if cliff then ahead>math.max(930,798*p.sy) and p.asset~="cliff" else ahead>365
 		if distant and not cliff and not vistas[p.asset] then continue end
 		want[p] = true
 		local wasDistant=self.projected[p] and self.projected[p].distant or false
@@ -111,7 +114,7 @@ function Structures:build(point,streaming)
 				start = os.clock()
 			end
 			if not self.parent.Parent then return end
-			local folder = if distant then panorama(p) else place(self,p)
+			local folder = if distant then panorama(p,cliff) else place(self,p)
 			local group = if cliff or distant then project(folder,c,p,distant,cliff) else nil
 			if not self.parent.Parent then folder:Destroy(); return end
 			if self.visible[p] then self.visible[p]:Destroy() end
@@ -161,7 +164,10 @@ function Structures:horizon(eye)
 		g.scale=k
 		local shift=eye*(1-k)
 		for _,item in g.items do
-			if resize then item.part.Size=item.size*k end
+			if resize then
+				item.part.Size=item.size*k
+				if item.profile then Strata.scale(item.profile,k) end
+			end
 			n+=1
 			parts[n]=item.part
 			frames[n]=item.rot+(item.pos*k+shift)
