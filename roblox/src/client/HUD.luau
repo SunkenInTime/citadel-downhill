@@ -27,9 +27,21 @@ local function descent(hud,app)
 			UI.icon(b,key,12,10,21,UI.white)
 		end
 	end
+	local prompt=UI.softText(UI.label(hud.root,"",w*0.5-155,h-70,310,19,15,UI.white,true))
+	local underline=UI.frame(prompt,0,22,0,1,UI.white,0.2)
 	local lastOpen = -math.huge
 	return function()
 		local s = run.s
+		local key = run:prompt()
+		prompt.Visible = key~=nil and not touch and s.mode~="grind" and s.mode~="wall" and not s.manual
+		if prompt.Visible then
+			local pad = hud.source=="pad"
+			prompt.Text = if key=="up" then (if pad then "hold RT to pedal" else "hold w to pedal")
+				else (if pad then "hold LB" else "hold shift")
+			local span = prompt.TextBounds.X+3
+			underline.Position=UDim2.fromOffset((310-span)*0.5,22)
+			underline.Size=UDim2.fromOffset(span,1)
+		end
 		clock.Text = if run.mode=="endless" then math.round(s.distance).." m" else UI.clock(s.runTime)
 		meter.Size = UDim2.fromScale(math.clamp(s.flow/100,0,1),1)
 		score.Text = if run.mode=="flowScore" then math.round(s.score).."  pts" else ""
@@ -59,7 +71,7 @@ local function result(run,source)
 		if math.abs(trick.yaw)>0.49 then add(math.round(math.abs(math.deg(trick.yaw))).."°") end
 		if math.abs(trick.pitch)>0.49 then add(if trick.pitch>0 then "Backflip" else "Frontflip") end
 		if chip~="" then return chip end
-		if s.airT>0.16 and run.mode~="park" and s.runTime<30 then
+		if s.airT>0.16 and run.mode~="park" and s.runTime<30 and not run:prompt() then
 			return if source=="pad" then "X   Trick     Y   Spin or flip   +   Direction"
 				elseif source=="touch" then "Trick or spin    +    Stick direction" else "J   Trick     K   Spin or flip   +   Direction"
 		end

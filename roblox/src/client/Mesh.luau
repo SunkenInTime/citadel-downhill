@@ -1,3 +1,5 @@
+--!native
+--!optimize 2
 -- Local rendering only. A player's bike and every surface use the shared
 -- heightfield/contact solver. Decorative meshes never enter Roblox physics.
 local assets = game:GetService("AssetService")
@@ -19,15 +21,31 @@ local function pigment(map)
 	return maps[map.id]
 end
 
+-- The budget for growable geometry is shared across every loader. A
+-- packed waterfall needs a little extra room while both copies exist.
+-- Keep that headroom even when several tile and skyline workers wake up
+-- on the same frame. Retire the slot as soon as the mesh is frozen.
+local building, count = {}, 0
 function Mesh.editable()
-	-- A terrain conversion and an arriving player can briefly compete for
-	-- the last editable slot. Conversions release it as soon as they finish.
-	for _=1,15 do
-		local mesh = assets:CreateEditableMesh()
-		if mesh then return mesh end
+	for _=1,24 do
+		while count>=3 do task.wait() end
+		local mesh=assets:CreateEditableMesh()
+		if mesh then
+			building[mesh]=true
+			count+=1
+			return mesh
+		end
 		task.wait()
 	end
 	error("Studio could not allocate mesh memory. Close other playtests and retry.")
+end
+
+function Mesh.release(object)
+	if building[object] then
+		building[object]=nil
+		count-=1
+	end
+	object:Destroy()
 end
 
 function Mesh.decorate(part)
@@ -45,7 +63,7 @@ end
 -- of the whole city would exhaust the client's editable memory budget.
 function Mesh.freeze(object)
 	local result, content = assets:CreateDataModelContentAsync(Content.fromObject(object))
-	object:Destroy()
+	Mesh.release(object)
 	assert(result == Enum.CreateContentResult.Success, "Local geometry conversion: " .. result.Name)
 	return content
 end
@@ -64,8 +82,13 @@ end
 -- A growable mesh reserves space for extra topology. Animation changes
 -- positions and colours only, so keep a packed copy, with the same IDs.
 function Mesh.animated(mesh, name)
-	local fixed = assets:CreateEditableMeshAsync(Content.fromObject(mesh), {FixedSize=true})
-	mesh:Destroy()
+	local fixed
+	for _=1,12 do
+		fixed=assets:CreateEditableMeshAsync(Content.fromObject(mesh), {FixedSize=true})
+		if fixed then break end
+		task.wait()
+	end
+	Mesh.release(mesh)
 	assert(fixed, "Insufficient editable memory for " .. name)
 	return Mesh.part(fixed,name,true,true),fixed
 end
@@ -86,7 +109,7 @@ local function vertexBones(mesh, v, bytes, k, skeleton)
 end
 
 -- Positions are stored relative to the chunk centre. The original object
--- origin remains the transform pivot, even when the city spans eight chunks.
+-- origin remains the transform pivot, even when the city spans many chunks.
 local function decode(chunk, rigged)
 	local m = Mesh.editable()
 	local size = Vector3.new(unpack(chunk.size))
@@ -115,7 +138,9 @@ local function decode(chunk, rigged)
 		verts[i] = vertex
 		local rgb = bit32.band(buffer.readu32(bytes, k + 6), 0xffffff)
 		local id = palette[rgb]
-		if not id or city then
+		-- The baked rock maps already contain their colours. Their GLB
+		-- chunks have a neutral white tint, which is also the mesh default.
+		if not chunk.texture and (not id or city) then
 			local col = Color3.fromRGB(bit32.band(rgb, 255), bit32.extract(rgb, 8, 8), bit32.rshift(rgb, 16))
 			if city then
 				local tint,uv=Aerial.encode(col,p.Y*scale.Y-size.Y*0.5+center.Y)
@@ -144,14 +169,16 @@ local function decode(chunk, rigged)
 	for _ = 1, chunk.triangles do
 		local a, b, c = buffer.readu16(bytes, k) + 1, buffer.readu16(bytes, k + 2) + 1, buffer.readu16(bytes, k + 4) + 1
 		local face = m:AddTriangle(verts[a], verts[b], verts[c])
-		paint[1], paint[2], paint[3] = colors[a], colors[b], colors[c]
-		m:SetFaceColors(face, paint)
+		if not chunk.texture then
+			paint[1], paint[2], paint[3] = colors[a], colors[b], colors[c]
+			m:SetFaceColors(face, paint)
+		end
 		if city or chunk.texture then m:SetFaceUVs(face, {uvs[a],uvs[b],uvs[c]}) end
 		k += 6
 	end
 	assert(k == buffer.len(bytes), "Unexpected mesh length")
 	local part = Mesh.part(m, chunk.id, rigged or string.match(chunk.id, "^pine") ~= nil or string.match(chunk.id, "^ship") ~= nil or string.match(chunk.id, "^alpine") ~= nil
-		or string.match(chunk.id,"^lamp")~=nil or string.match(chunk.id,"^grille")~=nil or string.match(chunk.id,"^spruce")~=nil or string.match(chunk.id,"^shelf")~=nil)
+		or string.match(chunk.id,"^gate")~=nil or string.match(chunk.id,"^lamp")~=nil or string.match(chunk.id,"^grille")~=nil or string.match(chunk.id,"^spruce")~=nil or string.match(chunk.id,"^shelf")~=nil)
 	if chunk.texture then part.TextureContent=pigment(chunk.texture) end
 	if city then part.TextureContent=Aerial.texture() end
 	if shear then
@@ -173,6 +200,31 @@ local function decode(chunk, rigged)
 	return { part = part, center = center, size = part.MeshSize }
 end
 
+-- Conversion releases the editable memory while Studio prepares the
+-- immutable mesh. Keep a few independent chunks moving through that wait.
+-- The array index must still match the exported geometry and bind pose.
+local function prepareChunks(name, result)
+	local chunks = catalogue.meshes[name]
+	if chunks[1].texture then pigment(chunks[1].texture) end
+	local index, failure, remaining = 0, nil, math.min(3,#chunks)
+	local function cook()
+		while index<#chunks and not failure do
+			index+=1
+			local current=index
+			result[current]=decode(chunks[current],name=="rider")
+		end
+	end
+	local function worker()
+		local ok,err=xpcall(cook,debug.traceback)
+		if not ok then failure=err end
+		remaining-=1
+	end
+	for _=2,remaining do task.defer(worker) end
+	worker()
+	while remaining>0 do task.wait() end
+	if failure then error(failure) end
+end
+
 function Mesh.prepare(name)
 	-- Several ground tiles may ask for the same tree during its first
 	-- conversion. Share the resulting geometry across the entire valley.
@@ -180,11 +232,7 @@ function Mesh.prepare(name)
 	if cache[name] then return cache[name] end
 	loading[name]=true
 	local result = {}
-	local ok,err = xpcall(function()
-		for _, chunk in catalogue.meshes[name] do
-			table.insert(result,decode(chunk,name=="rider"))
-		end
-	end,debug.traceback)
+	local ok,err = xpcall(prepareChunks,debug.traceback,name,result)
 	loading[name]=nil
 	if not ok then
 		for _,chunk in result do chunk.part:Destroy() end
@@ -216,11 +264,15 @@ end
 function Mesh.kit(record, parent)
 	local p = record
 	local frame = CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.rotY, 0)
-	local parts = Mesh.place(p.asset, parent, frame, Vector3.new(p.sx, p.sy, p.sz))
+	local asset = p.asset
+	if asset=="gate" then
+		asset = if p.rotY>0.21 then "gateSun" elseif p.rotY < -0.21 then "gateShade" else asset
+	end
+	local parts = Mesh.place(asset, parent, frame, Vector3.new(p.sx, p.sy, p.sz))
 	if p.shear ~= 0 then
 		for i, part in parts do
 			if not part:FindFirstChild("Uphill") then continue end
-			local center = cache[p.asset][i].center.Z * p.sz
+			local center = cache[asset][i].center.Z * p.sz
 			part.Uphill.Transform = CFrame.new(0, -p.shear * (center + part.Size.Z / 2), 0)
 			part.Downhill.Transform = CFrame.new(0, -p.shear * (center - part.Size.Z / 2), 0)
 		end

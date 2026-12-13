@@ -1,7 +1,7 @@
 --!native
 --!optimize 2
 -- Native 1-based SIMD vector port of ClothSim for Roblox clients.
--- Preserves the exact 13x17 mesh, 2x120 Hz substeps, 3 Gauss-Seidel constraint
+-- Preserves the exact 13x17 mesh, 2x120 Hz substeps, 5 Gauss-Seidel constraint
 -- iterations, exact row-major solve order, aero forces, unDimple and colliders.
 local E = game:GetService("ReplicatedStorage").Engine
 local K = require(E.sim.cape.ClothSim).CAPE_CLOTH
@@ -1242,9 +1242,20 @@ function CapeCloth:restLengths(d)
 	end
 end
 
+-- Keep the solver in a small, translating coordinate system while retaining
+-- inertial velocities. A fixed origin would lose millimetres late in Endless.
+function CapeCloth:rebase(offset: vector)
+	local pos, prev, anchors = self.pos, self.prev, self.anchorPrev
+	for i = 1, self.n do
+		pos[i] += offset
+		prev[i] += offset
+	end
+	for i = 1, 3 do anchors[i] += offset end
+end
+
 function CapeCloth:step(d, dt: number)
 	if not self.initialised then self:reset(d) end
-	local subs, iters = 2, 3
+	local subs, iters = K.substeps, K.iterations
 	local h = dt / subs
 	local invH = 1 / h
 	local pos, prev, vel, acc = self.pos, self.prev, self.vel, self.acc

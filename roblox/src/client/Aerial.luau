@@ -85,12 +85,12 @@ function Aerial.update(eye,origin)
 		local depth=air.hazeBeta*d*math.max(integral,0)*ramp(air.hazeNear,air.hazeFar,d)
 		local transmit=math.max(air.hazeMinTransmit,math.exp(-depth))
 		local convergence=1-math.exp(-d/air.convergeDist)
-		local foot=math.exp(-y/stone.mistH)*ramp(stone.mistDist[1],stone.mistDist[2],d)*stone.mistMax
+		local foot=0.79*math.exp(-y/stone.mistH)*ramp(stone.mistDist[1],stone.mistDist[2],d)*stone.mistMax
 		for i=0,w-1 do
 			local a=pigment[i]
 			local rgb=a.base:Lerp(skylight,a.fill):Lerp(behind,a.band*convergence)
 			rgb=behind:Lerp(rgb,transmit):Lerp(mist,foot)
-			rgb=Vector3.new(math.min(1,rgb.X*1.205),rgb.Y*0.976,math.min(1,rgb.Z*1.168))
+			rgb=Vector3.new(math.min(1,rgb.X*1.024),math.min(1,rgb.Y*1.09),math.min(1,rgb.Z*1.135))
 			local r,g,b=srgb[math.round(rgb.X*4096)],srgb[math.round(rgb.Y*4096)],srgb[math.round(rgb.Z*4096)]
 			buffer.writeu32(pixels,(j*w+i)*4,0xff000000+r+g*256+b*65536)
 		end

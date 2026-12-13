@@ -64,8 +64,8 @@ function adapt(file, s) {
       // the browser's localStorage format or a JSON parser.
       return change(s, /  serialize\(\): string[\s\S]+$/, '}');
     case 'sim/cape/ClothSim.ts':
-      return change(s, "import { QUALITY } from '../../config/quality';",
-        'const QUALITY = { cape: { substeps: 2, iterations: 3 } };');
+      return change(s, "import { QUALITY } from '../../config/quality';", '')
+        .replaceAll('QUALITY.cape.', 'CAPE_CLOTH.');
     case 'render/camera/CameraDirector.ts':
       return change(s, "import { PerspectiveCamera, Vector3 } from 'three/webgpu';",
         fs.readFileSync(path.join(here, 'Camera.ts'), 'utf8'));

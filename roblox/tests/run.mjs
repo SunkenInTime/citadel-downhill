@@ -105,6 +105,16 @@ const luau = process.env.LUAU || (process.platform === 'win32' && fs.existsSync(
 const test = path.join(output, 'parity.luau');
 fs.writeFileSync(path.join(output, 'fixtures.luau'), 'return ' + dump({ keys, cases }) + '\n');
 fs.copyFileSync(new URL('./parity.luau', import.meta.url), test);
-const proc = spawnSync(luau, ['-O2', test], { stdio: 'inherit', timeout: 240000, cwd: output });
-if (proc.error) throw proc.error;
-process.exitCode = proc.status ?? 1;
+// The cape renderer's inner loop uses native Luau vectors. Feed it the
+// same compiled constants as the reference cape on the command line.
+const solver = fs.readFileSync(new URL('../src/client/CapeCloth.luau', import.meta.url), 'utf8');
+const standalone = solver.replace(/local E = game:GetService\("ReplicatedStorage"\).Engine\r?\nlocal K = require\(E.sim.cape.ClothSim\)/,
+  'local K = require("./generated/Engine/sim/cape/ClothSim")');
+if (solver === standalone) throw Error('Cannot resolve the cloth tuning for the CLI');
+fs.writeFileSync(path.join(output, 'CapeCloth.luau'), standalone);
+fs.copyFileSync(new URL('./cloth.luau', import.meta.url), path.join(output, 'cloth.luau'));
+for (const file of ['cloth.luau', test]) {
+  const proc = spawnSync(luau, ['-O2', file], { stdio: 'inherit', timeout: 240000, cwd: output });
+  if (proc.error) throw proc.error;
+  if (proc.status !== 0) process.exit(proc.status ?? 1);
+}

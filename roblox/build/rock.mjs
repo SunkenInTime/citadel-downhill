@@ -11,7 +11,13 @@ const smooth = (a,b,x) => {
   const t = sat((x-a)/(b-a));
   return t*t*(3-2*t);
 };
-const hash = (x,y) => fract(Math.sin(x*127.1+y*311.7)*43758.5453123);
+// Keep the dot product in WGSL's float32 domain. At the far end of a
+// massif a double-precision sine hash gives a different set of peaks.
+const f32 = Math.fround;
+const hash = (x,y) => {
+  const p=f32(f32(x*f32(127.1))+f32(y*f32(311.7)));
+  return fract(f32(f32(Math.sin(p))*f32(43758.5453123)));
+};
 function noise(x,y) {
   const i=Math.floor(x), j=Math.floor(y);
   const u=smooth(0,1,x-i), v=smooth(0,1,y-j);
@@ -40,7 +46,16 @@ function byte(n) {
 
 // The first three colour channels of both meshes carry surface attributes.
 // The tangent .w is the handedness of this UV island.
-function paintFaces(g,size,albedo,normalMap,relief,shade) {
+// A shared GLB faces five directions in the valley. Bake the displaced
+// facets of each instance, including the reflected winding of two ranges.
+function facet(pos,a,b,c) {
+  const edge = i => [0,1,2].map(k=>pos[3*i+k]-pos[3*a+k]);
+  const [u,v,w]=edge(b), [x,y,z]=edge(c);
+  const n=unit(v*z-w*y,w*x-u*z,u*y-v*x);
+  return dot(n,[-pos[3*a],22-pos[3*a+1],-110-pos[3*a+2]]) < 0 ? tint(n,-1) : n;
+}
+
+function paintFaces(g,size,albedo,normalMap,relief,shade,displaced) {
   const bytes=Buffer.alloc(size*size*4);
   const {indices,uv,position,normals,tangent,colors}=g;
   for (let f=0; f<indices.length; f+=3) {
@@ -50,6 +65,7 @@ function paintFaces(g,size,albedo,normalMap,relief,shade) {
     const cx=uv[c*2]*size-0.5-x, cy=uv[c*2+1]*size-0.5-y;
     const det=bx*cy-by*cx;
     if (Math.abs(det)<0.0001) continue;
+    const face=displaced && facet(displaced,a,b,c);
     const xmin=Math.max(0,Math.ceil(x+Math.min(0,bx,cx))), xmax=Math.min(size-1,Math.floor(x+Math.max(0,bx,cx)));
     const ymin=Math.max(0,Math.ceil(y+Math.min(0,by,cy))), ymax=Math.min(size-1,Math.floor(y+Math.max(0,by,cy)));
     for (let j=ymin;j<=ymax;++j) for (let i=xmin;i<=xmax;++i) {
@@ -65,7 +81,7 @@ function paintFaces(g,size,albedo,normalMap,relief,shade) {
       const dz=Math.max(0.2,normalMap[k+2]/127.5-1);
       const bumped=unit(nx*dz+tx*dx+(ny*tz-nz*ty)*dy,ny*dz+ty*dx+(nz*tx-nx*tz)*dy,nz*dz+tz*dx+(nx*ty-ny*tx)*dy);
       const color=shade(p,n,bumped,[at(colors,0,4),at(colors,1,4),at(colors,2,4)],
-        [toLinear[albedo[k]],toLinear[albedo[k+1]],toLinear[albedo[k+2]]]);
+        [toLinear[albedo[k]],toLinear[albedo[k+1]],toLinear[albedo[k+2]]],face);
       const o=4*(j*size+i);
       bytes[o]=byte(color[0]); bytes[o+1]=byte(color[1]); bytes[o+2]=byte(color[2]); bytes[o+3]=255;
     }
@@ -131,20 +147,32 @@ function foldHeight(x,y,z,i) {
   return (uplift*222+peak*252+bend*78+gully*48-204)*smooth(108,510,y);
 }
 
-function alpine(A,sun) {
+function alpine(A,sun,sunColor,index) {
   const key=unit(sun[0]*0.39,sun[1]*0.91,sun[2]*1.88);
-  return ([x,y,z],n,N,[cavity,smoothness,tier],alb) => {
-    const cav=smooth(0.2,0.9,cavity), h=y+0.62*foldHeight(x,y,z,0), t=sat(h/590);
-    const u=z*Math.abs(n[0])+x*Math.abs(n[2]);
+  const shift=index*977.3, back=A.back[index-2];
+  const behind = index===0 ? A.nearAir : index===1 ? A.farEndAir : back.air;
+  const scale = back?.scale ?? (index===1 ? [1.15,1.1*A.heightScale,-1] : [1,A.heightScale,1]);
+  const tilt = index===1 ? -18*Math.PI/180 : 0, cs=Math.cos(tilt), sn=Math.sin(tilt);
+  const normal=([nx,ny,nz])=>{
+    const x=nx/scale[0],y=ny/scale[1];
+    const z=index===1 ? -(nz+ny*0.02) : nz/scale[2]-y*A.fall;
+    return unit(cs*x+sn*z,y,cs*z-sn*x);
+  };
+  return ([x,y,z],local,detail,[cavity,smoothness,tier],alb,face) => {
+    const base=normal(local),n=unit(...mix(base,face,0.76));
+    const N=unit(...normal(detail).map((v,j)=>v+n[j]-base[j]));
+    const cav=smooth(0.2,0.9,cavity), h=y+0.62*foldHeight(x,y,z,index), t=sat(h/590);
+    const u=(z+shift)*Math.abs(local[0])+(x-shift)*Math.abs(local[2]);
     const low=Math.exp(-Math.max(0,h)/A.hazeH);
-    const far=1-Math.exp(-Math.hypot(x-2150,z+1300)/A.hazeDist);
-    const tierAir=A.tierAir[tier<0.25?0:tier<0.75?1:2], behind=A.nearAir;
+    const far=1-Math.exp(-Math.hypot(x*scale[0]+A.origin[0]-(back?.west||0),
+      z*scale[2]+A.origin[2]+(back?.along??(index===1?-8400:0))+1100)/A.hazeDist);
+    const tierAir=A.tierAir[tier<0.25?0:tier<0.75?1:2];
     const recede=sat(behind+tierAir*0.4+far*0.08);
     const lum=dot(luminance,alb);
     const baked=Math.max(smooth(0.25,0.75,smoothness),smooth(0.5,0.82,lum));
-    const load=noise(x/A.snowLoadLen+5.3,z/A.snowLoadLen+1.9)*0.7+
-      noise(2.3*x/A.snowLoadLen+17.1,2.3*z/A.snowLoadLen+3.3)*0.3;
-    const fall=noise((x+z*0.6)*0.021+3.1,h*0.0035+7.7)*0.6+
+    const qx=(x+shift)/A.snowLoadLen,qz=(z-shift*0.6)/A.snowLoadLen;
+    const load=noise(qx+5.3,qz+1.9)*0.7+noise(2.3*qx+17.1,2.3*qz+3.3)*0.3;
+    const fall=noise((x+z*0.6+shift)*0.021+3.1,h*0.0035+7.7)*0.6+
       noise((x-z)*0.058+11.9,h*0.009+1.3)*0.4;
     const line=smooth(0.3,0.6,t+(fall-0.5)*0.3);
     const gully=smooth(0.48,0.66,fall+(1-cav)*0.18)*line;
@@ -169,24 +197,30 @@ function alpine(A,sun) {
     const lit=mix(rockLit,col(A.snowLit),snowK);
     const facet=lerp(0.74,1.12,smooth(0.1,0.9,light));
     const model=lerp(0.8,1.1,smooth(-0.25,0.95,broad));
-    let paint=mix(tint(mix(shade,col(A.snowShade),snowK*0.95),model),tint(lit,lerp(facet*model,1,snow)),exposure);
+    const body=smooth(0.15,0.85,(light+broad)*0.5);
+    const ice=tint(mix(col(A.snowShade),lit,body*0.55+0.45),lerp(...A.snowBody,body));
+    const glow=mix(tint(lit,facet*model),ice,snow).map((v,j)=>v*col(sunColor)[j]);
+    let paint=mix(tint(mix(shade,col(A.snowShade),snowK*0.95),lerp(model,1,snow*0.5)),glow,exposure);
     paint=tint(paint,lerp(lerp(0.66,1.17,rib),1,snow));
     paint=mix(paint,col(A.alpenglow),shoulder*smooth(0.4,0.89,light)*snow*0.34);
+    const grey=dot(paint,luminance);
+    paint=mix(paint,mix(mix([grey,grey,grey],paint,0.75),col(A.hazeHigh),0.15),recede*A.recedeFlatten);
+    paint=mix(paint,col(A.hazeHigh),sat(far*0.3+behind)*(1-exposure)*0.1225);
     const air=sat(low*lerp(0.45,0.85,far)+far*A.hazeUpper+tierAir*lerp(0.6,1,far)+behind*lerp(1,0.8,t));
-    const plume=noise((z+x*0.47)/378,h/43)*0.68+noise((z+x*0.47)/116,h/17)*0.32;
+    const plume=noise((z+shift+x*0.47)/378,h/43)*0.68+noise((z+shift+x*0.47)/116,h/17)*0.32;
     const cloud=smooth(0.48,0.79,plume)*smooth(0.12,0.36,t)*(1-smooth(0.34,0.59,t))*(1-recede*0.7);
     return mix(mix(paint,mix(col(A.haze),col(A.hazeHigh),smooth(0.05,0.6,t)),air),col(A.spindrift),cloud*0.48);
   };
 }
 
-export async function rockTexture(name,p,look) {
-  const range=name==='alpine';
-  const size=1024;
+export async function rockTexture(name,p,look,index,displaced) {
+  const range=index!==undefined;
+  const size=range && index>1 ? 512 : 1024;
   const read = data=>sharp(data).resize(size,size).removeAlpha().raw().toBuffer();
   const [pigment,normal]=await Promise.all([read(p.pigment),read(p.normalMap)]);
   const top=Math.max(...p.position.filter((_,i)=>i%3===1));
-  const fn=range?alpine(look.ALPINE,look.SUN_DIR):basalt(look.CLIFF_LOOK,top,look.SUN_DIR);
-  const pixels=paintFaces(p,size,pigment,normal,p.relief*(range?0.6:look.CLIFF_LOOK.relief),fn);
+  const fn=range?alpine(look.ALPINE,look.SUN_DIR,look.SUN_COLOR,index):basalt(look.CLIFF_LOOK,top,look.SUN_DIR);
+  const pixels=paintFaces(p,size,pigment,normal,p.relief*(range?0.6:look.CLIFF_LOOK.relief),fn,displaced);
   const id=name+'Pigment';
   pack(id,pixels);
   return {id,size};

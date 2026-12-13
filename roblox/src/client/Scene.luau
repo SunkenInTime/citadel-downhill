@@ -52,47 +52,88 @@ local function setSky(self,practice)
 	Lighting.FogEnd=if practice then 145 else 100000
 end
 
--- All yielding content creation happens outside the render callback. A reset
--- normally shares the visible course, even if the rider changes practice spots.
+-- Mesh conversion yields while Roblox freezes each piece. Keep the sky,
+-- terrain and structure builders running independently during those waits.
+-- Their geometry is independent. Finish before exposing the course, even
+-- if one builder fails, so an old task can never write into the next scene.
+local function prepare(jobs,progress)
+	local finished, failure=0,nil
+	local function build(job)
+		local ok,err=xpcall(job[2],debug.traceback)
+		if not ok then failure=failure or err end
+		job.done=true
+		finished+=1
+	end
+	for _,job in jobs do task.defer(build,job) end
+	local reported=-1
+	while finished<#jobs do
+		if finished~=reported then
+			reported=finished
+			for _,job in jobs do
+				if not job.done then
+					progress(0.2+0.7*finished/#jobs,job[1])
+					break
+				end
+			end
+		end
+		task.wait()
+	end
+	if failure then error(failure) end
+end
+
+-- A reset normally shares the visible course, even in a new practice spot.
 function Scene:load(run,progress)
 	local view,c,s = workspace.CurrentCamera,run.course,run.s
 	local practice=run.mode=="park"
 	local point=Vector3.new(s.x,s.y,s.z)
 	run:camera(view,1/60)
-	progress(0.2,if practice then "Laying out the grid" else "Raising the citadel")
-	setSky(self,practice)
-	self.sky:update(view.CFrame.Position,if run.mode=="title" then run.t else run.s.runTime,c,run.citadel)
-	if self.course~=c then
+	local changed=self.course~=c
+	if changed then
+		if self.nextGround then self.nextGround.parent:Destroy(); self.nextGround=nil end
 		if self.world then self.world:Destroy() end
 		self.world=folder("Course",self.root)
-		self.ground=Terrain.new(self.world,c,practice)
-		self.basin=if practice then nil else Basin.new(self.world,c)
+		self.ground=Terrain.new(folder("Slopes",self.world),c,practice)
 		self.meadow,self.structures,self.blocks=nil,nil,nil
 		if self.shadow then self.shadow:destroy() end
 		self.shadow=Shadow.new(self.root,practice)
 		self.course=c
+	elseif self.nextGround and run.mode~="title" then
+		self.ground.parent:Destroy()
+		self.ground=self.nextGround
+		self.nextGround=nil
+		self.ground.parent.Parent=self.world
 	end
-	progress(0.42,if practice then "Setting the slopes" else "Shaping the valley")
-	self.ground:plan(point)
-	while self.ground.busy do task.wait() end
-	self.ground:fill()
-	progress(0.66,if practice then "Placing obstacles" else "Building the walls")
-	if practice then
-		if not self.blocks then
-			self.blocks=Whitebox.new(self.world,c,if run.route=="yard" then run.grid.spots else {})
-		end
-		while self.blocks.busy do task.wait() end
-		self.blocks:load(point.Z)
-	else
-		self.structures=self.structures or Structures.new(self.world,c)
-		while self.structures.busy do task.wait() end
-		self.structures:build(point)
-		self.flocks=self.flocks or Flocks.new(self.root)
-		self.flocks:reset(c,run.citadel)
-		progress(0.81,"Growing the meadow")
-		self.meadow=self.meadow or Meadow.new(self.world,c)
-		self.meadow:update(view.CFrame,s,run.t)
-	end
+	prepare({
+		{if practice then "Laying out the grid" else "Raising the citadel",function()
+			setSky(self,practice)
+			self.sky:update(view.CFrame.Position,if run.mode=="title" then run.t else s.runTime,c,run.citadel)
+		end},
+		{if practice then "Setting the slopes" else "Shaping the valley",function()
+			if changed then self.basin=if practice then nil else Basin.new(self.world,c) end
+			self.ground:plan(point)
+			self.ground:fill()
+		end},
+		{if practice then "Placing obstacles" else "Building the walls",function()
+			if practice then
+				if not self.blocks then
+					self.blocks=Whitebox.new(self.world,c,if run.route=="yard" then run.grid.spots else {})
+				end
+				while self.blocks.busy do task.wait() end
+				self.blocks:load(point.Z)
+			else
+				self.structures=self.structures or Structures.new(self.world,c)
+				while self.structures.busy do task.wait() end
+				self.structures:build(point)
+				self.flocks=self.flocks or Flocks.new(self.root)
+				self.flocks:reset(c,run.citadel)
+			end
+		end},
+		{"Growing the meadow",function()
+			if practice then return end
+			self.meadow=self.meadow or Meadow.new(self.world,c)
+			self.meadow:update(view.CFrame,s,run.t)
+		end},
+	},progress)
 	if self.flocks then self.flocks.part.Parent=if practice then nil else self.root end
 	progress(0.9,"Fitting the bike")
 	self.rider=self.rider or Rider.new(self.root)
@@ -100,6 +141,13 @@ function Scene:load(run,progress)
 	if run.ghost and not self.ghost then self.ghost=Rider.new(nil,true,true) end
 	self:draw(run,1/60,view,false)
 	progress(1,"")
+	-- The title camera is more than two kilometres from the start. Use
+	-- idle title frames to stream the opening under a detached parent.
+	if run.mode=="title" and not self.nextGround then
+		local start=c.start
+		self.nextGround=Terrain.new(folder("Slopes",Instance.new("Folder")),c,false)
+		self.nextGround:update(Vector3.new(start.x,c:heightAt(start.x,start.z,1e9),start.z))
+	end
 end
 
 function Scene:draw(run,delta,view,showGhost)
@@ -114,8 +162,8 @@ function Scene:draw(run,delta,view,showGhost)
 	if lens.Enabled then
 		local distance=(eye-point).Magnitude
 		lens.FocusDistance=distance
-		lens.InFocusRadius=math.max(1.08,distance*0.18)
-		lens.NearIntensity=math.clamp((sample.speed-3)/50,0,0.46)
+		lens.InFocusRadius=math.max(0.48,distance*0.08)
+		lens.NearIntensity=math.clamp((sample.speed-3)/31,0,0.9)
 	end
 	self.ground:update(point)
 	if self.blocks then
@@ -130,9 +178,12 @@ function Scene:draw(run,delta,view,showGhost)
 	end
 	local cape = self.rider.cape
 	cape.surface=run.course:heightAt(sample.x,sample.z,sample.y+1)
+	cape.clock=run.t
+	cape.drive.glide=if run.s.gliding then 1 else 0
 	cape.drive.still=if run.s.stillness>0 then 1 else 0
 	cape.drive.updraft=if run.course:updraftAt(sample.x,sample.y,sample.z) then 1 else 0
 	cape.drive.chargeLeft=run.s.glideCharge/(1.6+0.2*run.s.tier)
+	self.rider:shade(run.s.shadowed,delta,run.snap)
 	self.rider:update(sample,delta,run.snap)
 	self.shadow:update(run.course,self.rider,sample,run.snap)
 	self.spray:update(run,view,delta)

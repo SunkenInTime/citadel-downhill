@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { zstdCompressSync, constants } from 'node:zlib';
 import { root, output } from './compile.mjs';
+import { fieldPigment } from './meadow.mjs';
 
 // Import exactly the TypeScript that Vite serves. No HTTP listener or browser.
 export async function web(build, plugins = []) {
@@ -70,18 +71,22 @@ export async function sward(load) {
   const pixels = Buffer.alloc(data.length);
   const {mulberry32} = await load('core/rng');
   const rand = mulberry32(193);
+  const { MEADOW } = await load('config/look');
+  const pigment = fieldPigment(MEADOW);
   const sat = n => Math.min(255, Math.max(0, Math.round(n)));
   const sample = (x,z,k) => data[((z & (width-1))*width+(x & (width-1)))*4+k]/255;
   for (let j=0;j<width;j++) for (let i=0;i<width;i++) {
     const pixel=(j*width+i)*4;
     const sun = sample(i,j,0), height = sample(i,j,1), crease=sample(i,j,2);
     const stroke = (sample(i,j,3)+sample(i-1,j+1,3)+sample(i-2,j+2,3))/3;
-    const crown = (height-0.7)*55+(sun-0.5)*54-(1-crease)*18;
-    const seed = Math.max(0,stroke-0.78)*214*rand();
-    const v = 221+crown+(rand()-0.5)*45;
-    pixels[pixel] = sat(v+seed);
-    pixels[pixel+1] = sat(v+4+seed*0.51);
-    pixels[pixel+2] = sat(v-7+seed*1.2);
+    const [mass, heads] = pigment(96 * (i+0.5)/width, 96 * (j+0.5)/width);
+    const crown = (height-0.7)*82+(sun-0.5)*87-(1-crease)*36;
+    const seed = Math.max(0,stroke-0.68)*260*rand();
+    const v = 228+crown+(rand()-0.5)*52;
+    const petals = heads * MEADOW.farBloomAmt * (88+seed);
+    pixels[pixel] = sat(v*(1-mass*(1-MEADOW.farMassTint[0])) + seed + petals*1.55);
+    pixels[pixel+1] = sat((v+4)*(1-mass*(1-MEADOW.farMassTint[1])) + seed*0.51 + petals);
+    pixels[pixel+2] = sat((v-7)*(1-mass*(1-MEADOW.farMassTint[2])) + seed*1.2 + petals*2.8);
     pixels[pixel+3] = 255;
   }
   pack('Sward',pixels);

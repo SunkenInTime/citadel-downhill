@@ -3,6 +3,8 @@
 -- Resample the same triangular surface the wheels contact. The moving window
 -- has one vertex per metre under the rider and progressively coarser distant tiles.
 local Mesh = require(script.Parent.Mesh)
+local Light = require(script.Parent.MeadowLight)
+local fieldSample = require(script.Parent.Field).height
 local Forest = require(script.Parent.Forest)
 local Terrain = {}
 Terrain.__index = Terrain
@@ -68,24 +70,28 @@ end
 
 function Terrain.cloud(x, z, t)
 	local u, v = x + 1.08 * t, z + 2.9 * t
-	local i = math.floor(v / 1600 % 1 * 512) * 512 + math.floor((u + v * 0.37) / 2850 % 1 * 512)
-	return smooth(0.59, 0.79, buffer.readu8(stands, 262144 + i) * (1 / 255))
+	-- Sample mip 1 at texel centres with wrapping, as in the web shader.
+	-- A nearest-neighbour read produces rectangular shadows 5.6 m wide.
+	local fx, fz = (u + v * 0.37) * (512 / 2850) - 0.5, v * (512 / 1600) - 0.5
+	local a, b = math.floor(fx), math.floor(fz)
+	local i, j = a % 512, (a + 1) % 512
+	local k, l = 262144 + b % 512 * 512, 262144 + (b + 1) % 512 * 512
+	local dx, dz = fx - a, fz - b
+	local r0 = buffer.readu8(stands, k+i)*(1-dx)+buffer.readu8(stands, k+j)*dx
+	local r1 = buffer.readu8(stands, l+i)*(1-dx)+buffer.readu8(stands, l+j)*dx
+	return smooth(0.59,0.79,(r0+(r1-r0)*dz)/255)
 end
 
-local function surface(x, z, wall, facing, ceiling, cloud)
-	local shade = math.max(math.clamp(ceiling * 1.4, 0, 1), math.clamp((x - wall - 21 + math.noise(z / 19, x / 12) * 14) / 8, 0, 1))
-	local slope = if x > wall + 2 then 1 else smooth(0.17, 0.37, facing)
-	local dome, tall = Terrain.stand(x, z)
-	-- Two scales of cloud-edge light and the meadow's 29 x 47 m swells.
-	local big = math.noise(x / 29 + 5.3, z / 47 + 1.9)
-	local mid = math.noise(x / 14 + 13.1, z / 14 + 7.7)
-	local fine = math.noise(x / 5.5 + 3.7, z / 5.5 + 9.1)
-	local v = big * 0.46 + mid * 0.34 + fine * 0.20
-	local broad = smooth(-0.18, 0.07, v)
-	local crest = smooth(-0.06, 0.14, v * 0.5 + math.noise(x / 23 + 21.7, z / 39 + 8.3) * 0.5)
-	local light = (0.48 + 0.63 * cloud) * (0.68 + 0.32 * slope)
-	local value = light * (0.63 + 0.18 * broad + 0.19 * crest) + (dome - 0.5) * 0.14 + (tall - 0.75) * 0.15
-	return shade, math.clamp(value, 0, 1)
+local function surface(x, z, wall, facing, ceiling, cloud, cover)
+	local spur = Light.spur(x,z,wall,cover)
+	local shade = 1 - (1-smooth(0.13,0.6,ceiling)) * (1-spur)
+	local slope = 0.74 + 0.26*smooth(0.17,0.37,facing)
+	local gain = slope+(1.1-slope)*smooth(wall+2,wall+7,x)
+	local dome, tall = Terrain.stand(x,z)
+	local broad,crest = Light.tone(x,z,0)
+	local light = (0.48 + 0.63 * cloud) * gain
+	local value = light * (0.60 + 0.22 * broad + 0.26 * crest) + (dome - 0.5) * 0.14 + (tall - 0.75) * 0.15
+	return shade, math.clamp(value, 0, 1), gain
 end
 
 -- The render grid and source field both have integral metre vertices.
@@ -139,18 +145,19 @@ function Terrain.light(field, x, z, wall)
 	local d = buffer.readf32(ceilData, k01)
 	local e = buffer.readf32(ceilData, k11)
 	local ceiling = (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v
-	return surface(x, z, wall, facing, ceiling, Terrain.cloud(x, z, 0))
+	local cover = if x>wall+8 then fieldSample(field,ceilData,wall-0.6,z) else 0
+	return surface(x, z, wall, facing, ceiling, Terrain.cloud(x, z, 0),cover)
 end
 
-local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset)
+local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover)
 	local facing = (0.47 - dx * 0.79 - dz * 0.39) / math.sqrt(dx * dx + 1 + dz * dz)
-	local shade, value = surface(x, z, wall, facing, buffer.readf32(ceilData, offset), Terrain.cloud(x, z, 0))
+	local shade, value = surface(x, z, wall, facing, buffer.readf32(ceilData, offset), Terrain.cloud(x, z, 0),cover)
 	local crop = buffer.readu8(mapData, offset) * (1 / 255)
 	local flowers = buffer.readu8(mapData, offset + 1) * (1 / 255)
 	local lane = buffer.readu8(mapData, offset + 2) * (1 / 255)
 	local stone = buffer.readu8(mapData, offset + 3) * (1 / 255)
 	local grain = math.noise(x / 2.4, z / 2.2, 2.8)
-	local k = math.clamp(value + grain * 0.19 + lane * 0.067 + flowers * 0.16, 0, 1)
+	local k = math.clamp(value * 0.91 + grain * 0.285 + lane * 0.05 + flowers * 0.12, 0, 1)
 	local invCrop = 1 - crop
 	local sr = coolR + (hotR - coolR) * k
 	local sg = coolG + (hotG - coolG) * k
@@ -202,7 +209,7 @@ local function tilePart(self, tx, tz, stride, distant)
 	local colors = table.create(estVerts)
 	local uv = table.create(estVerts)
 	local vx = if not yard and not distant then table.create(estVerts) else nil
-	local vy = if not yard and not distant then table.create(estVerts) else nil
+	local vy = if not yard then table.create(estVerts) else nil
 	local vz = if not yard and not distant then table.create(estVerts) else nil
 	local palette = {}
 	local nVerts = 0
@@ -221,9 +228,8 @@ local function tilePart(self, tx, tz, stride, distant)
 		end
 		colors[nVerts] = cid
 		uv[nVerts] = mesh:AddUV(if yard then Vector2.new(x * 0.2, z * 0.2) else Vector2.new((cs * x - sn * z) * (1 / 96), (sn * x + cs * z) * (1 / 96)))
-		if vx then
-			vx[nVerts], vy[nVerts], vz[nVerts] = x, h, z
-		end
+		if vy then vy[nVerts] = h end
+		if vx then vx[nVerts], vz[nVerts] = x, z end
 		return nVerts
 	end
 
@@ -247,11 +253,12 @@ local function tilePart(self, tx, tz, stride, distant)
 	for j = 0, count do
 		local z = z0 + span - j * stride
 		local wall = c:wallX(z)
+		local cover = if not yard and x0+span>wall+8 then fieldSample(hf,ceilData,wall-0.6,z) else 0
 		local base = if distant then c:wallBase(z) else 0
 		if self.streaming and os.clock() - started > 0.0012 then
 			task.wait()
 			started = os.clock()
-			if not self.parent.Parent then mesh:Destroy(); return nil end
+			if not self.parent.Parent then Mesh.release(mesh); return nil end
 		end
 		for column = 1, width do
 			local x = columns[column]
@@ -275,7 +282,7 @@ local function tilePart(self, tx, tz, stride, distant)
 				g += (yshG - g) * shadow
 				b += (yshB - b) * shadow
 			else
-				r, g, b = groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset)
+				r, g, b = groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover)
 			end
 			local v = vertexRGB(x, h, z, r, g, b)
 			if column > 1 and j > 0 then
@@ -308,7 +315,7 @@ local function tilePart(self, tx, tz, stride, distant)
 
 	if self.streaming and os.clock() - started > 0.0012 then
 		task.wait()
-		if not self.parent.Parent then mesh:Destroy(); return nil end
+		if not self.parent.Parent then Mesh.release(mesh); return nil end
 	end
 
 	local part = Mesh.part(mesh, if distant then "Valley" else "Ground", true)
@@ -321,7 +328,19 @@ local function tilePart(self, tx, tz, stride, distant)
 		local items = {
 			{ part = part, pos = origin, rot = CFrame.identity, size = part.Size, scaledPos = origin },
 		}
-		local ok = Forest.add(c, folder, x0, z0, span, items, self.streaming, function()
+		-- Tree roots belong on these exact 8 m triangles. Sampling the
+		-- finer riding field lets a tree hover where a sharp crest was lost.
+		local function floorAt(x,z)
+			local u,v = (x-x0)/stride,(z0+span-z)/stride
+			-- The south edge belongs to this tile and lands on the last row.
+			local i,j = math.floor(u),math.min(count-1,math.floor(v))
+			local k = 1+i+j*width
+			u,v = u-i,v-j
+			local h00,h11 = vy[k],vy[k+width+1]
+			return if u>=v then h00+(u-v)*(vy[k+1]-h00)+v*(h11-h00)
+				else h00+(v-u)*(vy[k+width]-h00)+u*(h11-h00)
+		end
+		local ok = Forest.add(floorAt, folder, x0, z0, span, items, self.streaming, function()
 			return self.parent.Parent ~= nil
 		end)
 		if not ok then
@@ -337,10 +356,12 @@ end
 -- occlusion, parallax and shared tile boundaries intact at low draw distances.
 local function compress(tileData, eye, useBulk)
 	local dist = (tileData.center - eye).Magnitude
-	-- At 192 m per side a tile reaches 136 m towards the rider. Keep
-	-- even its closest corner outside the 365 m of full-size gates.
-	local nearest = math.max(1, dist - 136)
-	local scale = math.min(1, math.ceil(32 * 378 / nearest) / 32)
+	-- In the course corridor keep the nearest corner beyond the full-size
+	-- gates. All trees are west of that corridor. There the far corner
+	-- needs to stay in front of the mountain backdrop or it cuts through
+	-- the hills and leaves the treetops suspended in the sky.
+	local scale = if tileData.center.X < -192 then math.min(1,math.floor(64*366/(dist+136))/64)
+		else math.min(1,math.ceil(32*378/math.max(1,dist-136))/32)
 	if scale == tileData.scale and tileData.parented then
 		return
 	end
@@ -419,7 +440,7 @@ end
 function Terrain.new(parent, course, yard)
 	local self = setmetatable({
 		course = course, parent = parent, yard = yard,
-		tiles = {}, distant = {}, queue = {}, pending = {},
+		tiles = {}, distant = {}, queue = {}, pending = {}, workers = 0,
 		moveParts = {}, moveCFrames = {}, prevMoveCount = 0,
 	}, Terrain)
 	return self
@@ -454,9 +475,9 @@ function Terrain:plan(point)
 			end
 			return
 		end
-		-- Hysteresis on downgrades keeps a wandering front wheel from
-		-- alternately remeshing both sides of a patch boundary.
-		if not old or force or old.level > level or old.level < level and distance > 125 then
+		-- A better mesh is valid at every coarser level. Keep it until
+		-- eviction instead of rebuilding the same strip behind the bike.
+		if not old or force or old.level > level then
 			table.insert(pending,{x=x,z=z,level=level,key=key,distance=distance,distant=distant})
 		end
 	end
@@ -522,43 +543,54 @@ end
 -- Conversion to a MeshPart yields several times. Let other tiles make
 -- progress during those waits. Jobs share a queue so a turn or a retry can
 -- change the priorities between any two conversions.
-function Terrain:fill(streaming)
-	if self.busy or #self.queue==0 then return end
-	self.busy,self.streaming=true,streaming
-	local remaining = math.min(#self.queue, if streaming then 3 else 4)
-	local failed
-	local function worker()
-		while self.parent.Parent and not failed do
-			local job = table.remove(self.queue,1)
-			if not job then return end
-			local key = job.key
-			if self.pending[key] then continue end
-			self.pending[key] = job
-			assemble(self,job)
-			self.pending[key] = nil
-			local wanted = self.want[key]
-			if type(wanted)=="table" then
-				table.insert(self.queue,1,wanted)
-			end
-		end
+local function consume(self)
+	while self.parent.Parent and not self.failure do
+		local job = table.remove(self.queue,1)
+		if not job then return end
+		local key = job.key
+		if self.pending[key] then continue end
+		self.pending[key] = job
+		assemble(self,job)
+		self.pending[key] = nil
+		local wanted = self.want[key]
+		if type(wanted)=="table" then table.insert(self.queue,1,wanted) end
 	end
-	texture(if self.yard then "Grid" else "Meadow")
-	for _=1,remaining do
-		task.defer(function()
-			local ok,err = xpcall(worker,debug.traceback)
-			if not ok then failed=err end
-			remaining -= 1
-		end)
+end
+
+local function worker(self)
+	local ok,err = xpcall(consume,debug.traceback,self)
+	if not ok then self.failure=err end
+	self.workers-=1
+	if self.workers==0 then self.busy,self.streaming=false,false end
+end
+
+-- A small update can start just one worker. Refill the other slots as
+-- the rider crosses tile boundaries even while that first job is yielding.
+local function dispatch(self,limit)
+	for _=1,math.min(limit-self.workers,#self.queue) do
+		self.workers+=1
+		self.busy=true
+		task.defer(worker,self)
 	end
-	repeat task.wait() until remaining==0
-	self.busy,self.streaming=false,false
-	if failed then self.failure=failed;error(failed) end
+end
+
+function Terrain:fill()
+	self.streaming=false
+	if #self.queue>0 then
+		texture(if self.yard then "Grid" else "Meadow")
+		dispatch(self,4)
+	end
+	while self.busy do task.wait() end
+	if self.failure then error(self.failure) end
 end
 
 function Terrain:update(point)
 	if self.failure then error(self.failure) end
 	self:plan(point)
-	if not self.busy and #self.queue > 0 then task.defer(self.fill, self, true) end
+	if #self.queue>0 and self.workers<3 then
+		self.streaming=true
+		dispatch(self,3)
+	end
 end
 
 return Terrain

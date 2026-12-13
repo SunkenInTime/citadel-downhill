@@ -55,6 +55,10 @@ function Feedback:event(e,s)
 	local kind = e.type
 	if self.onEffect then self.onEffect(e,s) end
 	if kind=="land" then
+		-- As in the downhill HUD, let short clean hops pass quietly. In the
+		-- sandbox the distance and the result are part of the experiment.
+		if self.run.mode~="park" and self.trickTime~=s.t and e.grade~="butter" and e.grade~="sketchy"
+			and s.airT<=(if e.grade=="clean" then 1.4 else 0.9) then return end
 		local mark = self.last
 		if mark and mark.piece=="landing" and s.takeoffZ<mark.z and s.takeoffZ>mark.z-16 then
 			self:measure(mark,s)

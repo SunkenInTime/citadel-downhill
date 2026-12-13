@@ -77,10 +77,10 @@ function InputDisplay.desktop(hud,app)
 	local w,h = hud.w,hud.h
 	local practice = app.run.mode=="park"
 	local dark = if practice then UI.ink else UI.white
-	local group = UI.frame(hud.root,w-353,h-(if practice then 107 else 202),324,92)
+	local group = UI.frame(hud.root,w-(if practice then 353 else 361),h-(if practice then 107 else 201),324,92)
 	local list = {}
 	local function hint(str,x,y,width)
-		local l = UI.label(group,str,x,y,width,16,10,dark,true)
+		local l = UI.label(group,str,x,y,width,16,if practice then 10 else 11,dark,true)
 		if not practice then UI.softText(l) end
 	end
 	local border = if practice then UI.dim else UI.white
@@ -89,7 +89,7 @@ function InputDisplay.desktop(hud,app)
 	local transparency = if practice then 0.14 else 0.7
 	for _,v in {
 		{"heavy","SHIFT",0,47,52},{"left","A",74,47,25},{"down","S",103,47,25},
-		{"right","D",132,47,25},{"up","W",103,18,25},{"light","SPACE",180,47,79},
+		{"right","D",132,47,25},{"up","W",103,18,25},{"light","SPACE",174,47,if practice then 79 else 90},
 		{"trick",if practice then "J" else "L",272,47,23},{"style",if practice then "K" else "R",298,47,23},
 	} do
 		local mouse = v[3]>=272 and not practice
@@ -102,16 +102,15 @@ function InputDisplay.desktop(hud,app)
 	hint("pump",0,76,52)
 	hint("pedal",89,-1,53)
 	hint(if practice then "steer · S brake / reverse" else "steer · S brake",52,76,128)
-	hint("hop",180,76,79)
+	hint("hop",174,76,if practice then 79 else 90)
 	hint("trick · spin",262,76,68)
 	group.Visible = w>938 and h>452
 	return function()
-		local i = app.run.input
+		local i, cue = app.run.input, app.run:prompt()
 		for key,v in list do
 			local on = controls.held[key] or (key=="up" and i.up>0) or (key=="down" and i.down>0)
 				or (key=="left" and i.steer<0) or (key=="right" and i.steer>0) or (key=="heavy" and i.heavy>0)
-			local prompt = not practice and ((key=="up" and not app.run.usedPedal) or
-				(key=="heavy" and app.run.usedPedal and not app.run.usedPump and app.run.s.runTime>4))
+			local prompt = key==cue
 			local state = if on then 2 elseif prompt then 1 else 0
 			if v.state==state then continue end
 			v.state = state

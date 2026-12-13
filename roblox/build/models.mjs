@@ -91,12 +91,13 @@ function encode(id, faces, box, size, rigged, texture) {
   return { id, texture, center: size.map((s, i) => box[i] + s * 0.5), size, vertices: vertices.length, triangles: faces.length };
 }
 
-function createAsset(name, primitives, ratio, look, bones, texture) {
-  const yaw = name === 'city' ? look.CITADEL_PLACEMENT.rotY : 0;
+function createAsset(name, primitives, ratio, look, bones, texture, outputName=name) {
+  const yaw = name === 'city' ? look.CITADEL_PLACEMENT.rotY :
+    name === 'gateSun' ? 0.46 : name === 'gateShade' ? -0.42 : 0;
   const [x, y, z] = look.SUN_DIR, s = Math.sin(yaw), c = Math.cos(yaw);
   const sun = [x * c - z * s, y, z * c + x * s];
   const city = name === 'city';
-  const shade = shader(name, look, sun, city || ['gate', 'aqueduct', 'turretL', 'turretLB', 'turretS'].includes(name)
+  const shade = shader(name, look, sun, city || name.startsWith('gate') || ['aqueduct', 'ramp', 'turretL', 'turretLB', 'turretS'].includes(name)
     ? shadowMap(primitives, sun, city ? 4096 : 768) : null);
   const faces = [];
   for (const p of primitives) {
@@ -127,8 +128,8 @@ function createAsset(name, primitives, ratio, look, bones, texture) {
       faces.push([vertex(indices[i]), vertex(indices[i + 1]), vertex(indices[i + 2])]);
   }
   const chunks = [];
-  split(faces, (batch, b, size) => chunks.push(encode(name + (city ? 'Fine' : name.startsWith('alpine') ? '_' : '') + (chunks.length + 1), batch, b, size, !!bones, texture)), name === 'alpine' || name === 'alpine1' ? 106 : name.startsWith('alpine') ? 225 : 2000);
-  console.log(name, faces.length, 'triangles,', chunks.length, 'chunks');
+  split(faces, (batch, b, size) => chunks.push(encode(outputName + (city ? 'Fine' : name.startsWith('alpine') ? '_' : '') + (chunks.length + 1), batch, b, size, !!bones, texture)), name === 'alpine' || name === 'alpine1' ? 106 : name.startsWith('alpine') ? 225 : 2000);
+  console.log(outputName, faces.length, 'triangles,', chunks.length, 'chunks');
   return chunks;
 }
 
@@ -203,7 +204,12 @@ export async function models() {
       manifest.bones = Object.keys(nodes);
       manifest.backs = ['Torso', 'Pelvis'].map(bone => backField(bone, primitives));
     }
-    if (name === 'ship') {
+    if (name === 'gate') {
+      // The first two gates turn in opposite directions on the same slope.
+      // Keep their broad sunlit face and their blue returns as separate bakes.
+      for (const id of ['gate', 'gateSun', 'gateShade'])
+        manifest.meshes[id] = createAsset(id, primitives, ratio, look);
+    } else if (name === 'ship') {
       // Only the blue canvas takes dye. Preserve the hull, rigging and trim.
       const pigments = [[0.09,0.24,1],[0.025,0.65,0.62],[0.08,0.43,0.95],[0.47,0.14,0.93],[1,0.095,0.075]];
       for (const [i,dye] of pigments.entries()) {
@@ -211,10 +217,11 @@ export async function models() {
         manifest.meshes[id] = createAsset(id,primitives.map(p=>({...p,dye})),ratio,look);
       }
     } else if (name === 'alpine') {
-      const surface = await rockTexture(name, primitives[0], look);
       for (let i=0; i<2+look.ALPINE.back.length; i++) {
         const id = i ? name+i : name;
-        manifest.meshes[id] = createAsset(id, [massif(primitives[0],look.ALPINE,i)],
+        const mountain = massif(primitives[0],look.ALPINE,i);
+        const surface = await rockTexture(id,primitives[0],look,i,mountain.position);
+        manifest.meshes[id] = createAsset(id, [mountain],
           i<2 ? 0.48 : 0.18, look, null, surface);
       }
     } else if (name.startsWith('cliff') && primitives.length===1 && primitives[0].tangent) {
@@ -226,7 +233,16 @@ export async function models() {
       for (const [i, p] of primitives.entries())
         manifest.meshes['pine' + (i + 1)] = createAsset('pine' + (i + 1), [p], ratio, look);
     } else {
-      manifest.meshes[name] = createAsset(name, primitives, ratio, look, name === 'rider' ? manifest.bones : null);
+      // The mantle is only a source for the grass bank in Fortress.ts.
+      const pieces = /^(wall|turret)/.test(name) ? primitives.filter(p => p.material !== 'Fortress_Moss') : primitives;
+      manifest.meshes[name] = createAsset(name, pieces, ratio, look, name === 'rider' ? manifest.bones : null);
+    }
+    // The skyline keeps the original silhouettes beyond the detailed
+    // flags and ivy. Unrigged meshes stay inexpensive to move in batches.
+    if (/^(wall|turret|aqueduct|gate)/.test(name)) {
+      const id = 'vista_'+name;
+      const kit = primitives.filter(p=>p.material!=='Fortress_Moss');
+      manifest.meshes[id]=createAsset(name,kit,0.049,look,null,null,id);
     }
   }
   await scenery(look, (name, geometry) => {

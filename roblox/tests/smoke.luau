@@ -1,0 +1,188 @@
+-- Run using the Studio CLI's RunScript task on a local copy of the place.
+-- The two test-only scripts below are never saved into the exported game.
+local test=game:GetService("StudioTestService")
+local root=game:GetService("StarterPlayer").StarterPlayerScripts.Citadel
+local hook,count=string.gsub(root.Source,"App%.new%(%)%:launch%(%)","local app=App.new();app:launch()")
+assert(count==1,"Expected the regular client startup")
+print("CitadelBench begin",version())
+local result=Instance.new("RemoteEvent",game:GetService("ReplicatedStorage"))
+result.Name="BenchResult"
+local server=Instance.new("Script")
+server.Source=[==[
+local test=game:GetService("StudioTestService")
+local result=game:GetService("ReplicatedStorage"):WaitForChild("BenchResult")
+result.OnServerEvent:Connect(function(_,data) test:EndTest(data) end)
+task.delay(250,function() test:EndTest("timeout") end)
+]==]
+server.Parent=game:GetService("ServerScriptService")
+root.Source=hook..[==[
+
+local function trial()
+	local storage=game:GetService("ReplicatedStorage")
+	local Ride,Pose=require(storage.Race.Ride),require(storage.Race.Pose)
+	local Field=require(script.Field)
+	local r,controls,scene=app.run,app.controls,app.scene
+	local report={modes={},plots=0,lines=0}
+	local function waitFor(name,fn)
+		local deadline=os.clock()+48
+		repeat
+			task.wait()
+			assert(app.state~="error","Client stopped while testing "..name)
+			assert(os.clock()<deadline,"Timed out at "..name.." in "..app.state)
+		until fn()
+	end
+	local function ready(state)
+		waitFor(state,function() return app.state==state and app.hud.gui:GetAttribute("State")==state end)
+	end
+	local function checkMode()
+		ready("ride")
+		local group=Ride.pack(r)
+		local course=Ride.unpack(group)
+		assert(course and not Ride.unpack(group.."!") and not Ride.unpack(group:sub(1,-2)))
+		assert(not Ride.unpack(nil) and not Ride.unpack(""))
+		local packet=Pose.pack(r.draw)
+		assert(Pose.valid(packet) and not Pose.valid("pose") and not Pose.valid(buffer.create(2)))
+		buffer.writef32(packet,0,0/0)
+		assert(not Pose.valid(packet),"Non-finite pose")
+		buffer.writef32(packet,0,math.huge)
+		assert(not Pose.valid(packet),"Infinite pose")
+		table.insert(report.modes,course.course)
+		local hf=r.course.hf
+		for k=1,140 do
+			local x=hf.x0-25+(k*13.743)%(hf.nx*hf.cell+50)
+			local z=r.s.z+11-(k*35.7)%472
+			assert(math.abs(hf:heightAt(x,z)-Field.height(hf,hf.h.data,x,z))<0.00001)
+			assert(math.abs(hf:mapAt(x,z,k%4)-Field.map(hf,hf.map.data,x,z,k%4))<0.00001)
+		end
+		print("CitadelBench loaded",course.course,app.hud.gui:GetAttribute("LoadSeconds"))
+	end
+	local function move(seconds)
+		local began=r.s.z
+		waitFor("riding",function()
+			controls.held.up=1
+			return r.s.runTime>=seconds
+		end)
+		controls:reset()
+		assert(app.state=="ride" and r.s.z<began-1 and Pose.valid(Pose.pack(r.draw)))
+	end
+
+	-- Pedal from rest just like a first ride. Cross the fixed measurement
+	-- line used by the web test instead of estimating time to touchdown.
+	local function measureJump()
+		local start=r.s.z
+		local airborne=false
+		controls:down("W","up","key")
+		waitFor("landing",function()
+			airborne=airborne or r.s.mode=="air"
+			assert(r.s.runTime<10,"Ramp not reached at "..r.s.z.." in "..r.s.mode)
+			return start-r.s.z>=61
+		end)
+		controls:up("W")
+		local distance=r.jumps[r.spot]
+		assert(airborne and r.s.mode=="ground" and distance and distance>10,
+			"No completed jump at "..r.s.z.." in "..r.s.mode.." ("..app.feedback.readout..")")
+		assert(app.feedback.readout==string.format("Last jump  %.1f m",distance))
+		print("CitadelBench landing",distance,r.s.runTime)
+		return distance
+	end
+
+	ready("title")
+	app:command("up","key")
+	app:command("confirm","key")
+	checkMode()
+	assert(r.spot==2 and r.waiting and r.route=="yard" and not scene.lens.Enabled)
+	local before=app.audio.engine.muted
+	app:command("mute","key")
+	assert(app.audio.engine.muted~=before)
+	app:command("mute","key")
+	app:command("camera","key")
+	assert(r.side)
+	app:command("camera","key")
+	app:command("slow","key")
+	assert(r.slow)
+	app:command("slow","key")
+	report.jump=measureJump()
+	app:command("restart","key")
+	ready("ride")
+	assert(r.waiting and r.ghost and scene.ghost and r.s.runTime==0)
+	app:command("grid","key")
+	assert(app.state=="map" and app.panel.page=="yard")
+	app:command("edit","key")
+	assert(app.panel.page=="edit")
+	local draft=app.panel.draft
+	app.panel.row=table.find(app.panel.fields,"size")
+	app:command("right","key")
+	assert(draft.size==2)
+	app:command("confirm","key")
+	ready("ride")
+	assert(r.layout[3].size==2 and not r.ghost and not r.jumps[r.spot])
+	report.bigJump=measureJump()
+	assert(report.bigJump and report.bigJump>report.jump,"A taller launch should change the landing")
+
+	-- Exercise all the unedited approaches with the actual local controls
+	-- and cue provider. Keep this independent of the rider's edited course.
+	app:command("grid","key")
+	local player=require(script.Run).new()
+	local hints=require(script.Feedback).new(player)
+	controls:reset()
+	controls.held.up=1
+	for _,route in {"yard","park"} do
+		for i=0,29 do
+			player:load("park",route,i)
+			player.speed=17
+			for _,kind in {"key","touch","pad"} do
+				local _,_,action,goal=hints:cue(kind)
+				assert(#action>0 and #goal>0,"Missing goal for "..route..i)
+			end
+			for _=1,150 do
+				player:advance(1/60,controls)
+				hints:cue("key")
+			end
+			if route=="yard" then report.plots+=1 else report.lines+=1 end
+			if i%2==1 then task.wait() end
+		end
+	end
+	controls:reset()
+	app:command("grid","key")
+	assert(app.panel.page=="park")
+	app:command("confirm","key")
+	checkMode()
+	assert(r.route=="park" and r.waiting)
+	move(2)
+	app:command("next","key")
+	ready("ride")
+	assert(r.line==1)
+	for _,mode in {"flowScore","endless","timeAttack"} do
+		app:start(mode)
+		checkMode()
+		assert(scene.lens.Enabled and not scene.blocks)
+		if mode=="flowScore" then
+			controls:analog("rt",Vector3.new(0,0,1))
+			controls.source="key"
+			controls:analog("stick",Vector3.new(-0.4,0,0))
+			waitFor("controller glyphs",function() return app.hud.source=="pad" end)
+			controls:reset()
+			controls.source="touch"
+			waitFor("touch controls",function() return app.hud.source=="touch" end)
+			controls.source="key"
+		end
+		move(if mode=="endless" then 12 else 3)
+		if mode=="endless" then
+			assert(r.generator and not r.streamFailure)
+			report.endless=-r.s.z
+		end
+	end
+	return game:GetService("HttpService"):JSONEncode(report)
+end
+print("CitadelBench client")
+local ok,data=xpcall(trial,function(err)
+	return debug.traceback(tostring(err)):gsub("\n"," ")
+end)
+game:GetService("ReplicatedStorage"):WaitForChild("BenchResult"):FireServer(if ok then data else "error: "..data)
+]==]
+-- Give Studio's place session a chance to finish initializing. Invoking the
+-- test while the place is still opening can cause an early nil result.
+task.wait(7)
+local report=test:ExecutePlayModeAsync({})
+print("CitadelBench report",report)
+assert(type(report)=="string" and string.sub(report,1,1)=="{",tostring(report))

@@ -49,6 +49,7 @@ local function trial()
 	tap(app.run,"advance","simulation")
 	tap(app,"frame","client")
 	local elapsed,slow,backlog,empty=0,0,0,0
+	local wallStart=os.clock()
 	app.controls.held.up=true
 	while app.run.s.runTime<16 and elapsed<30 do
 		local dt=rs.PreRender:Wait()
@@ -67,8 +68,9 @@ local function trial()
 	table.sort(frames)
 	for k,v in sums do sums[k]=math.round(100000*v/n)/100 end
 	return game:GetService("HttpService"):JSONEncode({
-		load=load,start=start,z=app.run.s.z,frames=n,slow=slow,fps=n/elapsed,
+		load=load,start=start,z=app.run.s.z,frames=n,slow=slow,fps=n/elapsed,wall=os.clock()-wallStart,
 		p50ms=frames[math.ceil(n*0.5)]*1000,p95ms=frames[math.ceil(n*0.95)]*1000,meanMS=sums,
+		p99ms=frames[math.ceil(n*0.99)]*1000,maxMS=frames[n]*1000,
 		peakQueue=backlog,endQueue=#scene.ground.queue,noValleyFrames=empty,
 	})
 end

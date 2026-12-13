@@ -31,7 +31,7 @@ function Front.title(hud,app)
 	local width = if portrait then math.min(w*0.79,h*0.36) else math.min(w*0.281,h*0.55,540)
 	local height = width*224/520
 	local x = if portrait then (w-width)/2 else w*0.054
-	local y = if portrait then hud.safe+14 else math.max(hud.safe+3,h*0.145)
+	local y = if portrait then hud.safe+14 else math.max(hud.safe+3,h*0.108)
 	UI.image(root,"Logo",x,y,width,height)
 	local step = math.clamp(h*0.061,38,61)
 	local listY = y+height+math.clamp(h*0.052,22,65)
@@ -50,10 +50,9 @@ function Front.title(hud,app)
 		end)
 		local bg = UI.feather(UI.frame(row,0,0,width,step-3,Color3.fromHex("14285D"),0.24))
 		for _,offset in {0,step-4} do UI.feather(UI.frame(bg,0,offset,width,1,gold,0.23)) end
-		local label = UI.softText(UI.label(row,name,0,0,width,step-3,size,UI.ivory,false))
-		label.Font = Enum.Font.GothamMedium
+		local label = UI.softText(UI.label(row,name,0,0,width,step-3,size,UI.ivory,true))
 		for _,a in {-1,1} do
-			local at = width/2+a*(#name*size*0.25+size*1.2)
+			local at = width/2+a*(utf8.len(name)*size*0.25+size*1.03)
 			UI.icon(bg,"star",at-size*0.55,(step-3-size*1.1)/2,size*1.1,gold)
 		end
 		selected[i],labels[i] = bg,label
@@ -65,12 +64,23 @@ function Front.title(hud,app)
 	end
 	hud.select = illuminate
 	illuminate()
-	local text = if app.controls.source=="pad" then "↑ ↓    Choose       A    Ride       X    Controls"
-		elseif app.controls.source=="touch" then "Riding controls" else "↑ ↓    Choose        ENTER    Ride        TAB    Controls"
-	local hint = UI.button(root,text,if portrait then 0 else x,h-55,if portrait then w else 380,38,
-		function() app:command("guide","pointer") end,nil,UI.ivory,13)
-	hint.TextXAlignment = if portrait then Enum.TextXAlignment.Center else Enum.TextXAlignment.Left
-	UI.softText(hint)
+	local function guide() app:command("guide","pointer") end
+	if app.controls.source=="touch" then
+		local hint=UI.button(root,"Riding controls",x,h-57,width,44,guide,nil,UI.ivory,15)
+		UI.softText(hint)
+	else
+		local pad=app.controls.source=="pad"
+		local start=if portrait then (w-272)/2 else x
+		local hint=UI.button(root,"",start,h-55,272,38,guide)
+		local right=0
+		for _,s in {{"↑ ↓","Choose",22,61},{if pad then "A" else "ENTER","Ride",if pad then 18 else 42,43},{if pad then "X" else "TAB","Controls",if pad then 18 else 29,65}} do
+			local cap=UI.frame(hint,right,11,s[3],16,UI.navy,0.67,3)
+			UI.stroke(cap,UI.ivory,0.32)
+			UI.softText(UI.label(cap,s[1],0,0,s[3],16,10,UI.ivory,true))
+			UI.softText(UI.label(hint,s[2],right+s[3]+7,0,s[4],38,12,UI.white,true,"left"))
+			right+=s[3]+s[4]+7
+		end
+	end
 end
 
 local rows = {

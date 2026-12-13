@@ -5,6 +5,7 @@
 local Assets = game:GetService("AssetService")
 local E = game:GetService("ReplicatedStorage").Engine
 local wind = require(E.config.tuning).CAPE_SIM
+local cut = require(E.sim.cape.ClothSim).CAPE_CLOTH
 local tickLength = 1 / 120
 local CapeCloth = require(script.Parent.CapeCloth)
 local Mesh = require(script.Parent.Mesh)
@@ -19,13 +20,13 @@ local function fabric()
 	local pixels = buffer.create(n * n * 4)
 	for i = 0, n - 1 do
 		local v = (i + 0.5) / n
-		local width = 0.28 + 0.62 * v ^ 0.75
-		local y = math.abs((v - 0.61) * 1.08)
+		local width = cut.widthTop + (cut.widthBottom - cut.widthTop) * v ^ cut.yoke
+		local y = math.abs((v - 0.61) * cut.length)
 		for j = 0, n - 1 do
 			local x = math.abs((j + 0.5) / n - 0.5) * width
 			local r = math.sqrt(x * x + y * y)
 			local point = math.min(x + 0.215 * y, y + 0.31 * x)
-			local edge = math.min(width * 0.5 - x, (1 - v) * 1.08)
+			local edge = math.min(width * 0.5 - x, (1 - v) * cut.length)
 			local gold = (point < 0.061 and r > 0.024) or math.abs(r - 0.155) < 0.007
 				or math.abs(edge - 0.035) < 0.011 or math.abs(edge - 0.06) < 0.0035
 			local k = (i * n + j) * 4
@@ -162,8 +163,8 @@ function Cape:update(s, root, rig, dt, reset)
 	self.part.CFrame = CFrame.new(ac + world)
 	local elapsed = math.min(dt, 0.05)
 	if reset then self.timer, d.time = 0, 0 end
-	self.timer = math.min(self.timer + elapsed, 2 * tickLength)
-	d.time += elapsed
+	self.timer += elapsed
+	d.time = self.clock or (d.time + elapsed)
 	if not reset and self.timer < tickLength then return end
 	local cloth = self.cloth
 	local cols, rows, points = self.cols, self.rows, self.points
@@ -179,7 +180,7 @@ function Cape:update(s, root, rig, dt, reset)
 		local sp = s.speed
 		d.wind = Vector3.new((breezeX + breezeSpX * sp) * gust, (breezeY + breezeSpY * sp) * gust, (breezeZ + breezeSpZ * sp) * gust)
 		local vel = Vector3.new(s.vx, s.vy, s.vz)
-		d.vel, d.frameVel = vel, vel
+		d.vel = vel
 		local headCF = root * rig.Head
 		d.torsoA = root * rig.Pelvis * offsets.Pelvis
 		d.torsoB = headCF * offsets.Head
@@ -193,7 +194,14 @@ function Cape:update(s, root, rig, dt, reset)
 		capA[4], capB[4] = bike * bikeCapA, bike * bikeCapB
 		d.elPos = root * rig.RearWheel * offsets.RearWheel
 		d.elAx, d.elAy, d.elAz = bike.XVector, bike.YVector, bike.ZVector
-		if reset then cloth:reset(d) end
+		if reset or not self.lastX then
+			cloth:reset(d)
+		else
+			-- Subtract bike travel from positions, never from velocities.
+			-- A diving bike leaves the hem up, and a landing carries it down.
+			cloth:rebase(Vector3.new(self.lastX-s.x, self.lastY-s.y, self.lastZ-s.z))
+		end
+		self.lastX, self.lastY, self.lastZ = s.x, s.y, s.z
 		while self.timer >= tickLength do
 			cloth:step(d, tickLength)
 			self.timer -= tickLength
@@ -236,9 +244,26 @@ function Cape:update(s, root, rig, dt, reset)
 		points[i] = stitch
 		points[i + cols] += delta * 0.48
 	end
+	-- The last centimetre of silk moves below the resolution of the
+	-- simulation. Use CapeView's two waves, following the actual fold.
+	if cloth then
+		local wave=cut.hemWave*(0.25+0.75*cloth.energy)
+		local t, tau = d.time, math.pi*2
+		for r=math.ceil((rows-1)*0.6),rows-1 do
+			local amp=((r/(rows-1)-0.6)/0.4)^2*wave
+			for c=1,cols do
+				local i=r*cols+c
+				local u=(c-1)/(cols-1)
+				local a=points[if c<cols then i+1 else i]-points[if c>1 then i-1 else i]
+				local b=points[if r<rows-1 then i+cols else i]-points[i-cols]
+				local n=vector.cross(b,a)
+				local k=amp*(math.sin(tau*(u*3.1-t*2.3)+r*0.63)+0.5*math.sin(tau*(u*5.3+t*3.1)-r*0.99))
+				points[i]+=n*(k/math.max(1e-6,vector.magnitude(n)))
+			end
+		end
+	end
 	local m = self.mesh
 	local verts, colors, lastShade = self.verts, self.colors, self.lastShade
-	local lastRowStart = cols * (rows - 1)
 	for r = 0, rows - 1 do
 		local base = r * cols
 		local hasUp = r > 0
@@ -260,7 +285,6 @@ function Cape:update(s, root, rig, dt, reset)
 			end
 		end
 	end
-	local _ = lastRowStart
 end
 
 function Cape:destroy()

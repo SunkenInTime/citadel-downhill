@@ -132,6 +132,17 @@ function Run:rewind()
 	state:snapshot(s,self.current)
 end
 
+-- Keep the one-line coaching and the highlighted key in sync with
+-- the short start-of-run prompts in Game.frame.
+function Run:prompt()
+	if self.mode=="park" then return nil end
+	if not self.usedPedal and self.s.speed<3 and self.clock>1.2 then return "up" end
+	if self.usedPedal and not self.usedPump and self.clock>6 and self.clock<16 and self.mode~="endless" then
+		return "heavy"
+	end
+	return nil
+end
+
 function Run:record()
 	local s = self.s
 	if self.route=="yard" and s.runTime>12 then return end

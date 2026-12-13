@@ -33,7 +33,9 @@ local function hangingGarden()
 end
 
 local function place(self, p)
-	local parent = Instance.new("Folder")
+	-- A streamed wall has its own bones for the grade and flags. Adding
+	-- them to the meadow's skeleton stalls the renderer on every new bay.
+	local parent = Instance.new("Model")
 	parent.Name = p.asset
 	Mesh.kit(p, parent)
 	local f = CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.rotY, 0)
@@ -56,14 +58,32 @@ local function place(self, p)
 end
 
 function Structures.new(parent, course)
-	return setmetatable({ parent = parent, course = course, visible = {}, cliffs = {}, parts = {}, transforms = {}, rings = {}, regalia = Regalia.new(course) }, Structures)
+	-- These facades face different directions. Prepare both before the first
+	-- sprint instead of decoding the next gate as it crosses the draw range.
+	Mesh.prepare("gateSun")
+	Mesh.prepare("gateShade")
+	return setmetatable({ parent = parent, course = course, visible = {}, projected = {}, parts = {}, transforms = {}, rings = {}, regalia = Regalia.new(course) }, Structures)
 end
 
-local function cliffGroup(folder,course,p)
+-- Continue the walls across the valley behind the active course. These
+-- are the same bays and towers at skyline detail, without the moving cloth
+-- or climbing plants. Their near replacements are ready before the swap.
+local vistas = {gate=true,wall=true,wallB=true,wallC=true,turretL=true,turretLB=true,turretS=true,aqueduct=true}
+local function panorama(p)
+	local out=Instance.new("Folder")
+	out.Name="Distant "..p.asset
+	local frame=CFrame.new(p.x,p.y,p.z)*CFrame.Angles(0,p.rotY,0)*CFrame.Angles(math.atan(p.shear),0,0)
+	Mesh.place("vista_"..p.asset,out,frame,Vector3.new(p.sx,p.sy,p.sz))
+	return out
+end
+
+local function project(folder,course,p,far)
 	local pos = Vector3.new(p.x,p.y,p.z)
-	local shelves = Ledges.place(folder,course,p)
-	if shelves then Ledges.move(shelves,CFrame.new(pos)*CFrame.Angles(0,p.rotY,0),1) end
-	local group = {pos=pos,scale=1,items={}}
+	if not far then
+		local shelves = Ledges.place(folder,course,p)
+		if shelves then Ledges.move(shelves,CFrame.new(pos)*CFrame.Angles(0,p.rotY,0),1) end
+	end
+	local group = {pos=pos,scale=1,items={},distant=far}
 	for _,part in folder:GetChildren() do
 		local cf=part.CFrame
 		table.insert(group.items,{part=part,size=part.Size,pos=cf.Position,rot=cf.Rotation})
@@ -80,24 +100,28 @@ function Structures:build(point,streaming)
 	for _, p in c.placements do
 		local cliff = string.sub(p.asset, 1, 5) == "cliff"
 		local ahead = z - p.z
-		if ahead > (if cliff then 1180 else 365) or ahead < -178 then continue end
+		if ahead>1180 or ahead< -178 then continue end
+		local distant=not cliff and ahead>365
+		if distant and not vistas[p.asset] then continue end
 		want[p] = true
-		if not self.visible[p] then
+		local wasDistant=self.projected[p] and self.projected[p].distant or false
+		if not self.visible[p] or wasDistant~=distant then
 			if streaming and os.clock()-start>0.0015 then
 				task.wait()
 				start = os.clock()
 			end
 			if not self.parent.Parent then return end
-			local folder = place(self,p)
-			local group = if cliff then cliffGroup(folder,c,p) else nil
+			local folder = if distant then panorama(p) else place(self,p)
+			local group = if cliff or distant then project(folder,c,p,distant) else nil
 			if not self.parent.Parent then folder:Destroy(); return end
-			self.cliffs[p] = group
+			if self.visible[p] then self.visible[p]:Destroy() end
+			self.projected[p] = group
 			self.visible[p] = folder
 			folder.Parent = self.parent
 		end
 	end
 	for p, folder in self.visible do
-		if not want[p] then folder:Destroy(); self.visible[p] = nil; self.cliffs[p] = nil end
+		if not want[p] then folder:Destroy(); self.visible[p] = nil; self.projected[p] = nil end
 	end
 	for _, r in c.rings do
 		if math.abs(z - r.z) < 230 and not self.rings[r] then
@@ -114,8 +138,12 @@ end
 function Structures:horizon(eye)
 	local parts,frames = self.parts,self.transforms
 	local n=0
-	for _,g in self.cliffs do
-		local k=math.min(1,math.round(256*362/math.max(1,(g.pos-eye).Magnitude))/256)
+	for _,g in self.projected do
+		local d=math.max(1,(g.pos-eye).Magnitude)
+		-- Preserve front-to-back ordering where buttresses overlap.
+		local depth=if g.distant then 357+math.clamp((d-365)*0.024,0,20)
+			elseif d<272 then d else 272+148*(1-math.exp((272-d)/148))
+		local k=math.min(1,math.round(256*depth/d)/256)
 		local resize=k~=g.scale
 		if not resize and k==1 then continue end
 		g.scale=k

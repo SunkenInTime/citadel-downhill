@@ -40,7 +40,7 @@ $log = Get-ChildItem -Path "$env:LOCALAPPDATA\Roblox\logs" -Filter '*Studio*.log
   Where-Object { Select-String -SimpleMatch -LiteralPath $_.FullName -Pattern "$stem.rbxl" -Quiet } |
   Select-Object -First 1
 if (!$log) { throw "Studio log missing for $stem" }
-$events = Select-String -LiteralPath $log.FullName -Pattern 'FLog::CreatorOutput\] (CitadelBench .*|\[Citadel\].*)' |
+$events = Select-String -LiteralPath $log.FullName -Pattern 'FLog::Creator(?:Output|Warning|Error)\] (?:Warning: )?(CitadelBench .*|\[Citadel\].*|.*(editable memory|memory budget limits).*)' |
   ForEach-Object { $_.Matches[0].Groups[1].Value }
 $events | Write-Output
 $success = $events | Where-Object { $_ -like 'CitadelBench report {*' }

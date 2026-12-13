@@ -17,6 +17,9 @@ export function shader(asset, look, sun, unoccluded) {
     if (!paints.has(hex)) paints.set(hex, rgb(hex).map(v => v < 10.314 ? v / (12.92*255) : ((v/255+0.055)/1.055)**2.4));
     return paints.get(hex);
   };
+  const turn = r.suitKeyTurn * Math.PI / 180;
+  const suitX = sun[0] * Math.cos(turn) + sun[2] * Math.sin(turn);
+  const suitZ = sun[2] * Math.cos(turn) - sun[0] * Math.sin(turn);
   const rider = {
     Rider_Boots: [r.bootShade, r.bootLit], Rider_Skin: [r.skinShade, r.skinLit],
     Rider_SuitWhite: [r.suitShade, r.suitLit], Rider_Hair: [r.hairLit, r.hairTip],
@@ -44,8 +47,23 @@ export function shader(asset, look, sun, unoccluded) {
         const f = 0.3 * sky + 0.4 * smooth(-0.3, 0.6, light) + 0.45 * (a[i * 4 + 1] || 0);
         return mix(rgb(shade), rgb(lit), f);
       }
-      const key = m === 'Rider_SuitWhite' ? light - 0.26 * nz - (1 - ao) * 0.95 : light;
-      return tint(mix(rgb(shade), rgb(lit), smooth(-0.04, 0.36, key)), 0.8 + ao * 0.24);
+      if (m === 'Rider_SuitWhite') {
+        // RiderMaterial's turned key, fold occlusion and three-value paint.
+        // Preserve the broad lilac band across the trousers at chase distance.
+        const key = nx * suitX + ny * sun[1] + nz * suitZ;
+        const fold = smooth(...r.suitFoldAo,ao);
+        const D = clamp((key+0.02)/1.02)**2.2 * smooth(-0.25,0.08,key)
+          * (1-fold*r.suitFoldDepth) * r.suitUnderCape;
+        const [a,b,c] = r.suitHalfBand;
+        const half = paint(r.suitHalf);
+        let base = mix(paint(shade),paint(r.suitFold),fold*0.75+clamp(-ny)*0.3);
+        base = mix(base,half,clamp(ny)*0.3*(1-fold));
+        const full = paint(lit).map((v,j) => v*paint(look.SUN_COLOR)[j]);
+        const tone = mix(base,mix(half,full,smooth(b,c,D)),smooth(a,b,D));
+        const facing = clamp(0.34*ny+0.94*nz);
+        return mix(tone,half,(1-facing)**3.2*0.35*(1-D)).map(linear);
+      }
+      return tint(mix(rgb(shade), rgb(lit), smooth(-0.04, 0.36, light)), 0.8 + ao * 0.24);
     }
     if (asset.startsWith('pine')) {
       const peak = smooth(0.5, 18, y);
@@ -63,11 +81,37 @@ export function shader(asset, look, sun, unoccluded) {
       const moss = smooth(0.48, 0.86, ny) * smooth(145, 12, y);
       return mix(mix(granite, rgb(0xebdcbd), sunK * 0.9), rgb(0x587444), moss);
     }
-    if (asset === 'city' || ['gate', 'aqueduct', 'ramp'].includes(asset)) {
+    if (asset.startsWith('gate') || asset === 'aqueduct' || asset === 'ramp') {
+      // makeCitadelKit uses the UV swatch and a separate AO window. The
+      // creases on these small pieces bake much darker than the citadel.
+      const K = look.CITADEL_KIT, S = look.SHADOW, key = look.SKY_KEY;
+      const u = p.uv?.[i * 2] ?? 0;
+      const tilt = Math.min(Math.sqrt(clamp(1-light*light)) / Math.max(light, 0.22), 3.2);
+      const along = tilt * S.penumbra * 0.85, normal = S.normalBias * 1.5;
+      const sample = [x + nx*normal + sun[0]*along, y + ny*normal + sun[1]*along, z + nz*normal + sun[2]*along];
+      const vis = light > 0.05 && unoccluded ? unoccluded(sample, 0, S.penumbra) : 0;
+      const a = smooth(0.33, 0.47, light) * vis, b = Math.max(0, smooth(0.05, 0.19, light) * vis - a);
+      const open = smooth(...K.ao, ao);
+      if (u >= K.goldU) return tint(mix(paint(K.goldShade), paint(K.gold), vis),
+        (0.55 + 0.45*open) * (0.94 + 0.5*clamp(ny))).map(linear);
+      const dome = u >= K.domeU[0] && u <= K.domeU[1];
+      const half = paint(dome ? c.domeHalf : c.limestoneHalf);
+      const full = tint(paint(dome ? c.domeLit : c.limestoneLit), dome ? c.domeLitGain : c.limestoneLitGain);
+      const cream = mix(full, half, (1-open) * K.creaseLit);
+      const valley = (nx*key[0] + ny*key[1] + nz*key[2]) * 0.5 + 0.5;
+      let fill = mix(paint(K.shadeDeep), paint(K.shade), valley*valley*0.68 + sky*0.32);
+      fill = mix(fill, paint(c.shadowUp), clamp(ny) * c.shadowUpMix);
+      fill = mix(fill, mix(paint(K.cavity), paint(K.recess), smooth(0, 0.45, open)), (1-open)*c.aoDeepen);
+      fill = mix(fill, half, K.bounce * open * (1 - Math.abs(ny)*0.6));
+      fill = mix(fill, paint(K.meadowBounce), smooth(0.25, 0.9, -ny) * open * K.meadowMix);
+      const foot = asset === 'aqueduct' ? 1 : 1 - K.contact * Math.exp(-Math.max(0, y)/K.contactH);
+      return fill.map((v, j) => linear(foot * (cream[j]*a + half[j]*(0.65 + 0.35*open)*b + v*(1-a-b))));
+    }
+    if (asset === 'city') {
       if (m === 'Meridian') return mix(rgb(look.REGALIA.amber), tint(rgb(look.REGALIA.gold), 1.43),
         smooth(-0.45, 0.58, light));
       const dome = m === 'Citadel_DomeCream', recess = m === 'Citadel_DarkRecess';
-      const spire = asset === 'city' && Math.abs(x - c.spire.x) < c.spire.half &&
+      const spire = Math.abs(x - c.spire.x) < c.spire.half &&
         Math.abs(z - c.spire.z) < c.spire.half && y > c.spire.from;
       // StoneMaterial's band edges and portal bounce, evaluated in model
       // space. Keep the blue fill separate from the moving aerial veil.
@@ -82,7 +126,7 @@ export function shader(asset, look, sun, unoccluded) {
       if (dome) shadow = mix(shadow, [1, 1, 1], 0.08);
       shadow = tint(shadow, 1 - crease * c.creaseShade);
       if (spire) shadow = mix(shadow, half, 0.42);
-      if (asset === 'city' && !dome && !recess) {
+      if (!dome && !recess) {
         const q = c.portal, dy = Math.max(0, y - q.spring), dx = x - q.x;
         const r = Math.hypot(dx, dy), inv = 1 / Math.max(1, r);
         const throat = smooth(q.z[0]-1, q.z[0]+1, z) * smooth(q.z[1]+1, q.z[1]-1, z) *

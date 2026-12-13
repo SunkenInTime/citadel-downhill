@@ -2,7 +2,9 @@
 --!optimize 2
 -- The web shaders use value noise, not Perlin. Sample it on the grass lattice
 -- and interpolate a stand at a time instead of running a shader per vertex.
-local config = require(game:GetService("ReplicatedStorage").Engine.config.look).MEADOW
+local look = require(game:GetService("ReplicatedStorage").Engine.config.look)
+local config,bank = look.MEADOW,look.EMBANK
+local acrossSun = look.SUN_DIR[3]/look.SUN_DIR[1]
 local MeadowLight = {}
 local wind = vector.normalize(vector.create(config.windDir[1],config.windDir[2],0))
 local salt = vector.create(127.1,311.7,0)
@@ -30,6 +32,19 @@ end
 
 local function fbm(x,z)
 	return noise(x,z)*0.65+noise(x*2.13+23.7,z*2.13+23.7)*0.35
+end
+
+-- The upper bank below the cliff catches a narrow strip of afternoon
+-- sun. Match the edge and spurs in objects/Terrain, including open hills.
+function MeadowLight.spur(x,z,wall,cover)
+	local d=x-wall
+	if d<=8 then return 0 end
+	local along=z-x*acrossSun
+	local sky=noise(along/23+8.3,2.6)
+	local spur=smooth(0.55,0.78,noise(along/11,3.7))
+	local edge=bank.shadeFrom+(sky-0.5)*bank.wander-spur*bank.tongue
+	local strength=bank.openHill+(1-bank.openHill)*smooth(4,9,cover)
+	return smooth(edge-bank.feather,edge+bank.feather,d)*0.97*strength
 end
 
 function MeadowLight.tone(x,z,t)

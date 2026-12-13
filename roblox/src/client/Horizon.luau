@@ -11,6 +11,10 @@ local rng = require(storage.Engine.core.rng)
 local endlessRecipe = require(storage.Engine.world.course.endless)
 local Horizon = {}
 Horizon.__index = Horizon
+-- The downhill sky uses a single diameter-wide mesh. Keep it inside
+-- Studio's 2048 stud size bound. Reserve a band beyond the ramparts for
+-- the Citadel so that the foreground never sits behind the lower city.
+local skyRadius = 1000
 local top = 896 / 24
 
 local function rgb(hex)
@@ -26,7 +30,7 @@ end
 -- A curved textured cloud strip viewed from the inside. Faces point into the dome.
 local skySize = Vector2.new(792,920) -- 768 × 896 plus 12 texels on each side
 local function cloudStrip(width, rows)
-	local radius = 576
+	local radius = skyRadius
 	local mesh = Mesh.editable()
 	local middle = direction(0, (rows[1][1] + rows[#rows][1]) / 2) * radius
 	local prev, prevAttr
@@ -53,7 +57,7 @@ end
 
 -- Append an untextured sky band slice directly into the merged dome mesh at its exact azimuth.
 local function appendSkyBand(mesh, palette, width, center, rows, yard)
-	local radius = if yard then 101 else 576
+	local radius = if yard then 101 else skyRadius
 	local prev, prevColor
 	local paint = table.create(3)
 	for j, row in rows do
@@ -168,7 +172,7 @@ function Horizon.new(parent, yard)
 		local parts = Mesh.place(name, parent, CFrame.identity)
 		local meta = Mesh.prepare(name)
 		self.range[name] = { parts = parts, depth = i }
-		local depthConst = 516 + i * 7
+		local depthConst = 890 + i * 14
 		for j = 1, #parts do
 			local item = meta[j]
 			local sizeMag = item.size.Magnitude
@@ -224,10 +228,10 @@ function Horizon:update(eye, time, course, citadel)
 	local origin = if endless and citadel then Vector3.new(citadel.x, citadel.y, citadel.z) else self.cityOrigin
 	Aerial.update(eye, origin)
 
-	local kCity = 550 / math.sqrt(((origin - eye).Magnitude + 404) ^ 2 + 1280 ^ 2)
+	local kCity = 941 / math.sqrt(((origin - eye).Magnitude + 404) ^ 2 + 1280 ^ 2)
 	local cityScale = kCity * cfg.scale
-	local resizeCity = math.abs(kCity - self.cityK) > 0.0004
-	if resizeCity then self.cityK = kCity end
+	local resizeCity = math.abs(kCity - self.cityK) > 0.00013
+	if resizeCity then self.cityK = kCity else cityScale = self.cityK * cfg.scale end
 	local cityFrame = CFrame.new(eye:Lerp(origin, kCity)) * self.cityRot
 	local cityChunks = self.cityChunks
 	for i = 1, #cityChunks do

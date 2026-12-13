@@ -86,7 +86,6 @@ local function getSpruceGeometry()
 	return spruceGeom
 end
 
-local fastHeightAt = require(script.Parent.Field).height
 local MAX_SPRUCES_PER_CHUNK = 48 -- 48 * 348 = 16,704 tris (< 20,000 EditableMesh cap)
 
 local function buildSpruceBatch(parent, batch, first, last, items)
@@ -165,10 +164,8 @@ local function buildSpruceBatch(parent, batch, first, last, items)
 	end
 end
 
-function Forest.add(course, parent, x0, z0, span, items, streaming, checkAlive)
+function Forest.add(floorAt, parent, x0, z0, span, items, streaming, checkAlive)
 	if x0 >= -170 then return true end
-	local hf = course.hf
-	local hData = hf.h.data
 	local step = Forest.step
 	local x1, z1 = x0 + span, z0 + span
 	local spruces = {}
@@ -183,8 +180,7 @@ function Forest.add(course, parent, x0, z0, span, items, streaming, checkAlive)
 			local z = sectorZ + site.z
 			if z < z0 or z >= z1 or site.x < x0 or site.x >= x1 then continue end
 			local yaw = site.theta + (sectorTurn - site.turn) * 2.39996
-			local h = fastHeightAt(hf, hData, site.x, z)
-			local y = h - site.bury - 1.7
+			local y = floorAt(site.x, z) - site.bury - 0.45
 			if site.rim then
 				table.insert(spruces, { x = site.x, y = y, z = z, yaw = yaw, sx = site.sx, sy = site.sy, sz = site.sz })
 			else

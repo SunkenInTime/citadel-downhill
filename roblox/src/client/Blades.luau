@@ -52,10 +52,11 @@ end
 local function grow(kind, variant)
 	local near = kind == "near"
 	local flower = kind == "flower" or kind == "buttercup"
-	-- Fix the cost at 25 bones per patch. Far patches span four times
-	-- the width of near ones and keep the same world-space tuft density.
-	local size = if near then 4 elseif kind == "far" then 16 else 8
-	local m, grid, root, point, tri = lattice(size,4)
+	-- Distant strokes share a larger lattice. Sampling it every five metres
+	-- keeps the strokes grounded on ridges without drawing another near field.
+	local distant = kind == "strokes"
+	local size = if near then 4 elseif distant then 40 elseif kind == "far" then 16 else 8
+	local m, grid, root, point, tri = lattice(size,if distant then 8 else 4)
 	local random = Random.new(440 + variant * 718 + string.byte(kind))
 	local function rand(a, b) return random:NextNumber(a, b) end
 	local function pigment(hex) return m:AddColor(Color3.fromHex(hex), 1) end
@@ -95,17 +96,47 @@ local function grow(kind, variant)
 			tri(inner[j],outer[nextIndex],inner[nextIndex],tint,tint,tint)
 		end
 	end
-	if flower then
+	if distant then
+		-- A group of tapered marks stands in for the much finer shell fibres
+		-- that are less than a pixel across at this distance. Keep the light
+		-- and dark sides together as the camera skims over a crest.
+		local leaf,glow,shadeTip = pigment("84AA40"), pigment("D7E76E"), pigment("688C35")
+		local cream=shade(palette.farBloom)
+		for _=1,3900 do
+			local x,z=rand(-20,20),rand(-20,20)
+			local knot=math.noise(x*0.53,z*0.41,3.3)
+			local bank=math.noise(x*0.16,z*0.23,0.1)+knot*0.62
+			local total=if bank < -0.38 then 2 else 4
+			local head=bank > 0.18 and rand(0,1) < 0.22
+			local tint=if bank < -0.14 then shadeTip elseif bank < 0.24 then leaf else glow
+			local tone=if bank < -0.14 then columns[2][2] else columns[3][2]
+			for j=1,total do
+				local u,v=(x+20+rand(-0.52,0.52))%40-20,(z+20+rand(-0.28,0.28))%40-20
+				root(u,v)
+				local pos=Vector3.new(u,0,v)
+				local a,w=rand(-1,1),rand(0.058,0.178)
+				local left=Vector3.new(w*math.cos(a),0,w*math.sin(a))
+				local stem=Vector3.new(-0.05+knot*0.23,rand(0.2,0.37)+bank*0.096,0.05)
+				if head and j==1 then
+					local t=pos+stem+up*0.047
+					tri(point(t-left),point(t+left),point(t+up*0.117),cream,ivory,ivory)
+				else
+					local foot=pos-up*0.07
+					tri(point(foot-left),point(foot+left),point(pos+stem),tone,leaf,tint)
+				end
+			end
+		end
+	elseif flower then
 		local half, cupSeed = size/2,pigment("E49522")
-		for _ = 1,24 do
+		for _ = 1,22 do
 			local x,z = rand(-half,half),rand(-half,half)
 			local roll = rand(0,1)
 			local cup = kind=="buttercup" or roll < palette.buttercupShare*0.43
 			local purple = not cup and roll > 0.866
 			local seed = if cup then cupSeed elseif purple then ivory else amber
 			local stalk = rand(0.25,0.346)
-			for _ = 1,random:NextInteger(3,8) do
-				local a,r = rand(0,tau),rand(0.015,0.51)
+			for _ = 1,random:NextInteger(3,7) do
+				local a,r = rand(0,tau),rand(0.055,0.73)
 				local u,v = (x+math.cos(a)*r+half)%size-half,(z+math.sin(a)*r+half)%size-half
 				root(u,v)
 				local tint = if cup then honey elseif purple then (if rand(0,1)>0.5 then violet else lilac) else ivory
@@ -116,7 +147,7 @@ local function grow(kind, variant)
 		end
 	else
 		local far = kind == "far"
-		local count = if near then 2170 elseif far then 2000 else 2460
+		local count = if near then 2170 elseif far then 3050 else 2460
 		local n = if far then 2 else 3
 		for _ = 1, count do
 			local x,z = rand(-size/2,size/2),rand(-size/2,size/2)
@@ -163,6 +194,27 @@ local function grow(kind, variant)
 					tri(c,d,tip,mid,mid,light)
 				else
 					tri(a,b,tip,mid,if far then mid else dark,light)
+				end
+			end
+		end
+		if far then
+			-- A five-petal flower is less than two pixels across here. Keep a
+			-- tilted head in the same grass mesh until the baked drifts take over.
+			local cream=shade(palette.fleck)
+			for _=1,94 do
+				local x,z=rand(-7.1,7.1),rand(-7.1,7.1)
+				local mass=math.noise(x*0.23,z*0.34,2.7)
+				if mass < -0.12 then continue end
+				local roll=rand(0,1)
+				local tint=if roll<0.10 then lilac elseif roll<0.32 then cream else ivory
+				for _=1,random:NextInteger(3,9) do
+					local u,v=x+rand(-0.9,0.9),z+rand(-0.9,0.9)
+					root(u,v)
+					local pos=Vector3.new(u,rand(0.254,0.417)+0.13*mass,v)
+					local s=rand(0.038,0.082)
+					local side=Vector3.new(s,0,rand(-0.3,0.3)*s)
+					local stem=Vector3.new(0,0.61*s,-0.83*s)
+					tri(point(pos-side-stem),point(pos+side-stem),point(pos+stem*1.3),tint,cream,tint)
 				end
 			end
 		end

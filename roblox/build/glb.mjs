@@ -116,8 +116,15 @@ export function shadowMap(primitives, sun, size) {
           depth[j * size + i] = Math.max(depth[j * size + i], z + l * (c - z) + r * (h - z));
       }
   }
-  return (position, index) => {
+  return (position, index, kernel) => {
     const [x, y, z] = project(position, index);
-    return depth[Math.round(y) * size + Math.round(x)] < z + 1.8 / k;
+    if (!kernel) return depth[Math.round(y) * size + Math.round(x)] < z + 1.8 / k;
+    let lit = 0;
+    for (let i = 0; i < 7; i++) {
+      const r = k * kernel * Math.sqrt(i / 6), a = i * 2.399963;
+      const col = Math.round(x + r * Math.cos(a)), row = Math.round(y + r * Math.sin(a));
+      if (col < 0 || col >= size || row < 0 || row >= size || depth[row * size + col] < z + 1.8 / k) lit++;
+    }
+    return lit / 7;
   };
 }
