@@ -3,7 +3,7 @@
 -- those bones bends the canopy without uploading vertices for each blade.
 local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
-local Blades = {}
+local Blades = { outer = 56 }
 local palette = require(game:GetService("ReplicatedStorage").Engine.config.look).MEADOW
 local up = Vector3.yAxis
 local tau = 2 * math.pi
@@ -110,10 +110,10 @@ local function grow(kind, variant)
 	-- Distant strokes share a larger lattice. Sampling it every five metres
 	-- keeps the strokes grounded on ridges without drawing another near field.
 	local distant = kind == "strokes"
-	local size = if near then 4 elseif distant then 40 elseif kind == "far" then 16 else 8
+	local size = if near then 4 elseif distant then Blades.outer elseif kind == "far" then 16 else 8
 	local m, grid, root, point, tri, swept, samples = lattice(
 		size,
-		if distant or detail then 8 else 4,
+		if distant then 11 elseif detail then 8 else 4,
 		(near and not detail) or flower or kind == "middle",
 		detail
 	)
@@ -167,7 +167,8 @@ local function grow(kind, variant)
 		)
 		-- Five lobes and a separate golden disc. A real lip on the rim
 		-- keeps upturned flowers visible even when skimming the grass.
-		local tilt = CFrame.Angles(rand(0.31, 0.82), 0, rand(-0.55, 0.55)) * CFrame.Angles(0, rand(0, tau), 0)
+		local lean = palette.flowerTiltMin + palette.flowerTilt * rand(0, 1) ^ palette.flowerTiltSkew
+		local tilt = CFrame.Angles(lean, 0, rand(-0.35, 0.35)) * CFrame.Angles(0, rand(0, tau), 0)
 		local inner, outer, edge = {}, {}, {}
 		for j = 1, 15 do
 			local angle = j * tau / 15
@@ -205,8 +206,9 @@ local function grow(kind, variant)
 		-- and dark sides together as the camera skims over a crest.
 		local leaf, glow, shadeTip = pigment("84AA40"), pigment("D7E76E"), pigment("688C35")
 		local cream = shade(palette.farBloom)
-		for _ = 1, 3900 do
-			local x, z = rand(-20, 20), rand(-20, 20)
+		local half = size / 2
+		for _ = 1, 4170 do
+			local x, z = rand(-half, half), rand(-half, half)
 			local knot = math.noise(x * 0.53, z * 0.41, 3.3)
 			local bank = math.noise(x * 0.16, z * 0.23, 0.1) + knot * 0.62
 			local total = if bank < -0.38 then 2 else 4
@@ -214,12 +216,13 @@ local function grow(kind, variant)
 			local tint = if bank < -0.14 then shadeTip elseif bank < 0.24 then leaf else glow
 			local tone = if bank < -0.14 then columns[2][2] else columns[3][2]
 			for j = 1, total do
-				local u, v = (x + 20 + rand(-0.52, 0.52)) % 40 - 20, (z + 20 + rand(-0.28, 0.28)) % 40 - 20
+				local u, v =
+					(x + half + rand(-0.72, 0.72)) % size - half, (z + half + rand(-0.39, 0.39)) % size - half
 				root(u, v)
 				local pos = Vector3.new(u, 0, v)
-				local a, w = rand(-1, 1), rand(0.058, 0.178)
+				local a, w = rand(-1, 1), rand(0.085, 0.286)
 				local left = Vector3.new(w * math.cos(a), 0, w * math.sin(a))
-				local stem = Vector3.new(-0.05 + knot * 0.23, rand(0.2, 0.37) + bank * 0.096, 0.05)
+				local stem = Vector3.new(-0.11 + knot * 0.42, rand(0.23, 0.384) + bank * 0.096, 0.05)
 				if head and j == 1 then
 					local t = pos + stem + up * 0.047
 					tri(point(t - left), point(t + left), point(t + up * 0.117), cream, ivory, ivory)
@@ -231,22 +234,25 @@ local function grow(kind, variant)
 		end
 	elseif flower then
 		local half = size / 2
-		for _ = 1, 36 do
+		-- Keep each group tight. More individual sites cover the same
+		-- surface with gaps between them, following Meadow.flowerCluster.
+		for _ = 1, 64 do
 			local x, z = rand(-half, half), rand(-half, half)
 			local roll = rand(0, 1)
 			local cup = kind == "buttercup" or roll < palette.buttercupShare * 0.68
-			local purple = not cup and roll > (if variant == 2 then 0.45 else 0.87)
+			local purple = not cup and roll > (if variant == 2 then 0.37 else 0.94)
 			local seed = if cup then cupSeed elseif purple then ivory else amber
 			local stalk = palette.bladeH[2] * rand(0.67, 0.97)
-			for _ = 1, random:NextInteger(4, 8) do
-				local a, r = rand(0, tau), rand(0.07, 0.94)
+			for _ = 1, random:NextInteger(2, 5) do
+				local a, r = rand(0, tau), between(palette.clusterR)
 				local u, v = (x + math.cos(a) * r + half) % size - half, (z + math.sin(a) * r + half) % size - half
 				root(u, v)
 				local tint = if cup
 					then honey
 					elseif purple then (if rand(0, 1) > 0.5 then violet else lilac)
 					else ivory
-				local height = between(palette.flowerStand) * stalk
+				local stand = palette.flowerStand
+				local height = (stand[1] + (stand[2] - stand[1]) * rand(0, 1) ^ palette.flowerStandSkew) * stalk
 				local radius = palette.flowerNearSize
 					* between(palette.flowerR)
 					* (if cup then 0.93 elseif purple then 1.25 else 1.31)
@@ -350,7 +356,7 @@ local function grow(kind, variant)
 	if flower then
 		part.Transparency = 0.052
 	elseif distant then
-		part.Transparency = 0.63
+		part.Transparency = 0.742
 	elseif kind == "far" then
 		part.Transparency = 0.56
 	elseif skin then

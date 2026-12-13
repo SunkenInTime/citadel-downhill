@@ -78,7 +78,17 @@ function MeadowLight.bloom(x,z,density)
 	local p = (config.flowerScatter+(config.flowerDrift-config.flowerScatter)*drift)
 		*(math.min(density*1.5,1)*0.35+0.65)
 	local cut = 0.5+(0.5-p)*config.bloomSpread
-	return smooth(cut-0.07,cut+0.05,raw)*config.bloomFill
+	local fill = smooth(cut-0.07,cut+0.05,raw)*config.bloomFill
+	-- The broad gate in driftHeart leaves open, green ground between
+	-- the densest parts of the drift. It is constant for this root.
+	local g = config.heartGateScale
+	local gate = smooth(config.heartGate[1],config.heartGate[2],noise(x/g+31.7,z/g+12.9))
+	if gate==0 then return fill,0 end
+	local shape = noise(x/3+5.5,z/3+12.3)*0.55 + noise(x/1.15+8.1,z/1.15+3.3)*0.3
+		+ noise(x/0.42+1.9,z/0.42+7.4)*0.15
+	local pocket = config.driftPocketCut
+	local edge = pocket[1]+(pocket[2]-pocket[1])*drift
+	return fill,gate*smooth(config.heartCut[1],config.heartCut[2],shape-edge)
 end
 
 return MeadowLight

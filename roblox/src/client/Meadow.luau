@@ -12,6 +12,7 @@ local Meadow = {}
 Meadow.__index = Meadow
 
 local white = Color3.new(1, 1, 1)
+local outerLight = Color3.fromRGB(245, 239, 214)
 local coolShade = Color3.fromRGB(88, 162, 255)
 local flowerShade = Color3.fromRGB(142, 158, 255)
 local flowerBase = Color3.fromRGB(156, 167, 187)
@@ -122,21 +123,24 @@ end
 
 -- Re-evaluate the moving pools of light in fieldLight, including for a
 -- stationary rider. Grass and its flowers use the same wind coordinates.
-local function pigment(x, z, t, slope, shade, flower)
+local function pigment(x, z, t, slope, shade, flower, kind)
 	local lawn, crest = Light.tone(x, z, t)
 	local light = (0.48 + 0.63 * Terrain.cloud(x, z, t)) * slope * (0.76 + 0.2 * lawn + 0.17 * crest)
 	local k = math.clamp((light - 0.72) * 1.16 + 0.75, 0, 1)
 	if flower then return flowerBase:Lerp(white, k):Lerp(flowerShade, shade) end
 	local tint =
 		Color3.new(math.min(1, 0.22 + 0.99 * k), math.min(1, 0.25 + 0.84 * k), math.min(1, 0.44 + 0.6 * k))
-	return tint:Lerp(coolShade, shade)
+	local c = tint:Lerp(coolShade, shade)
+	-- A single shadow at the centre of a large patch should not tint
+	-- every seed head in it. Their roots already sample the light field.
+	return if kind == "strokes" then c:Lerp(outerLight, 0.63) else c
 end
 
 local function paint(patch, t, dist)
 	local flower = patch.kind == "flower" or patch.kind == "buttercup"
 	if t >= patch.nextLight then
 		patch.nextLight = t + 0.14
-		patch.tint = pigment(patch.x, patch.z, t, patch.slope, patch.shadow, flower)
+		patch.tint = pigment(patch.x, patch.z, t, patch.slope, patch.shadow, flower, patch.kind)
 		patch.lastShade = -1
 	end
 	local shade = if flower then 0 else math.clamp((9 - dist) * 0.2, 0, 1)
@@ -154,7 +158,7 @@ local function place(self, kind, x, z)
 	local hData, mapData = field.h.data, field.map.data
 	if kind == "far" or kind == "strokes" then
 		-- Keep patches if the centre or any quadrant has grass.
-		local q = if kind == "strokes" then 10 else 4
+		local q = if kind == "strokes" then Blades.outer / 4 else 4
 		if
 			fastMapAt(field, mapData, x, z, 0) < 0.12
 			and fastMapAt(field, mapData, x - q, z - q, 0) < 0.12
@@ -182,9 +186,10 @@ local function place(self, kind, x, z)
 
 	local flipped = (not flower) and (math.floor(random * 50) % 2 == 1)
 	local shade, _, slope = Terrain.light(field, x, z, self.course:wallX(z))
-	local tint = pigment(x, z, self.t, slope, shade, flower)
+	local tint = pigment(x, z, self.t, slope, shade, flower, kind)
 
 	local isFar = kind == "far" or kind == "strokes"
+	local cover = field.ceil.data
 	local isMiddle = kind == "middle"
 	local flowerCh = if kind == "flower" then 1 else 2
 	local bones, bx, bz, nBones = entry.bones, entry.bx, entry.bz, entry.boneCount
@@ -201,10 +206,16 @@ local function place(self, kind, x, z)
 		local drop = (1 - amount) * 0.56 + (0.78 - tall) * 0.16
 		local scatter = math.noise(px * 0.45, pz * 0.45, 0.187)
 		if isFar then
-			drop += 0.012 + scatter * 0.105
+			-- A distant mesh spans several arch shadows. The illuminated
+			-- seed heads give way to the baked shade under each arch,
+			-- even when the centre of the same tile is in full sun.
+			local occlusion = math.clamp((fastHeightAt(field, cover, px, pz) - 0.08) * 2, 0, 1)
+			drop += 0.012 + scatter * 0.105 + occlusion * 0.4
 		elseif flower then
 			local mass = fastMapAt(field, mapData, px, pz, flowerCh)
-			drop += (1 - math.max(Light.bloom(px, pz, mass), mass * 0.68)) * 0.193 + math.max(0, scatter * 0.28)
+			local fill, heart = Light.bloom(px, pz, mass)
+			local density = math.max(fill, mass * 0.49)
+			drop += (1 - density) * 0.225 - heart * density * 0.078 + math.max(0, scatter * 0.23)
 		elseif isMiddle then
 			drop -= 0.012
 		end
@@ -265,7 +276,7 @@ local function farRoots(patch, eyeX, eyeZ)
 		local dx, dz = xx + dir * patch.bx[i], zz + dir * patch.bz[i]
 		local d = math.sqrt(dx * dx + dz * dz)
 		local fade = if patch.kind == "strokes"
-			then math.clamp(math.max((d - 103) / 41, (57 - d) / 17), 0, 1)
+			then math.clamp(math.max((d - 139) / 47, (58 - d) / 18), 0, 1)
 			else math.clamp(math.max((d - 45) / 15, (30 - d) / 10), 0, 1)
 		-- The 5 mm steps project to a fraction of a pixel even at the
 		-- inner boundary. Most roots are fully raised or fully hidden.
@@ -402,16 +413,17 @@ function Meadow:plan(view)
 
 	-- Cover the slopes beyond the last blade with crests and seed heads.
 	local actOuter, stOuter = active.strokes, stamps.strokes
-	local u0, v0 = math.floor(eyeX / 40) * 40 + 20, math.floor(eyeZ / 40) * 40 + 20
+	local span = Blades.outer
+	local u0, v0 = (math.floor(eyeX / span) + 0.5) * span, (math.floor(eyeZ / span) + 0.5) * span
 	for j = -4, 4 do
-		local z = v0 + j * 40
+		local z = v0 + j * span
 		local dz = z - eyeZ
 		for i = -4, 4 do
-			local x = u0 + i * 40
+			local x = u0 + i * span
 			local dx = x - eyeX
 			local dist2 = dx * dx + dz * dz
-			if dist2 < 400 or dist2 > 25600 then continue end
-			if dx * dirX + dz * dirZ < math.sqrt(dist2) * cosCone - 30 then continue end
+			if dist2 > (4 * span) ^ 2 then continue end
+			if dx * dirX + dz * dirZ < math.sqrt(dist2) * cosCone - 0.75 * span then continue end
 			local h = hash(x, z)
 			stOuter[h] = stamp
 			if actOuter[h] == nil then

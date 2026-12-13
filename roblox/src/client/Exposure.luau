@@ -105,7 +105,9 @@ function Exposure.flowers(mesh, colors)
 			local rgb = math.round(c.R * 255) + math.round(c.G * 255) * 256 + math.round(c.B * 255) * 65536
 			for step, px in pixels do
 				local t = step / STEPS
-				local alpha = if x < 8 then 1 - 0.962 * math.sqrt(t) else falloff * math.sqrt(t) * 0.20
+				-- Preserve the opaque centre next to the tyres, where the two
+				-- swept edges coincide. The outer track carries the soft light.
+				local alpha = if x < 8 then 1 - 0.905 * t ^ 0.73 else falloff * math.sqrt(t) * 0.218
 				buffer.writeu32(px, offset, rgb + math.round(alpha * 255) * 0x1000000)
 			end
 		end)
