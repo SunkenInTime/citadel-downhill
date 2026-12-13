@@ -274,7 +274,11 @@ export class AudioEngine {
       case 'trick': this.gust = Math.max(this.gust, 0.35); this.flap = Math.max(this.flap, 0.4); break;
       case 'thread': this.ui('thread'); this.gust = Math.max(this.gust, 0.7); this.flap = Math.max(this.flap, 0.7); break;
       case 'callout': this.ui('callout'); break;
-      case 'lineBank': this.ui('lineBank'); break;
+      case 'lineBank':
+        // Even a short roll off a kerb banks a line. Keep that quiet and
+        // give a substantial combo a single, soft accent under the bike.
+        if (e.score >= 200) this.shot('ui/lineBank', { gain: 0.7, maxDur: 0.22 }, this.uiBus);
+        break;
       case 'stillness': if (e.on) this.flap = 0; break;
       case 'finish':
         // the finish gate rings out; the UI pack (if any) adds its flourish on top

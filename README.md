@@ -14,14 +14,24 @@ The game is written in TypeScript on Three.js (`three/webgpu` with TSL node mate
 
 Choose **Sandbox** at the start gate or add `?park=yard` to the game URL. The bike waits on a flat, one-metre grid. Hold **W** to ride straight up the first ramp. Check your jump distance beside the speedometer. On a phone, drag the left stick up. On a controller, squeeze **RT**. Try tapping **Space** at the yellow lip on your second attempt and compare the jump distance.
 
-- **Map** (**M**) shows all 30 spots. The row above your start is the next row ahead. Ride across the grid, click a floating label or use **[** and **]** to move to another start.
-- **Edit** (**B**) opens a preview of the current obstacle. Swap pieces, change dimensions and run-up, add a belt, ice, bumps, a pad or a bar before the obstacle, or hide the surrounding spots. A wall ride uses the rightmost column. The red dots show what happens if you pedal straight. The blue dots show up to 12 seconds of your last ride from that start. **Apply & ride** starts a new attempt. **Esc** discards a draft and resumes your ride.
-- **Retry** (**R**) resets the bike and moving obstacles. **Side view** (**C** or click the left stick) lets you watch the wheels and the floor from the side. **½ speed** (**T**) slows the simulation while preserving the input timing in game time. Use **Copy setup link** or copy the address to share the whole layout and settings.
-- **30 runs** keeps the longer terrain, stonework and contraption courses. Pedal to start at 17 m/s and cross the checkered stripe 410 m downhill. The results show time, peak speed, airtime and your fastest attempt this session. Numeric links such as `?park=22` still go to the corresponding run.
+- **Grid** (**M**) shows 30 editable practice spots. Ride toward the next row, click a floating label or use **[** and **]** to move between starts. To back up, stop, release **S**, then hold it again. On a controller use **LT** and on a phone pull the stick down.
+- **Edit** (**B**) opens a preview of the current obstacle. Swap in any part, including the brake box, adjust the run-up and size, add an obstacle on the approach or hide the surrounding spots. Wall rides need the rightmost column. Red dots predict a straight ride. Blue dots trace up to 12 seconds of your last ride from that start. **Apply & ride** starts a new attempt. **Esc** discards the draft.
+- **Retry** (**R**) resets the bike and moving obstacles. **Side view** (**C** or click the left stick) shows how the wheels meet the ground. **½ speed** (**T**) slows the simulation. Use **Copy setup link** to share the layout and settings.
+- **Downhill** opens 30 courses and highlights the one related to your practice spot. Pedal to start at 17 m/s. Each course ends at a checkered stripe 410 m downhill. See your time, peak speed and airtime at the finish. Stay in one lane for a session best or mix courses for a free ride.
 
-Try the **Seesaw** in side view. Pedal all the way across for a launch, then retry and brake near the yellow pivot to bring the far end down. Try slowing down on the **Falling bridge** to see which panel gives way. On the **Cross belt**, compare your sideways offset with and without a hop. Change tyre grip on the **Skid pad** and measure how much earlier you need to brake. **Wheelie bumps** cost speed unless you lift the front wheel, and crouching loads a **Spring pad** for extra height.
+| Practice spot | Try this | Downhill course |
+|---|---|---|
+| Tower jump | Roll off the lip and tap **J** in the air. A clean trick adds speed. | Watchmen · `?park=12` |
+| Twin rails | Ride onto the blue edge. Tap **D + Space** to transfer right and release steering to land. | Rail Bypass · `?park=15` |
+| Broken bridge | Hop from yellow to green. Try crossing on either blue edge. | Broken Causeway · `?park=18` |
+| Moving bar | Tap **Space** to hop red or hold **Shift** to duck blue. | Over and Under · `?park=25` |
+| Wheelie bumps | Hold **W + J** to wheelie through the bumps or hop the cluster. | Washboard · `?park=26` |
+| Skid pad | Steer uphill against the slide. Change tyre grip and compare your braking distance. | Black Ice · `?park=27` |
+| Seesaw | Stay on the board to tip it down, then retry and hop at the yellow pivot for air. | Tipping Point · `?park=28` |
+| Falling bridge | Outrun the collapse or hop from the third panel. | Falling Road · `?park=29` |
+| Cross belt | Countersteer against the arrows. Compare your sideways offset with a hop. | Cross Traffic · `?park=30` |
 
-**Esc** opens and closes the map while riding. Arrow keys move the selection and Enter starts a ride. On a controller, Menu opens the map, the left stick or D-pad moves the selection, A confirms, B resumes, X changes tabs and Y returns to the mountain. Practice leaves Descent records and ghosts alone.
+**Esc** opens and closes the picker while riding. Arrow keys move the selection and Enter starts a ride. On a controller, Menu opens the picker, the left stick or D-pad moves the selection, A confirms, B resumes, X changes tabs and Y returns to the mountain. Practice leaves Descent records and ghosts alone.
 
 The editable pieces live in `src/world/course/yard.ts`. The surfaces in `src/world/course/surfaces.ts` and `src/sim/surfaces.ts` supply the same deck poses to collision, preview and rendering. The longer runs use the builders in `src/world/course/park*.ts`. Each line starts at `(x, z)` with downhill along negative Z. Keep features within 15 m of the centre and leave room to roll out. Run `node scripts/sim_sandbox.mjs` to compare the physical outcomes and follow cues with 100–300 ms reaction delays. Run `node scripts/verify_park.mjs` against a built preview to check the controls, preview, shared layouts, all 60 starts and the return to Descent.
 

@@ -24,6 +24,9 @@
 }
 .in-lab .kv-k { color: #163b69; border-color: #6983a8; background: #f7faffda; text-shadow: none; }
 .in-lab .kv-k.on { color: white; background: #155bd6; }
+.hud-keyviz .kv-lab, .in-lab .kv-mouse { display: none; }
+.in-lab .kv-row.kv-lab { display: flex; }
+.in-lab b.kv-lab { display: inline; font-weight: inherit; }
 .in-lab .hud-trick { left: 24px; transform: none; bottom: 115px; justify-items: start; }
 .touch.in-lab .hud-trick { left: 22px; top: calc(145px + env(safe-area-inset-top)); bottom: auto; }
 .in-lab .tk-pill.show { background: #102849de; padding: 6px 14px; border-radius: 6px; }

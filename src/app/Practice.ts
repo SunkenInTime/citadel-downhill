@@ -1,6 +1,6 @@
 import { buildPark, stations, startAt } from '../world/course/park';
 import {
-  approachItems, buildYard, canPlace, defaultPlot, defaults, home, yardStart, type Plot, type Yard,
+  approachItems, buildYard, canPlace, defaultPlot, defaults, home, palette, yardStart, type Plot, type Yard,
 } from '../world/course/yard';
 import type { RiderState } from '../sim/RiderState';
 import { GhostTrack } from '../sim/ghost';
@@ -43,7 +43,7 @@ export class Practice {
       if (!/^\d+-\d+-[012]-\d+(?:-\d+)?$/.test(change)) continue;
       const [i, kind, size, approach, extra] = change.split('-').map(Number);
       if (extra !== undefined && !approachItems[extra]) continue;
-      const piece = defaults[kind];
+      const piece = palette[kind];
       if (defaults[i] && piece && canPlace(piece, i) && approaches.some(v => v === approach)) {
         this.layout[i] = { piece, size, approach, extra: approachItems[extra] };
       }
@@ -109,7 +109,7 @@ export class Practice {
       if (this.speed) p.set('speed', String(this.speed));
       const changes = this.layout.flatMap(({ piece, size, approach, extra }, i) => {
         if (!extra && piece === defaults[i] && size === 1 && approach === 24) return [];
-        const values = [i, defaults.indexOf(piece), size, approach];
+        const values = [i, palette.indexOf(piece), size, approach];
         if (extra) values.push(approachItems.indexOf(extra));
         return [values.join('-')];
       });

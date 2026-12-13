@@ -73,6 +73,8 @@ export interface Deck {
   kind: 'box' | 'ramp';
   /** Moving boards carry the tyres to the physical edge, where the bike inherits their velocity. */
   moving?: boolean;
+  /** Angled approach to a wall ride. */
+  wallRide?: boolean;
   x: number;
   z: number;
   rotY: number;
@@ -162,7 +164,11 @@ export interface WallSpan { zTop: number; zBot: number }
 
 export interface Zone { name: string; z0: number; z1: number }
 
-export interface NamedGap { name: string; x: number; halfW: number; zTop: number; zBot: number; points: number }
+export interface NamedGap {
+  name: string; x: number; halfW: number; zTop: number; zBot: number; points: number;
+  /** Mark a practice takeoff and landing on the raised riding surface. */
+  crossing?: 'bridge' | 'rail';
+}
 
 /**
  * A jump as its module sized it (world/modules): where the lip is, how it launches, and the

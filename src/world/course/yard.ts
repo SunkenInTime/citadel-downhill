@@ -7,18 +7,23 @@ import { buildAqueduct, buildCairn, buildGate, buildParapet, buildRamp, buildSto
 import { band, sstep } from '../stamps';
 import { placeItem, type ItemKind, type ParkItem } from './parkItems';
 import { seatSurfaces, surface } from './surfaces';
+import { preparePracticeRails } from './practiceRails';
 
 export const pieces = {
   hurdle: 'Hurdle', rollers: 'Rollers', ramp: 'Jump ramp', rail: 'Grind rail', boost: 'Speed pad',
   duck: 'Low bar', spring: 'Spring pad', twin: 'Twin rails', bank: 'Banked turn', wall: 'Wall ride',
   sweep: 'Moving shield', ice: 'Skid pad', bridge: 'Broken bridge', manual: 'Wheelie bumps', cones: 'Slalom',
-  gates: 'Gates', pipe: 'Halfpipe', seesaw: 'Seesaw', steps: 'Steps', shutter: 'Timed gate',
+  gates: 'Gates', pipe: 'Halfpipe', seesaw: 'Seesaw', steps: 'Steps', shutter: 'Moving bar',
   belt: 'Cross belt', collapse: 'Falling bridge', gap: 'Gap jump', towers: 'Towers', flat: 'Flat ground',
-  ledge: 'Balance beam', curve: 'Curved rail', landing: 'Target jump', drop: 'Drop-off', brake: 'Brake box',
+  ledge: 'Balance beam', curve: 'Curved rail', landing: 'Trick landing', drop: 'Drop-off', brake: 'Brake box',
+  chute: 'Tower jump',
 } as const;
 
 export type Piece = keyof typeof pieces;
-export const defaults = Object.keys(pieces) as Piece[];
+// Share links store palette indices. Append new parts without renumbering
+// old ones, even when the stock grid changes.
+export const palette = Object.keys(pieces) as Piece[];
+export const defaults = palette.filter(k => k !== 'brake');
 export const columns = 5;
 export const spacing = 20;
 export const depth = 120;
@@ -40,14 +45,15 @@ export const canPlace = (piece: Piece, index: number) => piece !== 'wall' || ind
 
 export const dimensions: Partial<Record<Piece, [string, number, number, number]>> = {
   seesaw: ['Pivot height', 1.4, 2.5, 3.6], ice: ['Tyre grip', 20, 40, 65],
-  belt: ['Belt speed', -5, 5, 9], collapse: ['Collapse speed', 12, 18, 26],
-  manual: ['Bump spacing', 3, 5, 7],
+  belt: ['Belt speed', -8, 8, 12], collapse: ['Collapse speed', 16, 21, 36],
+  manual: ['Bump spacing', 2, 3, 5],
   ramp: ['Lip height', 1.6, 3, 4.4], rail: ['Length', 18, 32, 52], twin: ['Separation', 2, 3, 4],
   rollers: ['Crest height', 0.6, 1, 1.4], bank: ['Bank height', 2, 3, 4], pipe: ['Depth', 2, 3, 4],
   gap: ['Gap', 8, 14, 22], bridge: ['Gap', 3, 6, 9], steps: ['Step height', 0.2, 0.32, 0.44],
   ledge: ['Width', 1, 2, 4], curve: ['Bend', 2, 4, 6], drop: ['Drop', 1.5, 3, 5],
   landing: ['Landing distance', 15, 20, 28], brake: ['Box length', 4, 8, 12],
-  cones: ['Side offset', 0, 1, 2], gates: ['Opening', 4, 6, 9], towers: ['Opening', 3, 5, 7],
+  cones: ['Side offset', 0, 1, 2], gates: ['Last opening', 2.5, 4, 6], towers: ['Opening', 3, 5, 7],
+  chute: ['Last opening', 2.5, 3.5, 5],
 };
 export function dimension(plot: Plot) {
   const spec = dimensions[plot.piece];
@@ -98,7 +104,7 @@ export function buildYard(layout: Plot[], solo?: number): Yard {
     const item = (kind: ItemKind, ahead = 0) => {
       const p = placeItem(c, kind, x, z - ahead, spot.targets.length);
       spot.targets.push(p);
-      if (kind === 'shutter') spot.top = 7.3;
+      if (kind === 'shutter') spot.top = 3;
       else if (kind !== 'hurdle' && kind !== 'manual') spot.top = Math.max(spot.top, 2.8);
       spot.end = Math.min(spot.end, p.z - 3);
     };
@@ -117,6 +123,10 @@ export function buildYard(layout: Plot[], solo?: number): Yard {
       deck.len = len;
       spot.top = h;
       spot.end = z - len;
+    };
+    const towers = (ahead: number, opening: number) => {
+      for (const side of [-1, 1]) collider(c, { kind: 'cyl', x: x + side * (opening / 2 + 2), z: z - ahead, r: 2,
+        y0: -1, y1: 9, thread: true, name: 'Pylon' });
     };
     switch (plot.piece) {
       case 'ramp':
@@ -159,11 +169,12 @@ export function buildYard(layout: Plot[], solo?: number): Yard {
         const curve = plot.piece === 'curve';
         if (curve) {
           const knots: [number, number, number][] = [];
-          for (let j = 0; j <= 16; j++) knots.push([x + size * Math.sin(j * Math.PI / 16) ** 2, 0, z - 11 - 4 * j]);
+          // Give a fast roll-in a straight landing before the bend starts.
+          for (let j = 0; j <= 16; j++) knots.push([x + size * Math.sin(Math.max(0, j - 3) * Math.PI / 13) ** 2, 0, z - 11 - 4 * j]);
           buildStoneLine(c, knots, 'Curved rail');
         } else buildParapet(c, x, z - 11, z - 11 - (twin ? 28 : size), 'Practice rail');
         if (twin) buildParapet(c, x + size, z - 13, z - 63, 'Transfer rail');
-        shape(12, (u, d) => 0.8 * sstep(0, 10, d) * sstep(12, 10, d) * band(u, 0.8, 1.6));
+        shape(12, (u, d) => 0.8 * sstep(0, 10, d) * sstep(12, 10, d) * band(u, 1.2, 2));
         spot.end = z - (twin ? 63 : curve ? 75 : 11 + size);
         break;
       }
@@ -178,16 +189,16 @@ export function buildYard(layout: Plot[], solo?: number): Yard {
       }
       case 'wall':
         // This is the game's real wall face and wall ride, accessible on the right edge of the yard.
-        c.culvertFree.push([z + 10, z - 64]);
-        buildWall(c, z + 9, z - 63, { bury: () => Infinity, endCap: false });
-        buildRamp(c, x, z, -0.33, { y: -0.025, name: 'Wall ramp' });
-        spot.end = z - 63;
+        c.culvertFree.push([z + 10, z - 79]);
+        buildWall(c, z + 9, z - 78, { bury: () => Infinity, endCap: false });
+        buildRamp(c, x, z, -0.33, { y: -0.025, wallRide: true, name: 'Wall ramp' });
+        spot.end = z - 78;
         spot.top = 4;
         break;
       case 'bridge':
         shape(72, (u, d) => -5 * sstep(1, 9, d) * sstep(71, 63, d) * band(u, 5, 4));
-        buildAqueduct(c, x, [[z, z - 32], [z - 32 - size, z - 72]], () => 0.035, 'Practice bridge');
-        c.gaps.push({ name: 'Bridge gap', zTop: z - 32, zBot: z - 32 - size, x, halfW: 4, points: 200 });
+        buildAqueduct(c, x, [[z, z - 45], [z - 45 - size, z - 72]], () => 0.035, 'Practice bridge');
+        c.gaps.push({ name: 'Bridge gap', zTop: z - 45, zBot: z - 45 - size, x, halfW: 4, points: 200, crossing: 'bridge' });
         break;
       case 'cones':
         spot.top = 2.7;
@@ -199,7 +210,7 @@ export function buildYard(layout: Plot[], solo?: number): Yard {
         spot.end = z - 54;
         break;
       case 'gates':
-        for (let j = 0; j < 3; j++) buildGate(c, x, z - j * 23, j, i, { scale: size / 18, y: 0 });
+        for (let j = 0; j < 3; j++) buildGate(c, x, z - j * 23, j, i, { scale: (size + (2 - j) * 2) / 18, y: 0 });
         spot.end = z - 46;
         spot.top = size * 1.5;
         break;
@@ -207,18 +218,24 @@ export function buildYard(layout: Plot[], solo?: number): Yard {
         shape(42, (u, d) => size * Math.min(4, Math.floor(d / 5)) * sstep(42, 26, d) * band(u, 4, 3));
         break;
       case 'towers':
-        for (const side of [-1, 1]) collider(c, { kind: 'cyl', x: x + side * (size / 2 + 2), z, r: 2,
-          y0: -1, y1: 9, thread: true, name: 'Pylon' });
+        towers(0, size);
         spot.top = 3.5;
         break;
+      case 'chute':
+        ramp(2.6, 12);
+        towers(6, 8);
+        towers(19, size + 2);
+        towers(31, size);
+        spot.end = z - 52;
+        break;
       case 'seesaw': case 'collapse': case 'belt': case 'ice': {
-        const m = surface(c, plot.piece, x, z, size);
+        const m = surface(c, plot.piece, x, z, size, plot.piece === 'ice' ? 0.25 : 0);
         spot.end = z - m.length;
         spot.top = plot.piece === 'seesaw' ? 2 * size : 1;
         break;
       }
       case 'manual':
-        for (let j = 0; j < 5; j++) item('manual', j * size);
+        for (let j = 0; j < 3; j++) item('manual', j * size);
         break;
       case 'flat': spot.end = z - 50; break;
       default:
@@ -237,6 +254,7 @@ export function buildYard(layout: Plot[], solo?: number): Yard {
   // Only the solid pillars matter here. Invisible gate boosts would distort measurements.
   c.gates.length = 0;
   seatSurfaces(c);
+  preparePracticeRails(c);
   c.reindex();
   return { course: c, spots };
 }

@@ -223,7 +223,7 @@ export type Touchdown = 'ok' | 'crooked' | 'revert' | 'sketchy' | 'crash';
  * laid flat past TRICK.tableSketchy, is Sketchy. Only the ground takes a fakie (`allowFakie`): backwards
  * onto a rail or the wall there is nothing to revert on, and it is read as any other yaw that far off.
  */
-export function landTricks(s: RiderState, ev: EventBus, allowFakie: boolean): Touchdown {
+export function landTricks(s: RiderState, ev: EventBus, allowFakie: boolean, practice: boolean) {
   const k = s.trick;
   const body = bodyYaw(s);
   const yawOff = Math.abs(wrapAngle(body));
@@ -231,7 +231,9 @@ export function landTricks(s: RiderState, ev: EventBus, allowFakie: boolean): To
   if (yawOff <= TRICK.square) result = 'ok';
   else if (yawOff <= TRICK.crooked) result = 'crooked';
   else if (allowFakie && Math.PI - yawOff <= TRICK.halfWindow) result = 'revert';
-  else if (yawOff <= TRICK.sketchyYaw) result = 'sketchy';
+  // In practice a spin that comes up short but still lands wheels down
+  // scrubs speed and forfeits the trick. An unfinished flip can still bail.
+  else if (yawOff <= TRICK.sketchyYaw || (practice && allowFakie)) result = 'sketchy';
   else result = 'crash';
   const flipOff = Math.abs(k.pitch - Math.round(k.pitch / TAU) * TAU);
   if (flipOff > TRICK.crashAngle) result = 'crash';
@@ -249,6 +251,7 @@ export function landTricks(s: RiderState, ev: EventBus, allowFakie: boolean): To
       if (clean()) result = 'sketchy';
     }
   }
+  let points = 0;
   if (clean()) {
     const flips = Math.round(k.pitch / TAU);
     if (flips) {
@@ -263,6 +266,7 @@ export function landTricks(s: RiderState, ev: EventBus, allowFakie: boolean): To
       award(s, name, BASE[name] * (half > 6 ? half / 6 : 1));
     }
     for (const p of k.pending) {
+      points += p.score;
       lineAction(s, 'trick:' + p.name, p.score, ev, false);
       addFlow(s, Math.min(FLOW.gain.trickMax, FLOW.gain.trickMin + p.score / 120), ev);
       ev.emit({ type: 'trick', name: p.name, score: p.score });
@@ -275,10 +279,10 @@ export function landTricks(s: RiderState, ev: EventBus, allowFakie: boolean): To
   k.pitch = k.pitchV = k.pitchDrive = 0;
   // (a tabletop or X-up still out comes back square on the ground at its own rate)
   k.frame = 0;
-  return result;
+  return { result, points };
 }
 
-/** Ground: manual while E held above 6 m/s. Returns true while manualling. */
+/** Ground: lift the front wheel while the trick button is held above 6 m/s. */
 export function updateManual(s: RiderState, inp: InputFrame, dt: number, pitchChange: number, ev: EventBus): boolean {
   if (inp.trick && s.speed > TRICK.manualMinSpeed) {
     if (Math.abs(pitchChange) > TRICK.manualLoopPitch) {

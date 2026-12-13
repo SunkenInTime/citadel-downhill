@@ -26,6 +26,7 @@ const STD = {
 export type PadButton = keyof typeof STD;
 export type InputSource = 'keyboard' | 'mouse' | 'touch' | 'gamepad';
 const BUTTONS = Object.keys(STD) as PadButton[];
+const STICK_AXES = [...PAD.steerAxes, ...PAD.weightAxes];
 
 /** The pad as it is right now, raw (before deadzones): what the HUD's input visualizer draws. */
 export interface PadView {
@@ -65,6 +66,10 @@ export class Input {
   private released = new Set<Action>();
   private actionsByCode = new Map<string, Action[]>();
   private padPrev = new Map<string, boolean>();
+  private padAnalog = 0;
+  /** Keep an idle controller from changing prompts for a rider using keys. */
+  private lastSource?: InputSource;
+  get padInUse() { return this.padView.connected && (!this.lastSource || this.lastSource === 'gamepad'); }
   /** Right stick (the rider's weight): when it was last pulled down, and a flick-hop waiting to be let go. */
   private weightDownAt = -1e9;
   private flickHeld = false;
@@ -92,6 +97,7 @@ export class Input {
       const acts = this.actionsByCode.get(e.code);
       if (acts && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace')) e.preventDefault();
       if (e.repeat) return;
+      this.lastSource = 'keyboard';
       this.down.add(e.code);
       this.anyInput = true;
       if (acts) for (const a of acts) { this.pressed.add(a); this.onAction?.(a, 'keyboard'); }
@@ -109,6 +115,7 @@ export class Input {
       if (!a || !this.mouseLive || onUi(e.target) || performance.now() - this.touchAt < 500) return;
       e.preventDefault();
       if (this.mouseDown.has(a)) return;
+      this.lastSource = 'mouse';
       this.mouseDown.add(a);
       this.anyInput = true;
       this.pressed.add(a);
@@ -129,6 +136,7 @@ export class Input {
   touchAction(a: Action, down: boolean) {
     if (down) {
       if (this.touchDown.has(a)) return;
+      this.lastSource = 'touch';
       this.touchDown.add(a);
       this.anyInput = true;
       this.pressed.add(a);
@@ -141,7 +149,7 @@ export class Input {
     this.stickX = on ? x : 0;
     this.stickY = on ? y : 0;
     this.stickOn = on;
-    if (on) this.anyInput = true;
+    if (on) { this.anyInput = true; this.lastSource = 'touch'; }
   }
 
   /** Let go of everything the touch controls hold (they were hidden, or the page lost focus). */
@@ -190,7 +198,14 @@ export class Input {
   /** Poll gamepad edges (call once per rendered frame). */
   pollPad(browsing = false) {
     const p = this.pad();
-    if (!p) return;
+    if (!p) { this.padAnalog = 0; return; }
+    // One bit per trigger, then one per stick axis. A held pedal cannot
+    // reclaim keyboard hints or mask a new steering input.
+    let analog = trigger(p.buttons[PAD.pedalButton]?.value) > 0 ? 1 : 0;
+    if (trigger(p.buttons[PAD.brakeButton]?.value) > 0) analog |= 2;
+    for (const i of STICK_AXES) if (axis(p.axes[i] ?? 0) !== 0) analog |= 4 << i;
+    if (analog & ~this.padAnalog) this.lastSource = 'gamepad';
+    this.padAnalog = analog;
     // Weight stick: pulled down is the crouch (see frame()); flicked up out of it is the hop, a
     // press now and its release on the next poll, so a long pull pops higher than a quick down-up.
     const wy = p.axes[PAD.weightAxes[1]] ?? 0;
@@ -209,7 +224,10 @@ export class Input {
         this.padPrev.set(a, now);
         continue;
       }
-      if (now && !was) { this.pressed.add(a); this.anyInput = true; this.onAction?.(a, 'gamepad'); }
+      if (now && !was) {
+        this.lastSource = 'gamepad';
+        this.pressed.add(a); this.anyInput = true; this.onAction?.(a, 'gamepad');
+      }
       if (!now && was) this.released.add(a);
       this.padPrev.set(a, now);
     }
@@ -221,7 +239,10 @@ export class Input {
     };
     for (const a of ['up', 'down', 'left', 'right'] as const) {
       const was = this.padPrev.get('menu:' + a) ?? false;
-      if (menu[a] && !was && (browsing || a === 'up' || a === 'down')) this.onAction?.(a, 'gamepad');
+      if (menu[a] && !was && (browsing || a === 'up' || a === 'down')) {
+        this.lastSource = 'gamepad';
+        this.onAction?.(a, 'gamepad');
+      }
       this.padPrev.set('menu:' + a, menu[a]);
     }
   }

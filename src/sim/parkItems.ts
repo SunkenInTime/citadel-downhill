@@ -1,12 +1,13 @@
 import type { Course } from '../world/Course';
 import type { RiderState } from './RiderState';
 import type { EventBus } from '../core/events';
-import { lift, offset, parkItems, type ParkItem } from '../world/course/parkItems';
+import { barThickness, lift, offset, parkItems, type ParkItem } from '../world/course/parkItems';
 import { resetSurfaces, stepSurfaces } from './surfaces';
 
 function reset(i: ParkItem) {
   i.hit = -1;
   i.success = false;
+  i.bar = undefined;
 }
 
 // An automatic respawn can put the bike centimetres before an obstacle it
@@ -18,6 +19,7 @@ export function resetItems(c: Course, fromZ = Infinity) {
 
 function spring(s: RiderState) {
   s.mode = 'air';
+  s.skidX = 0;
   // Compress the spring further with the pump button. Carry horizontal momentum.
   s.vy += 8.5 + 5 * s.tuck;
   s.airT = s.coyote = s.lightBuffer = s.preload = 0;
@@ -26,7 +28,7 @@ function spring(s: RiderState) {
   s.entrySpeed = Math.hypot(s.vx, s.vz);
   s.takeoffX = s.x;
   s.takeoffZ = s.z;
-  s.takeoffMode = 'ground';
+  s.takeoffMode = s.tuck > 0.65 ? 'loadedSpring' : 'ground';
   s.predLand.valid = false;
 }
 
@@ -43,12 +45,17 @@ export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text:
   stepSurfaces(c, s, dt, feedback);
   if (s.mode === 'bail') return;
   // Turn around and ride back to the approach to try a piece again without a full reset.
-  if (s.vz >= 0) {
-    for (const i of parkItems(c)) if (i.hit >= 0 && s.z > i.z + 8) reset(i);
+  if (s.vz >= 0 || s.reversing) {
+    for (const i of parkItems(c)) if ((i.hit >= 0 || i.bar) && s.z > i.z + 8) reset(i);
     return;
   }
   const t = s.runTime;
   for (const i of parkItems(c)) {
+    if (i.kind === 'shutter' && !i.bar && i.hit < 0 && Math.abs(s.x - i.x) < 10 &&
+        s.z >= i.z && s.z - i.z <= Math.max(7, -s.vz)) {
+      const from = lift(i, t);
+      i.bar = { high: from >= 0.94, from, at: t };
+    }
     if (i.hit >= 0 || s.z > i.z || s.z - s.vz * dt + 0.01 < i.z) continue;
     const dx = Math.abs(s.x - i.x - offset(i, t));
     if (dx > 6) continue;
@@ -86,13 +93,14 @@ export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text:
         label = clipped ? 'Hit the shield · steer around it' : 'Close call';
         break;
       case 'shutter':
-        clipped = clearance > h && y < h + 2.8;
-        label = clipped ? 'Gate closed · wait for it to lift' : 'Through the gate';
+        clipped = clearance > h && y < h + barThickness;
+        label = clipped ? h > 1 ? 'Hit blue · crouch earlier' : 'Hit red · hop at yellow'
+          : y >= h + barThickness ? 'Over the bar' : 'Under the bar';
         break;
       case 'manual':
         if (dx > 3.6) continue;
         clipped = !s.manual && y < 0.24;
-        label = clipped ? 'Bump · lift the front wheel earlier' : s.manual ? 'Front wheel clear' : 'Bump cleared';
+        label = clipped ? 'Bump · hold a wheelie or hop' : s.manual ? 'Front wheel clear' : 'Bump cleared';
         break;
     }
     i.hit = t;

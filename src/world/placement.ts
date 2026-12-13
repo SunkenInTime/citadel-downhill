@@ -324,13 +324,13 @@ export function buildGate(c: Course, x: number, z: number, index: number, chain:
  * grade it is seated on (dy per metre of local -Z): the wedge is sheared to lie on the hillside
  * and its deck follows, so its whole sole meets the ground.
  */
-export function buildRamp(c: Course, x: number, z: number, rotY: number, o: { sx?: number; y?: number; name?: string; slope?: number; apron?: number } = {}) {
+export function buildRamp(c: Course, x: number, z: number, rotY: number, o: { sx?: number; y?: number; name?: string; slope?: number; apron?: number; wallRide?: boolean } = {}) {
   const sx = o.sx ?? 1;
   const y = o.y ?? H(c, x, z) - 0.05;
   const slope = o.slope ?? 0;
   place(c, 'ramp', x, y, z, { rotY, sx, shear: slope });
   const co = Math.cos(rotY), si = Math.sin(rotY);
-  c.decks.push({ kind: 'ramp', x, z, rotY, cos: co, sin: si, halfW: 4 * sx, len: 18, y0: y, slope, rampH: 4.2, rampExp: 1.84, apron: o.apron, name: o.name ?? 'Bastion' });
+  c.decks.push({ kind: 'ramp', x, z, rotY, cos: co, sin: si, halfW: 4 * sx, len: 18, y0: y, slope, rampH: 4.2, rampExp: 1.84, apron: o.apron, wallRide: o.wallRide, name: o.name ?? 'Bastion' });
   const fx = -si, fz = -co;
   c.casters.push(boxCaster(x + fx * 12, z + fz * 12, 4 * sx, 6, rotY, y + slope * 12 - 0.5, y + slope * 12 + 3.2));
   // grass mask is cleared by paintMap via the deck footprint

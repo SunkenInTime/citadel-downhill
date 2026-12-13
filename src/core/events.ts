@@ -22,6 +22,7 @@ export type GameEvent =
   | { type: 'bail' }
   | { type: 'respawn' }
   | { type: 'trick'; name: string; score: number }
+  | { type: 'trickBoost'; gain: number }
   | { type: 'pump'; good: boolean; streak: number }
   | { type: 'rhythm' }
   | { type: 'carveSnap'; gain: number }

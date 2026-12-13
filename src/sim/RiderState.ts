@@ -116,6 +116,11 @@ export interface RiderState {
   squash: number;
   squashV: number;
   braking: boolean;
+  /** Backing up in practice keeps the bike facing forward. Speed stays a magnitude. */
+  reversing: boolean;
+  brakeHeld: boolean;
+  /** Sideways momentum carried by a slippery surface or conveyor, in world m/s. */
+  skidX: number;
   /** Brake lever as held (0..1); `braking` is the lever past its bite point outside a slide. */
   brakeLever: number;
   pedaling: boolean;
@@ -261,7 +266,7 @@ export interface RiderState {
   shadowed: boolean;
   takeoffZ: number;
   takeoffX: number;
-  takeoffMode: Mode;
+  takeoffMode: Mode | 'loadedSpring';
   stillness: number;
   distance: number;
   bellT: number;
@@ -283,7 +288,8 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     nx: 0, ny: 1, nz: 0, stone: false, tuck: 0, heavyHeld: 0, heavyReleaseT: 9, lightBuffer: 0, coyote: 0,
     airT: 0, popped: false, crest: 'none', apexIn: Infinity, sinceApex: 9, meanSlope: 0, relSlopePrev: 0,
     carveCharge: 0, carveSign: 0, sinceLeanFlip: 9, pumpStreak: 0, pumpPhase: 0, pumpGood: 0, rollerHigh: 0, slide: 0,
-    steerCmd: 0, curv: 0, preloadArmed: false, preload: 0, squash: 0, squashV: 0, braking: false, brakeLever: 0, pedaling: false, pedalPhase: 0, wheelSpin: 0, steerAngle: 0,
+    steerCmd: 0, curv: 0, preloadArmed: false, preload: 0, squash: 0, squashV: 0, braking: false, brakeLever: 0,
+    reversing: false, brakeHeld: false, skidX: 0, pedaling: false, pedalPhase: 0, wheelSpin: 0, steerAngle: 0,
     drifting: false, driftDir: 0, driftAngle: 0, driftT: 0, driftCharge: 0, driftBoostT: 0,
     glideCharge: 1.6, gliding: false, entrySpeed: 0, diving: false, trimPitch: 0, pitchLatch: 0, whip: 0, whipV: 0,
     lipWindUp: 0, scrubbed: false, scrubT: 0, scrubOwed: false, scrubAt: -1e9, revertT: 0, revertYaw: 0,

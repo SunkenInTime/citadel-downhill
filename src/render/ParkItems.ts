@@ -5,9 +5,9 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAYER_CASTER } from './tsl/sunVisibility';
 import type { Course } from '../world/Course';
-import { lift, offset, parkItems, type ItemKind, type ParkItem } from '../world/course/parkItems';
+import { barThickness, lift, offset, parkItems, type ItemKind, type ParkItem } from '../world/course/parkItems';
 
-type Shape = ItemKind | 'frame';
+type Shape = ItemKind | 'frame' | 'raised';
 const gold = '#ffc652', cream = '#fff2bd', blue = '#1543aa', red = '#df332e', ink = '#21203c';
 const lilac = '#ae72fa';
 
@@ -32,17 +32,22 @@ function model(kind: Shape) {
   switch (kind) {
     case 'frame':
       for (const side of [-1, 1]) {
-        box(ink, side * 6, 2.8, 0, 0.42, 7.2, 0.65);
-        box(gold, side * 6, 6.1, 0, 0.62, 0.29, 0.8);
+        box(ink, side * 6, 1.1, 0, 0.35, 3.25, 0.54);
+        box(gold, side * 6, 2.65, 0, 0.46, 0.23, 0.64);
+        box(cream, side * 6, 1.38, 0.28, 0.07, 2.24, 0.05);
       }
-      box(ink, 0, 6.15, 0, 12, 0.4, 0.48);
       break;
-    case 'shutter':
-      for (let j = -7; j <= 7; j++) {
-        box(ink, j * 0.78, 1.6, 0, 0.15, 2.6, 0.23);
+    case 'raised': case 'shutter': {
+      const high = kind === 'raised', mid = barThickness / 2, color = high ? blue : red;
+      box(color, 0, mid, 0.09, 12, barThickness, 0.25);
+      for (const sign of [-1, 1]) box(color, sign * 6, mid, 0, 0.56, barThickness + 0.12, 0.72);
+      for (let j = -2; j <= 2; j++) {
+        for (const sign of [-1, 1]) {
+          box(cream, 2.25 * j + sign * 0.2, mid, 0.23, 0.47, 0.08, 0.06, (high ? 1 : -1) * sign * 0.47);
+        }
       }
-      for (const y of [0.7, 2.55]) box(red, 0, y, 0.14, 12, 0.33, 0.22);
       break;
+    }
     case 'hurdle': case 'duck': {
       const low = kind === 'hurdle', x = low ? 4.3 : 6, y = low ? 0.41 : 2.1;
       for (const side of [-1, 1]) box(ink, side * x, y / 2, 0, 0.26, y + 1, 0.26);
@@ -81,9 +86,10 @@ function model(kind: Shape) {
 export class ParkItems {
   readonly group = new Group();
   private props: { i: ParkItem; mesh: Mesh; frame?: Mesh }[] = [];
+  private shapes = new Map<Shape, BufferGeometry>();
 
   constructor(private course: Course) {
-    const shapes = new Map<Shape, BufferGeometry>();
+    const shapes = this.shapes;
     const material = new MeshBasicNodeMaterial({ vertexColors: true });
     const make = (kind: Shape) => {
       if (!shapes.has(kind)) shapes.set(kind, model(kind));
@@ -97,6 +103,7 @@ export class ParkItems {
       if (i.kind === 'boost' || i.kind === 'spring') mesh.rotation.x =
         -Math.atan((course.hf.heightAt(i.x, i.z + 2) - course.hf.heightAt(i.x, i.z - 2)) / 4);
       const frame = i.kind === 'shutter' ? make('frame') : undefined;
+      if (frame && !shapes.has('raised')) shapes.set('raised', model('raised'));
       frame?.position.set(i.x, course.hf.heightAt(i.x, i.z), i.z);
       this.props.push({ i, mesh, frame });
     }
@@ -105,7 +112,8 @@ export class ParkItems {
 
   dispose() {
     const meshes = this.group.children as Mesh[];
-    for (const geometry of new Set(meshes.map(m => m.geometry))) geometry.dispose();
+    for (const geometry of this.shapes.values()) geometry.dispose();
+    this.shapes.clear();
     for (const material of new Set(meshes.flatMap(m => m.material))) material.dispose();
     this.group.clear();
   }
@@ -117,7 +125,9 @@ export class ParkItems {
       if (frame) frame.visible = mesh.visible;
       if (!mesh.visible) continue;
       const x = i.x + offset(i, time);
-      mesh.position.set(x, this.course.hf.heightAt(x, i.z) + lift(i, time), i.z);
+      const h = lift(i, time);
+      mesh.position.set(x, this.course.hf.heightAt(x, i.z) + h, i.z);
+      if (frame) mesh.geometry = this.shapes.get((i.bar?.high ?? h >= 0.94) ? 'raised' : 'shutter')!;
       const age = i.hit < 0 ? -1 : time - i.hit;
       if (i.kind === 'hurdle' || i.kind === 'duck' || i.kind === 'shutter' || i.kind === 'sweep') {
         mesh.rotation.x = age >= 0 && !i.success ? -Math.min(1.55, age * 10) : 0;

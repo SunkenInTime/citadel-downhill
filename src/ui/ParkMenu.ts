@@ -2,13 +2,11 @@ import { Vector3, type PerspectiveCamera } from 'three/webgpu';
 import { type Destination, Practice, approaches, speeds } from '../app/Practice';
 import type { RiderState } from '../sim/RiderState';
 import type { GameEvent } from '../core/events';
-import { stations, runLength } from '../world/course/park';
-import { parkItems, type ParkItem } from '../world/course/parkItems';
-import { surfaces, type Surface } from '../world/course/surfaces';
+import { stations, runLength, laneAt } from '../world/course/park';
 import { panelDelay } from '../sim/surfaces';
-import { approachItems, pieces, defaults, columns, canPlace, defaultPlot, dimensions, type Piece, type Plot, type TestSpot } from '../world/course/yard';
+import { approachItems, pieces, defaults, palette, columns, canPlace, defaultPlot, dimensions, type Piece, type Plot, type TestSpot } from '../world/course/yard';
 import type { Course } from '../world/Course';
-import { cap, closest, coaching, pastBox } from './PracticeCoach';
+import { approaching, cap, closest, coaching, pastBox } from './PracticeCoach';
 import { icon } from './yardIcons';
 import './park.css';
 
@@ -22,7 +20,15 @@ interface Commands {
 }
 
 const num = (i: number) => String(i + 1).padStart(2, '0');
-const names = ['Terrain', 'Stonework', 'Contraptions'];
+const names = ['Terrain', 'Gates, rails & walls', 'Pads, bars & surfaces'];
+// Course numbers as printed in the picker. Match the part actually in
+// the selected plot, so a custom grid offers the same shortcuts.
+const courseFor: Partial<Record<Piece, number>> = {
+  rollers: 1, ramp: 2, drop: 2, steps: 3, pipe: 4, bank: 5, gap: 7, ledge: 9, landing: 10,
+  gates: 11, towers: 12, chute: 12, cones: 13, curve: 14, twin: 15, rail: 16, bridge: 18, wall: 20,
+  boost: 21, spring: 22, hurdle: 23, duck: 23, sweep: 24, shutter: 25, manual: 26,
+  ice: 27, seesaw: 28, collapse: 29, belt: 30,
+};
 type Page = Destination | 'edit';
 const label = (el: HTMLElement, value: string) => { if (el.textContent !== value) el.textContent = value; };
 
@@ -56,6 +62,7 @@ export class ParkMenu {
   private landedTrick = '';
   private trickTick = -1;
   private finishing = false;
+  private mixed = false;
 
   constructor(private root: HTMLElement, private practice: Practice, private commands: Commands) {
     this.el.className = 'lab';
@@ -65,9 +72,9 @@ export class ParkMenu {
       <div class="lab-play">
         <div class="lab-top">
           <nav>
-            <button data-tool="yard" title="Obstacle map (M)">${icon('map')} Map <kbd>M</kbd></button>
-            <button data-tool="edit" title="Edit a practice spot (B)">${icon('edit')} Edit <kbd>B</kbd></button>
-            <button data-tool="lines" title="30 longer practice runs">${icon('lines')} 30 runs</button>
+            <button data-tool="yard" title="Practice grid (M)">${icon('map')} Grid <kbd>M</kbd></button>
+            <button data-tool="edit" title="Change this obstacle and its approach (B)">${icon('edit')} Edit <kbd>B</kbd></button>
+            <button data-tool="lines" title="30 downhill courses · ${runLength} m each">${icon('lines')} Downhill</button>
           </nav>
           <nav>
             <button data-tool="side" aria-pressed="false" aria-label="Side view" title="Side view (C)">${icon('camera')}<span>Side view</span> <kbd>C</kbd></button>
@@ -137,7 +144,7 @@ export class ParkMenu {
     this.brakingFrom = undefined;
     this.trickTick = -1;
     this.activeSpot = this.practice.isYard ? this.practice.spot : undefined;
-    this.finishing = false;
+    this.finishing = this.mixed = false;
     this.note.textContent = '';
     const jump = this.practice.isYard ? this.jumps.get(this.practice.spot) : null;
     this.readout.textContent = jump ? 'Last jump  ' + jump.toFixed(1) + ' m' : '';
@@ -197,13 +204,15 @@ export class ParkMenu {
     this.commands.framePreview();
     const highlighted = !this.sheet.hidden && this.page === 'yard' ? this.choice : undefined;
     this.page = page;
-    this.choice = page === 'lines' ? p.line : highlighted ?? this.activeSpot ?? p.spot;
+    const plot = highlighted ?? this.activeSpot ?? p.spot;
+    const related = p.isYard && courseFor[p.layout[plot].piece];
+    this.choice = page === 'lines' ? related ? related - 1 : p.line : plot;
     this.sheet.hidden = false;
     this.commands.pause(true);
     this.sheet.innerHTML = `<section>
       <header><h2>${icon('cube')} Sandbox</h2>
         <button data-tool="close" aria-label="Resume">${icon('close')}</button></header>
-      <nav><button data-tool="yard">Obstacle map</button><button data-tool="lines">410 m runs</button>
+      <nav><button data-tool="yard">Practice grid</button><button data-tool="lines">Downhill courses</button>
         ${p.isYard ? '<button data-tool="edit">Edit spot</button>' : ''}</nav>
       <p></p><div class="lab-options"></div>
       <small class="lab-pad-help">A Ride · B Resume · X Tabs · Y Exit</small>
@@ -227,10 +236,14 @@ export class ParkMenu {
     this.reward = '';
     if (result) {
       this.finishing = true;
-      const best = Math.min(result.runTime, this.best.get(p.line) ?? Infinity);
-      this.best.set(p.line, best);
-      this.reward = [stations[p.line].name, result.runTime.toFixed(2) + ' s', Math.round(this.peakSpeed * 3.6) + ' km/h peak',
-        this.air.toFixed(1) + ' s airborne', 'Best ' + best.toFixed(2) + ' s'].join('  ·  ');
+      const parts = [this.mixed ? 'Free ride across courses' : stations[p.line].name, result.runTime.toFixed(2) + ' s',
+        Math.round(this.peakSpeed * 3.6) + ' km/h peak', this.air.toFixed(1) + ' s airborne'];
+      if (!this.mixed) {
+        const best = Math.min(result.runTime, this.best.get(p.line) ?? Infinity);
+        this.best.set(p.line, best);
+        parts.push('Best ' + best.toFixed(2) + ' s');
+      }
+      this.reward = parts.join('  ·  ');
     }
     content.classList.add(yard ? 'lab-map' : 'lab-lines');
     if (!yard) for (const name of names) {
@@ -265,8 +278,8 @@ export class ParkMenu {
     this.sheet.querySelector<HTMLElement>('[data-i="' + this.choice + '"]')?.scrollIntoView({ block: 'nearest' });
     const yard = this.page === 'yard';
     this.sheet.querySelector('p')!.textContent = this.reward || (yard
-      ? 'Forward ↑   Pick a start, ride between obstacles, or tap a floating label.'
-      : stations[this.choice].hint);
+      ? 'Pick one obstacle to practice or edit. Ride ↑ to reach the next one.'
+      : runLength + ' m downhill  ·  ' + stations[this.choice].hint);
     this.sheet.querySelector<HTMLElement>('[data-tool="apply"]')!.textContent = 'Ride ' +
       (yard ? pieces[this.practice.layout[this.choice].piece] : stations[this.choice].name);
   }
@@ -332,7 +345,7 @@ export class ParkMenu {
       values.map(v => '<option value="' + v + '"' + (v === selected ? ' selected' : '') + '>' +
         (v ? v + unit : 'Standing start') + '</option>').join('');
     content.innerHTML = `
-      <label>Obstacle<select name="piece">${defaults.filter(k => canPlace(k, this.choice)).map(k =>
+      <label>Obstacle<select name="piece">${palette.filter(k => canPlace(k, this.choice)).map(k =>
         '<option value="' + k + '">' + pieces[k] + '</option>').join('')}</select></label>
       <label><span></span><select name="size"></select></label>
       <label>Run-up<select name="approach">${options(approaches, ' m', current.approach)}</select></label>
@@ -430,8 +443,8 @@ export class ParkMenu {
         break;
       }
       case 'latch': this.feedback('Grinding'); break;
-      case 'wallStart': this.feedback('Wall ride'); break;
-      case 'railTransfer': this.feedback('Rail transfer'); break;
+      case 'wallStart': if (this.trickTick !== s.t) this.feedback('Wall ride'); break;
+      case 'railTransfer': if (this.trickTick !== s.t) this.feedback('Rail transfer'); break;
       case 'pump': if (e.good) this.feedback('Pump ×' + e.streak); break;
       case 'driftBoost': this.feedback('Slide boost  +' + e.gain.toFixed(1) + ' m/s'); break;
       case 'thread': this.feedback('Near miss'); break;
@@ -440,14 +453,38 @@ export class ParkMenu {
         this.trickTick = s.t;
         this.feedback(e.name);
         break;
-      case 'bail': this.feedback('Crash · retry from the start', true); break;
+      case 'trickBoost':
+        this.feedback(this.landedTrick + (s.mode === 'grind' ? ' to rail' : s.mode === 'wall' ? ' to wall' : '') +
+          ' · +' + (e.gain * 3.6).toFixed(1) + ' km/h');
+        break;
+      case 'bail': {
+        const p = this.practice;
+        const line = p.isYard ? undefined : laneAt(p.line, s.x);
+        const tower = 'Clipped a tower · aim between the pair';
+        const why: Record<string, string> = {
+          trick: 'Unfinished rotation · release earlier', slam: 'Hard impact · match the landing slope',
+          sketchy: 'Nose too steep · level the bike', wall: 'Hit the wall · approach at a shallower angle',
+          bounds: 'Outside the riding area', parapet: 'Hit the ledge · hop onto the blue top',
+          pier: line === 16 ? 'Hit a pillar · follow the blue dashes' : 'Caught the bridge · hop before the edge',
+          cairn: line === 12 ? 'Hit the stones · hop at yellow or take the green gap' : 'Hit a block · steer around it or hop',
+          gate: 'Clipped a post · aim between the green bands',
+          Pylon: tower, watchman: tower, under: 'Below the course',
+        };
+        this.feedback(why[s.bailReason] ?? 'Hit ' + s.bailReason, true);
+        break;
+      }
     }
   }
 
   tick(s: RiderState, dt: number) {
     this.peakSpeed = Math.max(this.peakSpeed, s.speed);
     if (s.mode === 'air') this.air += dt;
-    if (!this.practice.isYard) return;
+    if (!this.practice.isYard) {
+      // Crossing into another course is a valid free ride. Returning to
+      // the original finish must not earn a best time for a shortcut.
+      if (laneAt(this.practice.line, s.x) !== this.practice.line) this.mixed = true;
+      return;
+    }
     // Riding back to the approach starts another pass, even when facing uphill
     // (closest ignores spots behind the rider). A stationary bike measures once.
     if (this.lastBrake && s.z > this.lastBrake.z + 5) this.lastBrake = undefined;
@@ -469,19 +506,9 @@ export class ParkMenu {
     const p = this.practice;
     const spot = closest(p.spots, s) ?? (s.mode === 'air' ? p.spots.find(t => t.index === this.activeSpot) : undefined);
     if (spot) this.activeSpot = spot.index;
-    let target: ParkItem | undefined;
-    for (const i of parkItems(c)) {
-      const d = s.z - i.z;
-      if (i.hit >= 0 || d < 0 || d > 58 || Math.abs(i.x - s.x) > 10 || Math.cos(s.heading) < 0.15) continue;
-      if (!target || i.z > target.z || (i.z === target.z && Math.abs(i.x - s.x) < Math.abs(target.x - s.x))) target = i;
-    }
-    let surface: Surface | undefined;
-    if (Math.cos(s.heading) > 0.15) for (const m of surfaces(c)) {
-      const d = s.z - m.z;
-      if (d > 46 || d < -m.length || Math.abs(m.x - s.x) > (d > 0 ? 9 : m.halfW + 0.5)) continue;
-      if (!surface || m.z > surface.z) surface = m;
-    }
-    const cue = coaching(s, spot, p.isYard ? undefined : p.line, target, waiting, surface);
+    const { target, surface, crossing } = approaching(c, s);
+    const line = p.isYard ? undefined : laneAt(p.line, s.x);
+    const cue = coaching(s, spot, line, target, waiting, surface, crossing);
     if (surface && s.z <= surface.z) {
       const m = surface;
       switch (m.kind) {
@@ -497,36 +524,41 @@ export class ParkMenu {
           break;
         }
         case 'belt':
-          label(this.readout, 'Offset  ' + (s.x - m.x).toFixed(1) + ' m');
+          label(this.readout, 'Belt ' + (m.setting > 0 ? '→' : '←') + '  ' + (s.x - m.x).toFixed(1) + ' m');
           break;
         case 'ice':
           if (s.braking && this.brakingFrom === undefined) this.brakingFrom = s.distance;
           if (this.brakingFrom !== undefined) label(this.readout, 'Braking  ' + (s.distance - this.brakingFrom).toFixed(1) + ' m');
-          else label(this.readout, 'Tyre grip  ' + m.setting + '%');
+          else label(this.readout, Math.abs(s.skidX) > 0.4
+            ? 'Slide ' + (s.skidX > 0 ? '→' : '←') + '  ' + Math.abs(s.skidX).toFixed(1) + ' m/s'
+            : 'Tyre grip  ' + m.setting + '%');
           break;
       }
     }
     if (!s.braking || surface?.kind !== 'ice') this.brakingFrom = undefined;
-    if (p.isYard && s.mode === 'ground' && Math.cos(s.heading) < -0.35) {
+    if (p.isYard && s.mode === 'ground' && s.speed > 0.7 && !s.reversing && Math.cos(s.heading) < -0.35) {
       cue[0] = 'map';
       cue[1] = 'Turn toward the blue arrows or pick a start';
-    } else if (!spot && p.isYard && p.solo && s.mode === 'ground') {
+    } else if (!spot && p.isYard && p.solo && s.mode === 'ground' && s.speed > 0.7 && !s.reversing) {
       cue[0] = 'retry';
-      cue[1] = 'Retry this setup or pick a new spot on the map';
+      cue[1] = 'Retry this setup or pick a new spot on the grid';
     }
     const button = cap(cue, touch, pad);
     label(this.cue, button);
     this.cue.classList.toggle('ready', cue[2] === 'soon');
     this.cue.classList.toggle('now', cue[2] === 'now');
     label(this.instruction, waiting ? touch ? 'Push up to pedal' : 'Hold to pedal' : cue[1]);
-    label(this.goal, waiting ? cue[1] : '');
+    const wheelie = waiting && target?.kind === 'manual';
+    label(this.goal, wheelie
+      ? 'Hold ' + cap(['trick', ''], touch, pad) + ' to wheelie or tap ' + cap(['hop', ''], touch, pad) + ' to hop'
+      : waiting ? cue[1] : '');
     const distance = spot ? Math.round(s.z - spot.z) : 0;
     const detail = distance > 0 && (waiting || s.speed > 1) ? ' · ' + distance + ' m' : '';
     const suffix = waiting && p.solo ? ' · Solo' : '';
     const extra = p.isYard ? detail + suffix : '';
     if (this.title.dataset.detail !== extra) this.title.dataset.detail = extra;
-    label(this.title, p.isYard ? spot ? pieces[spot.piece] : 'Free ride' : num(p.line) + ' / ' + stations[p.line].name);
-    label(this.speed, String(Math.round(s.speed * 3.6)));
+    label(this.title, line === undefined ? spot ? pieces[spot.piece] : 'Free ride' : num(line) + ' / ' + stations[line].name);
+    label(this.speed, (s.reversing ? '−' : '') + Math.round(s.speed * 3.6));
     if (this.until && performance.now() >= this.until) { this.note.textContent = ''; this.until = 0; }
     if (!p.isYard) this.progress.style.transform = 'scaleX(' + Math.max(0, (c.start.z - s.z) / runLength) + ')';
     if (p.side) for (const pin of this.pins) pin.hidden = true;

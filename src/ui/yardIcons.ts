@@ -7,7 +7,7 @@ const paths: Record<Piece | 'map' | 'edit' | 'retry' | 'close' | 'lines' | 'cube
   edit: 'M5 21 22 4l6 6-17 17-8 2ZM18 8l6 6M5 21l6 6',
   retry: 'M4 13A12 12 0 1 1 6 23M4 4v9h9',
   close: 'M6 6l20 20M6 26 26 6',
-  lines: 'M3 7h26M3 16h26M3 25h26M9 4v6M21 13v6M14 22v6',
+  lines: 'M3 26 12 6l7 12 4-6 7 14ZM9 14l4 2 2-4',
   link: 'M12 11 9 14l-4 4a6 6 0 1 0 9 9l6-7M20 21l7-7a6 6 0 0 0-9-9l-6 6M11 21l10-10',
   camera: 'M3 9h6l3-4h8l3 4h6v17H3ZM22 17a6 6 0 1 1-12 0 6 6 0 1 1 12 0',
   hurdle: 'M4 25v-8h24v8M8 11l8-6 8 6M16 5v8',
@@ -29,7 +29,7 @@ const paths: Record<Piece | 'map' | 'edit' | 'retry' | 'close' | 'lines' | 'cube
   pipe: 'M2 6v20h28V6q-14 32-28 0Z',
   seesaw: 'M2 19 29 6l1 4L3 23ZM15 18l-5 10h12l-5-11',
   steps: 'M2 25h28V6h-9v6h-9v6H2Z',
-  shutter: 'M3 27V5h26v22M9 5v12m7-12v12m7-12v12M3 17h26M12 23l4 4 4-4',
+  shutter: 'M3 27V5m26 0v22M3 14h26v4H3zM12 9l4-4 4 4m-8 14 4 4 4-4',
   belt: 'M6 9h20a5 5 0 0 1 0 10H6A5 5 0 0 1 6 9Zm1 5h.5M25 14h.5M4 25h21l-3-3m3 3-3 3M11 13h9',
   collapse: 'M2 8h9v5H2zm11 3 8 3-2 5-8-3zM24 19l6 6-4 4-6-6zM6 17v10m-4-4 4 4 4-4',
   gap: 'M2 25 11 14v11ZM21 25V14l9 11ZM8 9q8-10 16 0',
@@ -39,6 +39,7 @@ const paths: Record<Piece | 'map' | 'edit' | 'retry' | 'close' | 'lines' | 'cube
   landing: 'M3 17q0-12 13-12t13 12-13 12T3 17M9 17a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 17h2',
   drop: 'M2 8h12v16h16M23 7v11m-4-4 4 4 4-4',
   brake: 'M3 6h26v20H3ZM11 12v8m10-8v8M16 10v12',
+  chute: 'M2 8h5v18H2zM25 8h5v18h-5zM11 12l5-6 5 6M16 6v13M10 27l6-5 6 5',
   flat: 'M2 22l7-12h14l7 12ZM7 16h18M16 10v12',
 };
 export function icon(key: keyof typeof paths) {

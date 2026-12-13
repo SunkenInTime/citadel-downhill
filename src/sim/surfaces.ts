@@ -1,10 +1,24 @@
-import { clamp } from '../core/math';
+import { clamp, dampRate } from '../core/math';
 import { PHYS } from '../config/tuning';
 import type { Course } from '../world/Course';
 import { surfaces, type Surface } from '../world/course/surfaces';
 import type { RiderState } from './RiderState';
 
 type Note = (message: string, missed?: boolean) => void;
+
+// A belt drags the tyres with it. Ice lets gravity pull the bike down the
+// bank. Dry tyres bite again over a short distance, or a hop carries the
+// full sideways velocity into the air. Integrate this with the normal
+// movement so collisions, landing prediction and the camera see it too.
+export function skid(s: RiderState, tread: Surface | undefined, dt: number) {
+  if (tread?.kind === 'belt') return s.skidX + clamp(tread.setting - s.skidX, -48 * dt, 48 * dt);
+  if (tread?.kind === 'ice') {
+    const grip = tread.setting / 100;
+    const downhill = s.nx * PHYS.G * PHYS.gravRush * (1 - grip);
+    return dampRate(s.skidX, 0, grip, dt) + downhill * dt;
+  }
+  return s.skidX - clamp(s.skidX, -18 * dt, 18 * dt);
+}
 
 function reset(m: Surface) {
   m.started = -1;
@@ -38,8 +52,10 @@ function seesaw(m: Surface, s: RiderState, dt: number, note: Note) {
     // Take the velocity of the moving surface into flight, including a hop off the plank.
     s.vy += lever * m.velocity;
   }
-  const torque = on ? -1.5 * lever / deck.len : 3.2 * (limit - tilt);
-  m.velocity += (torque - 1.9 * m.velocity) * dt;
+  // A fast rider spends less than half a second on the far half. Tip
+  // within that window, then let the empty board spring back gently.
+  const torque = on ? -17 * lever / deck.len : 3.2 * (limit - tilt);
+  m.velocity = clamp(m.velocity + (torque - 2.3 * m.velocity) * dt, -1.4, 1.4);
   const next = clamp(tilt + m.velocity * dt, -limit, limit);
   if (next === limit || next === -limit) m.velocity = 0;
   deck.slope = m.grade + next;
@@ -95,16 +111,10 @@ export function stepSurfaces(c: Course, s: RiderState, dt: number, note: Note) {
       m.started = s.runTime;
       note(m.kind === 'ice' ? 'Tyre grip  ' + m.setting + '%' : 'Belt moving ' + (m.setting > 0 ? 'right' : 'left'));
     }
-    if (m.kind === 'belt') {
-      // Translate the tyre contact patch with the tread. In the air, preserve
-      // the launch velocity but let the belt move freely beneath the bike.
-      if (on) s.x += m.setting * dt;
-      if (m.touching && s.mode === 'air') s.vx += m.setting;
-      if (m.touching && !over && s.mode === 'ground') {
-        const dx = s.x - m.x;
-        note(Math.abs(dx) < 0.5 ? 'Straight exit' :
-          'Exit  ' + Math.abs(dx).toFixed(1) + ' m ' + (dx > 0 ? 'right' : 'left'));
-      }
+    if (m.touching && !over && s.mode === 'ground') {
+      const dx = s.x - m.x;
+      note(Math.abs(dx) < 0.5 ? 'Straight exit' :
+        'Exit  ' + Math.abs(dx).toFixed(1) + ' m ' + (dx > 0 ? 'right' : 'left'));
     }
     m.touching = on;
   }

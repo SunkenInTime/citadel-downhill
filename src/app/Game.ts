@@ -630,9 +630,10 @@ export class Game {
       while (this.acc >= DT && ticks < 24) {
         this.input.frame(this.inp);
         if (this.waiting) {
-          if (this.inp.up <= 0.08) { this.acc = 0; break; }
+          const backingUp = this.inp.down > 0.3 && this.inp.up <= 0.08;
+          if (this.inp.up <= 0.08 && !backingUp) { this.acc = 0; break; }
           this.waiting = false;
-          this.s.speed = this.practice.launchSpeed;
+          this.s.speed = backingUp ? 0 : this.practice.launchSpeed;
           this.s.vz = -this.s.speed;
         }
         if (this.inp.heavy > 0.5) this.usedHeavy = true;
@@ -723,8 +724,9 @@ export class Game {
       }, this.frozen ? 1 / 120 : dt, this.time, this.capeReset);
       this.capeReset = false;
       if (!this.shot) this.view.director.update(this.camInput(dt));
+      const pad = this.input.readPad();
       if (this.mode === 'park') {
-        this.parkMenu.update(s, this.course, this.view.director.cam, this.waiting, this.hud.touch.on, this.input.padView.connected);
+        this.parkMenu.update(s, this.course, this.view.director.cam, this.waiting, this.hud.touch.on, this.input.padInUse);
       } else if (!this.frozen) this.slideSpray(snap, dt);
       // drift callouts are placed by the HUD itself: keep its anchor on the rider
       const ap = this.anchorV.set(snap.x, snap.y + 1.2, snap.z).project(this.view.director.cam);
@@ -744,7 +746,7 @@ export class Game {
         time: s.runTime, flow: s.flow, lineOpen: s.line.open, lineTotal: s.line.total, mult: s.line.mult, score: s.score,
         endless: this.mode === 'endless', distance: s.distance,
       }, this.state === 'run' ? this.rideFrame() : undefined);
-      this.hud.inputViz.update(this.input.readPad());
+      this.hud.inputViz.update(pad, this.mode !== 'park' || this.input.padInUse);
       this.audio.update({
         speed: this.state === 'stations' ? 0 : s.speed, grounded, slide: s.slide, pedaling: s.pedaling, mode: s.mode, flow: s.flow, tier: s.tier,
         capeFlutter: this.state === 'stations' ? 0 : s.speed, shadowed: s.shadowed, boost: s.boostT, gliding: s.gliding, still: s.stillness > 0,
