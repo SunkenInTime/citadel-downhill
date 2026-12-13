@@ -8,6 +8,7 @@ import { clamp, dampAngle, dampRate, invLerp, lerp, smoothstep, wrapAngle } from
 import { type Course, type GroundHit, type RailHit, type CollideHit, type BayHit, drumRadius } from '../world/Course';
 import { WALL_X, MERLON_H, WALKWAY_H, BAY, type Collider } from '../world/types';
 import { WATCH_OUT } from '../world/placement';
+import { gripAt } from '../world/course/surfaces';
 import type { InputFrame, RiderState } from './RiderState';
 import { addFlow, bankLine, lineAction, lineTick, loseLine, updateLine } from './flow';
 import { predictArc, newPrediction, type Prediction } from './trajectory';
@@ -307,6 +308,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   let v = s.speed;
 
   const manual = updateManual(s, inp, dt, 0, ev);
+  const traction = ctx.mode === 'park' ? gripAt(course, s.x, s.z) : 1;
   // (at low speed the ceiling comes down: a tight turn at a jog is steered with the bars, the bike
   // tipped in under an upright rider, not laid over)
   const leanMax = Math.min(lerp(PHYS.leanMaxSlow, PHYS.leanMaxLow, invLerp(PHYS.leanMaxSlowSpeed, PHYS.leanMaxLowSpeed, v)),
@@ -324,7 +326,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
 
   let omega: number;
   if (s.drifting) {
-    omega = driftTurn(s, inp, v, leanMax, dt);
+    omega = driftTurn(s, inp, v, leanMax, dt) * Math.sqrt(traction);
     s.curv = omega / Math.max(v, 1);
   } else {
     // Steer asks for a curvature; the front wheel caps it at walking pace (min radius) and the tyres
@@ -333,7 +335,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
       * (s.stone ? PHYS.gripStone : 1) * lerp(1, PHYS.gripTuck, s.tuck) * (manual ? 1 - TRICK.manualSteer : 1);
     // a berm banked into the turn holds the tyres (its slope's gravity turns the bike); off-camber lets go
     const camber = (s.nx * Math.cos(s.heading) - s.nz * Math.sin(s.heading)) / Math.max(0.3, s.ny); // + = falls away to the right
-    grip = Math.max(grip * 0.55, grip + PHYS.bermGrip * G * camber * Math.sign(s.steerCmd));
+    grip = Math.max(grip * 0.55, grip + PHYS.bermGrip * G * camber * Math.sign(s.steerCmd)) * traction;
     const kMax = Math.min(1 / PHYS.minRadius, grip / Math.max(v * v, 0.01));
     s.curv = s.steerCmd * kMax;
     omega = v * s.curv;
@@ -434,7 +436,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   let aDrag = (foot ? PHYS.footDown : PHYS.dragConst) + ca * v * v;
   const cap = speedCap(s);
   if (v > cap) aDrag += PHYS.softCapDrag * (v - cap) * (v - cap);
-  const aBrake = s.braking ? PHYS.brakeDecel * brake : 0;
+  const aBrake = s.braking ? PHYS.brakeDecel * brake * traction : 0;
   const aBoost = s.boostT > 0 ? GATES.boost / GATES.boostTime : 0;
   const aScrub = s.drifting ? DRIFT.scrub * (DRIFT.scrubFloor + Math.sin(Math.abs(s.driftAngle))) : 0;
   // resistances only ever stop the bike; they never push it backwards
@@ -454,7 +456,10 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   const kappa = ((ha - h0) - (h0 - hb)) / (1.5 * 1.5);
   const dropAway = h0 < s.y - 0.6;
   // the attack stance pushes the bike into the hill: crouched, it stays planted where an upright rider floats
-  const crest = v > 5 && -kappa * v * v > G * lerp(PHYS.liftOff, PHYS.liftOffTuck, s.tuck) && slopeF > (ha - h0) / 1.5 + 0.02;
+  // A crest lookahead that extends off a tilting board would launch and immediately
+  // re-land the bike on the same plank. Let dropAway detect the actual edge.
+  const crest = !hit.deck?.moving && v > 5 && -kappa * v * v > G * lerp(PHYS.liftOff, PHYS.liftOffTuck, s.tuck)
+    && slopeF > (ha - h0) / 1.5 + 0.02;
   if (dropAway || (crest && !soaks(s, course, nx, nz))) {
     s.y = s.y + s.vy * dt - 0.5 * G * dt * dt;
     takeOff(s, ctx, false);

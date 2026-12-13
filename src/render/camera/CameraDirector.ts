@@ -23,6 +23,7 @@ import { damp, clamp, lerp, wrapAngle, smoothstep } from '../../core/math';
 import type { RiderSnapshot, Mode } from '../../sim/RiderState';
 import type { Course } from '../../world/Course';
 import { WALL_X } from '../../world/types';
+import { surfaces } from '../../world/course/surfaces';
 
 const D = Math.PI / 180;
 
@@ -195,6 +196,8 @@ export interface CamInput {
   course: Course;
   citadel: Vector3;
   classic: boolean;
+  sandbox?: boolean;
+  side?: boolean;
   dt: number;
   time: number;
 }
@@ -376,6 +379,16 @@ export class CameraDirector {
     fovT += (w.drift * RIG.driftFov * charge + w.air * RIG.airFov) * staged;
     heightT = lerp(heightT, RIG.wallHeight, Math.max(w.wall, w.rail * 0.5) * staged);
     if (hint && hint.kind === 'raise') heightT += hint.amount;
+    if (inp.sandbox) {
+      // See the run-up and the take-off mark over the rider's shoulders. Reserve room
+      // for the thumb controls on tall screens and for one line of coaching below.
+      const tall = 1 - smoothstep(0.65, 1.15, this.cam.aspect);
+      const short = smoothstep(1.8, 2.15, this.cam.aspect);
+      distT += 1.55 + tall * 0.46;
+      heightT += 1.68;
+      fovT = Math.max(fovT, 59) + 8 * tall;
+      hipsT = 0.645 - 0.07 * tall - 0.065 * short;
+    }
     // grandeur: a longer lens from further back holds the rider's size and brings the Citadel up
     const fovWide = fovT;
     fovT -= RIG.grandFov * w.grand * staged;
@@ -543,6 +556,38 @@ export class CameraDirector {
     this.cam.position.set(px, py, pz);
     this.cam.rotation.set(cp, cy, cr, 'YXZ');
     this.cam.fov = cf;
+    if (inp.side) {
+      // A lateral dolly shows the wheel contacts and the floor behind the bike.
+      // Keep the regular chase rig warm so the rider can cut back mid-jump.
+      const narrow = 1 - smoothstep(0.55, 1.3, this.cam.aspect);
+      const side = course.start.x >= 15 ? -1 : 1;
+      const height = Math.max(s.y, course.hf.heightAt(s.x, s.z));
+      let aimX = s.x, aimY = s.y + 1.3, aimZ = s.z - 5;
+      let eyeX = s.x + side * (14 + 2 * narrow), eyeY = height + 7 + 5 * narrow, eyeZ = s.z + 6 + 10 * narrow;
+      let lens = 48 + 12 * narrow;
+      // Hold a little wider at the moving decks. The pivot and both ends stay
+      // fixed in the frame as the rider crosses, so the rotation is visible.
+      for (const m of surfaces(course)) {
+        if (m.kind !== 'seesaw' && m.kind !== 'collapse') continue;
+        const half = m.length / 2, mid = m.z - half;
+        const outside = Math.abs(mid - s.z) - half;
+        const k = (1 - smoothstep(0, 33, outside)) * (1 - smoothstep(4, 10, Math.abs(s.x - m.x))) * (1 - narrow);
+        if (k <= 0) continue;
+        const z = clamp(mid, s.z - half, s.z + half);
+        const y = m.base + m.grade * (m.z - z);
+        aimX = lerp(aimX, m.x, k);
+        aimY = lerp(aimY, y + (m.kind === 'seesaw' ? m.setting : 0), k);
+        aimZ = lerp(aimZ, z, k);
+        eyeX = lerp(eyeX, m.x + side * 19, k);
+        eyeY = lerp(eyeY, y + 9, k);
+        eyeZ = lerp(eyeZ, z + 4, k);
+        lens = lerp(lens, clamp(2 * Math.atan((half + 6) / (20 * this.cam.aspect)) / D, 45, 80), k);
+      }
+      this.cam.position.set(eyeX, eyeY, eyeZ);
+      this.cam.lookAt(aimX, aimY, aimZ);
+      this.cam.fov = lens;
+      cf = this.cam.fov;
+    }
     this.cam.updateProjectionMatrix();
     this.cam.updateMatrixWorld(true);
     this.publish(s.x, s.y, s.z);

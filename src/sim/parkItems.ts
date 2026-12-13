@@ -1,20 +1,25 @@
 import type { Course } from '../world/Course';
 import type { RiderState } from './RiderState';
 import type { EventBus } from '../core/events';
-import { addFlow } from './flow';
-import { lift, offset, parkItems } from '../world/course/parkItems';
+import { lift, offset, parkItems, type ParkItem } from '../world/course/parkItems';
+import { resetSurfaces, stepSurfaces } from './surfaces';
 
-export function resetItems(c: Course) {
-  for (const i of parkItems(c)) {
-    i.hit = -1;
-    i.success = false;
-    i.streak = 0;
-  }
+function reset(i: ParkItem) {
+  i.hit = -1;
+  i.success = false;
+}
+
+// An automatic respawn can put the bike centimetres before an obstacle it
+// just crossed. Only restore the part of the line that will be ridden again.
+export function resetItems(c: Course, fromZ = Infinity) {
+  for (const i of parkItems(c)) if (i.z <= fromZ) reset(i);
+  resetSurfaces(c, fromZ);
 }
 
 function spring(s: RiderState) {
   s.mode = 'air';
-  s.vy += 11.5;
+  // Compress the spring further with the pump button. Carry horizontal momentum.
+  s.vy += 8.5 + 5 * s.tuck;
   s.airT = s.coyote = s.lightBuffer = s.preload = 0;
   s.preloadArmed = s.manual = s.softLand = s.scrubbed = s.scrubOwed = false;
   s.popped = true;
@@ -25,13 +30,23 @@ function spring(s: RiderState) {
   s.predLand.valid = false;
 }
 
-function boost(s: RiderState) {
-  s.boostT = Math.max(s.boostT, 1.1);
-  s.capBoostT = Math.max(s.capBoostT, 2);
+function impact(s: RiderState, keep: number) {
+  s.speed *= keep;
+  s.vx *= keep;
+  s.vz *= keep;
+  s.boostT = 0;
+  s.shake = 0.6;
+  s.squashV += 3;
 }
 
-export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text: string) => void, ev?: EventBus) {
-  if (s.mode === 'bail' || s.vz >= 0) return;
+export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text: string, miss?: boolean) => void, ev?: EventBus) {
+  stepSurfaces(c, s, dt, feedback);
+  if (s.mode === 'bail') return;
+  // Turn around and ride back to the approach to try a piece again without a full reset.
+  if (s.vz >= 0) {
+    for (const i of parkItems(c)) if (i.hit >= 0 && s.z > i.z + 8) reset(i);
+    return;
+  }
   const t = s.runTime;
   for (const i of parkItems(c)) {
     if (i.hit >= 0 || s.z > i.z || s.z - s.vz * dt + 0.01 < i.z) continue;
@@ -41,7 +56,6 @@ export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text:
     const h = lift(i, t);
     const clearance = y + 1.92 - 0.62 * s.tuck;
     let label: string;
-    let score = 100;
     let clipped = false;
     switch (i.kind) {
       case 'spring':
@@ -50,78 +64,40 @@ export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text:
         if (i.kind === 'spring') {
           spring(s);
           ev?.emit({ type: 'pop', speed: s.speed, crest: 'perfect' });
-          label = 'SPRING';
+          label = s.tuck > 0.65 ? 'Loaded spring' : 'Spring launch';
         } else {
-          boost(s);
-          label = 'EXPRESS';
+          s.boostT = Math.max(s.boostT, 1.1);
+          s.capBoostT = Math.max(s.capBoostT, 2);
+          label = 'Speed boost';
         }
         break;
       case 'hurdle':
         if (dx > 4.5) continue;
         clipped = y < 0.68;
-        label = 'CLEARED';
+        label = clipped ? 'Hit the bar · hop at the stripe' : 'Bar cleared';
         break;
       case 'duck':
         clipped = clearance > 1.55 && y < 2.65;
-        label = y >= 2.65 ? 'OVER THE TOP' : 'LOW LINE';
+        label = clipped ? 'Hit the bar · crouch earlier' : y >= 2.65 ? 'Over the top' : 'Ducked under';
         break;
       case 'sweep':
         if (dx > 3.7) continue;
         clipped = dx <= 2.25 && y < 2.6;
-        label = 'CLOSE CALL';
-        score = 200;
+        label = clipped ? 'Hit the shield · steer around it' : 'Close call';
         break;
       case 'shutter':
-      case 'lock':
         clipped = clearance > h && y < h + 2.8;
-        label = i.kind === 'lock' ? 'OPEN SESAME' : 'THREADED';
+        label = clipped ? 'Gate closed · wait for it to lift' : 'Through the gate';
         break;
-      default:
-        if (dx > (i.kind === 'drift' ? 3.3 : 2.1) || Math.abs(y + 1 - h) > 1.8) continue;
-        switch (i.kind) {
-          case 'crown': label = 'CROWN'; score = 300; break;
-          case 'key': label = 'UNLOCKED'; break;
-          case 'manual':
-            if (!s.manual) { feedback('LIFT THE FRONT'); continue; }
-            label = 'WHEEL SEAL';
-            break;
-          case 'drift':
-            if (!s.drifting) { feedback('SLIDE THROUGH'); continue; }
-            label = 'SKID SEAL';
-            score = 250;
-            break;
-          case 'relay':
-            i.streak = i.previous?.success && t - i.previous.hit <= 2 ? i.previous.streak + 1 : 1;
-            score *= i.streak;
-            label = 'RELAY ×' + i.streak;
-            break;
-          case 'kite': {
-            let last = i.previous;
-            while (last && !last.success) last = last.previous;
-            i.streak = (last?.streak ?? 0) + 1;
-            if (i.streak % 3 === 0) boost(s);
-            label = i.streak % 3 === 0 ? 'TAILWIND' : 'KITE ×' + i.streak;
-            break;
-          }
-        }
+      case 'manual':
+        if (dx > 3.6) continue;
+        clipped = !s.manual && y < 0.24;
+        label = clipped ? 'Bump · lift the front wheel earlier' : s.manual ? 'Front wheel clear' : 'Bump cleared';
+        break;
     }
     i.hit = t;
     i.success = !clipped;
-    if (clipped) {
-      // Breakaway training obstacles cost momentum, never a forced respawn.
-      s.speed *= 0.54;
-      s.vx *= 0.54;
-      s.vz *= 0.54;
-      s.boostT = 0;
-      s.shake = 0.6;
-      feedback('CLIPPED');
-    } else {
-      s.score += score;
-      if (ev) {
-        addFlow(s, 4, ev);
-        if (i.kind !== 'spring') ev.emit({ type: 'bell' });
-      }
-      feedback(label + '  +' + score);
-    }
+    if (clipped) impact(s, i.kind === 'manual' ? 0.68 : 0.54);
+    feedback(label, clipped);
   }
 }

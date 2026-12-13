@@ -21,7 +21,7 @@ function watch(ctx: LevelCtx, x: number, z: number) {
 export const stoneStations: Station[] = [
   {
     name: 'Needle Gates',
-    hint: 'Chain eight arches. The openings shrink as you gain speed.',
+    hint: 'Steer through eight narrowing gaps between the pillars.',
     build(ctx, x, z) {
       const chain = ctx.chain();
       [0, -3, 4, -4, 4.5, -4.5, 4.5, 0].forEach((dx, i) => {
@@ -35,13 +35,11 @@ export const stoneStations: Station[] = [
     name: 'Watchmen',
     hint: 'Pass between the towers. Steer early for the next pair.',
     build(ctx, x, z) {
-      const chain = ctx.chain();
       [0, 4, -4, 4, -4, 0].forEach((offset, index) => {
         const cx = x + offset, cz = z - 44 - 60 * index;
         const spread = 6 - 0.3 * index;
         watch(ctx, cx - spread, cz);
         watch(ctx, cx + spread, cz);
-        ctx.c.rings.push({ x: cx, y: ctx.ground.height(cx, cz) + 1.45, z: cz, r: 1.4, index, chain });
       });
     },
   },
@@ -74,7 +72,7 @@ export const stoneStations: Station[] = [
     },
   },
   {
-    name: 'Relay Rails',
+    name: 'Rail Bypass',
     hint: 'Hop to the right rail before the break, then back to the left.',
     build(ctx, x, z) {
       // Leave a full transfer window at either end of the bypass. No run-out
@@ -94,17 +92,11 @@ export const stoneStations: Station[] = [
   },
   {
     name: 'Underbridge',
-    hint: 'Start on the left. Cross under each arch to the next ring.',
+    hint: 'Start on the left. Weave under the arches between the piers.',
     build(ctx, x, z) {
       const top = z - 55;
       const spans: [number, number][] = [];
-      const chain = ctx.chain();
-      for (let i = 0; i <= 4; i++) {
-        const cz = top - 72 * i;
-        if (i < 4) spans.push([cz, cz - 72]);
-        const cx = x + (i % 2 ? 8 : -8);
-        ctx.c.rings.push({ x: cx, z: cz, y: ctx.ground.height(cx, cz) + 1.9, r: 1.8, index: i, chain });
-      }
+      for (let i = 0; i < 4; i++) spans.push([top - 72 * i, top - 72 * (i + 1)]);
       buildAqueduct(ctx.c, x, spans, (zz) => ctx.ground.height(x, zz) + 13, 'High Arches');
     },
   },

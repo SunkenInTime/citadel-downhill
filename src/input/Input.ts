@@ -87,6 +87,7 @@ export class Input {
       }
     }
     addEventListener('keydown', (e) => {
+      if (e.code !== 'Escape' && e.target instanceof Element && e.target.closest('.lab input, .lab select, .lab button')) return;
       const acts = this.actionsByCode.get(e.code);
       if (acts && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace')) e.preventDefault();
       if (e.repeat) return;
@@ -186,7 +187,7 @@ export class Input {
   }
 
   /** Poll gamepad edges (call once per rendered frame). */
-  pollPad() {
+  pollPad(browsing = false) {
     const p = this.pad();
     if (!p) return;
     // Weight stick: pulled down is the crouch (see frame()); flicked up out of it is the hop, a
@@ -200,19 +201,26 @@ export class Input {
       this.weightDownAt = -1e9;
       this.flickHeld = true;
     }
-    for (const a of ['light', 'trick', 'style', 'restart', 'backToGate', 'camera', 'hud', 'pause'] as Action[]) {
+    for (const a of ['light', 'trick', 'style', 'heavy', 'restart', 'backToGate', 'camera', 'hud', 'pause'] as Action[]) {
       const now = this.padHeld(a);
       const was = this.padPrev.get(a) ?? false;
+      if (browsing && (a === 'backToGate' || a === 'hud')) {
+        this.padPrev.set(a, now);
+        continue;
+      }
       if (now && !was) { this.pressed.add(a); this.anyInput = true; this.onAction?.(a); }
       if (!now && was) this.released.add(a);
       this.padPrev.set(a, now);
     }
     // menus: d-pad or the left stick (never a held input in a run: the triggers are the bike)
-    const sy = p.axes[PAD.steerAxes[1]] ?? 0;
-    const menu = { up: !!p.buttons[PAD.menuUp]?.pressed || sy < -0.6, down: !!p.buttons[PAD.menuDown]?.pressed || sy > 0.6 };
-    for (const a of ['up', 'down'] as const) {
+    const sx = p.axes[PAD.steerAxes[0]] ?? 0, sy = p.axes[PAD.steerAxes[1]] ?? 0;
+    const menu = {
+      up: !!p.buttons[PAD.menuUp]?.pressed || sy < -0.6, down: !!p.buttons[PAD.menuDown]?.pressed || sy > 0.6,
+      left: !!p.buttons[STD.left]?.pressed || sx < -0.6, right: !!p.buttons[STD.right]?.pressed || sx > 0.6,
+    };
+    for (const a of ['up', 'down', 'left', 'right'] as const) {
       const was = this.padPrev.get('menu:' + a) ?? false;
-      if (menu[a] && !was) this.onAction?.(a);
+      if (menu[a] && !was && (browsing || a === 'up' || a === 'down')) this.onAction?.(a);
       this.padPrev.set('menu:' + a, menu[a]);
     }
   }

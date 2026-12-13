@@ -12,7 +12,7 @@ const MODE_LABELS: [ModeId, string][] = [
   ['timeAttack', 'Descent · Time Attack'],
   ['flowScore', 'Descent · Flow Score'],
   ['endless', 'Endless Alpine Flow'],
-  ['park', 'Playground · 30 lines'],
+  ['park', 'Sandbox'],
 ];
 
 const fmt = (t: number) => {

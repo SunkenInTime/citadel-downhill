@@ -5,8 +5,9 @@ import { DT, PHYS, TITLE_VISTA, DRIFT, GRIND } from '../config/tuning';
 import { HUD_COLORS } from '../config/look';
 import { EventBus, type GameEvent } from '../core/events';
 import { ParkMenu } from '../ui/ParkMenu';
-import { buildPark, runLength, startAt, stations } from '../world/course/park';
-import { ParkItems } from '../render/ParkItems';
+import { runLength } from '../world/course/park';
+import { yardEnd } from '../world/course/yard';
+import { Practice } from './Practice';
 import { bankLine } from '../sim/flow';
 import { resetItems, stepItems } from '../sim/parkItems';
 import { buildDescent } from '../world/course/descent';
@@ -17,6 +18,7 @@ import {
 } from '../sim/RiderState';
 import { step, createSimContext, type SimContext, type GameMode } from '../sim/step';
 import { GhostTrack } from '../sim/ghost';
+import { testRide } from '../sim/testRide';
 import { spinName } from '../sim/tricks';
 import { Input } from '../input/Input';
 import { GameView } from '../render/Renderer';
@@ -39,8 +41,9 @@ export class Game {
   view!: GameView;
   hud: Hud;
   private parkMenu: ParkMenu;
-  private park?: Course;
-  private items?: ParkItems;
+  private practice = new Practice(new URLSearchParams(location.search));
+  private waiting = false;
+  private noCitadel = new Vector3();
   state: State = 'boot';
   mode: GameMode = 'timeAttack';
   descent!: Course;
@@ -94,20 +97,37 @@ export class Game {
 
   constructor(readonly canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
     this.hud = new Hud(hudRoot, this.input);
-    this.parkMenu = new ParkMenu(hudRoot, () => this.rideStation(), () => this.toTitle(), () => this.browse());
-    addEventListener('keydown', (e) => {
+    this.parkMenu = new ParkMenu(hudRoot, this.practice, {
+      ride: () => this.beginRun('park'),
+      leave: () => this.toTitle(),
+      pause: paused => {
+        this.state = paused ? 'stations' : 'run';
+        telemetry.state = this.state;
+        this.hud.touch.setLive(!paused);
+        this.input.clearEdges();
+      },
+      retry: () => this.restart(),
+      preview: (plot, speed, index) => {
+        const yard = this.practice.preview(plot, index);
+        const { path, jump } = testRide(yard, speed, this.ctx.pure);
+        const last = this.practice.lastRide.get(index);
+        this.view.preview(yard, path, last);
+        return { jump, last: !!last };
+      },
+      framePreview: panel => this.view.framePreview(panel),
+    });
+    addEventListener('keydown', e => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (this.state === 'stations' && (e.code === 'Enter' || e.code === 'Space')) e.preventDefault();
       if (this.state !== 'run' || this.mode !== 'park') return;
-      if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
-        this.parkMenu.move(e.code === 'BracketLeft' ? -1 : 1);
-        this.rideStation();
-      }
+      if (e.code === 'BracketLeft' || e.code === 'BracketRight') this.parkMenu.skip(e.code === 'BracketLeft' ? -1 : 1);
+      if (e.code === 'KeyM') this.parkMenu.open('yard');
+      if (e.code === 'KeyB') this.parkMenu.open('edit');
+      if (e.code === 'KeyT') this.parkMenu.toggleSlow();
     });
     // Tab or ? brings the quick-controls strip back (or puts it away) at any point in a run
     addEventListener('keydown', (e) => {
       if (e.code === 'Enter' && this.state === 'title') e.preventDefault();
-      if (e.code !== 'Tab' && e.key !== '?') return;
+      if (this.state === 'stations' || (e.code !== 'Tab' && e.key !== '?')) return;
       e.preventDefault();
       if (!e.repeat && this.state === 'run') this.hud.toggleKeys();
       if (!e.repeat && this.state === 'title' && telemetry.ready) this.hud.toggleGuide();
@@ -123,45 +143,41 @@ export class Game {
 
   async boot() {
     const t0 = performance.now();
-    this.hud.setLoading('loading the mountain…');
-    const park = new URLSearchParams(location.search).get('park');
-    const linked = park !== null && !this.shot;
+    const linked = new URLSearchParams(location.search).has('park') && !this.shot;
+    const loading = linked ? 'Loading bike…' : 'loading the mountain…';
+    this.hud.setLoading(loading);
     const [course, loaded, pines] = await Promise.all([
-      new Promise<Course>((res) => setTimeout(() => res(linked ? buildPark() : buildDescent()), 0)),
-      loadModels((d, n) => this.hud.setLoading(`loading the mountain… ${d}/${n}`)),
-      loadPineImpostor(),
+      new Promise<Course>((res) => setTimeout(() => res(linked ? this.practice.course() : buildDescent()), 0)),
+      loadModels((d, n) => this.hud.setLoading(`${loading} ${d}/${n}`), linked),
+      linked ? null : loadPineImpostor(),
     ]);
-    this.hud.setLoading('Lighting the valley…');
+    this.hud.setLoading(linked ? 'Preparing sandbox…' : 'Lighting the valley…');
     this.course = course;
-    if (linked) {
-      const index = Number(park) - 1;
-      if (Number.isInteger(index) && stations[index]) this.parkMenu.select(index);
-      this.park = course;
-      course.start = startAt(this.parkMenu.index);
-    } else this.descent = course;
+    if (!linked) this.descent = course;
     this.models = loaded.models;
     for (const id of ['gate', 'turretL', 'turretLB'] as const) {
       const g = this.models[id];
       if (g) this.perchTop[id] = new Box3().setFromObject(g.scene).max.y;
     }
     telemetry.assetErrors = loaded.errors;
-    this.view = new GameView(this.canvas);
-    await this.view.init(course, this.models, pines);
-    if (linked) {
-      this.items = new ParkItems(course);
-      this.items.update(0, course.start.z);
-      this.view.scene.add(this.items.group);
-    }
+    this.view = new GameView(this.canvas, linked);
+    await this.view.init(course, this.models, pines, linked);
+    if (linked) this.view.setPractice(course, this.practice.spots);
     telemetry.backend = this.view.isWebGPU ? 'webgpu' : 'webgl2-fallback';
     const dev = (this.view.renderer.backend as unknown as { device?: GPUDevice }).device;
     dev?.addEventListener?.('uncapturederror', (e: Event) => {
       telemetry.errors.push('webgpu: ' + ((e as GPUUncapturedErrorEvent).error?.message ?? 'unknown'));
     });
-    this.newRun('timeAttack', true);
+    this.mode = linked ? 'park' : 'timeAttack';
+    this.newRun(this.mode, true);
     telemetry.state = 'title';
     console.info(`[citadel] boot ${Math.round(performance.now() - t0)} ms, backend ${telemetry.backend}`);
 
-    if (this.shot) {
+    if (linked) {
+      this.state = 'stations';
+      this.hud.showTitle(false);
+      this.view.director.reset(this.camInput(0));
+    } else if (this.shot) {
       this.state = 'run';
       this.hud.showTitle(false);
       setupShot(this, this.shot);
@@ -184,7 +200,11 @@ export class Game {
     this.hud.onResult = (a) => this.onAction(a === 'again' ? 'confirm' : 'pause');
     this.hud.setLoading(null);
     telemetry.ready = true;
-    if (linked) this.browse();
+    if (linked) {
+      this.state = 'run';
+      telemetry.state = this.state;
+      this.hud.showKeys();
+    }
     this.last = performance.now();
     this.view.renderer.setAnimationLoop(() => this.frame());
   }
@@ -202,7 +222,7 @@ export class Game {
     // Warm up one mesh per distinct material (not every spatial chunk) so all pipelines compile up front
     const seenMat = new Set<unknown>();
     const kit: typeof this.view.fortress.group.children = [];
-    for (const m of [...this.view.fortress.group.children, ...this.view.fortress.moss.group.children]) {
+    for (const m of this.view.fortress ? [...this.view.fortress.group.children, ...this.view.fortress.moss.group.children] : []) {
       const mat = (m as { material?: unknown }).material;
       if (mat && !seenMat.has(mat)) { seenMat.add(mat); kit.push(m); }
     }
@@ -226,10 +246,7 @@ export class Game {
   private onAction(a: string) {
     this.audio.start();
     if (this.state === 'stations') {
-      if (a === 'pause') this.toTitle();
-      if (a === 'up' || a === 'down') this.parkMenu.move(a === 'up' ? -1 : 1);
-      if (a === 'left' || a === 'right') this.parkMenu.move(a === 'left' ? -10 : 10);
-      if (a === 'confirm' || a === 'light' || a === 'restart') this.rideStation();
+      this.parkMenu.action(a, this.input.padView.connected);
       return;
     }
     if (this.state === 'title') {
@@ -249,45 +266,26 @@ export class Game {
     if (this.state === 'run') {
       this.view.director.releaseOpening();
       if (a === 'restart') this.restart();
-      if (a === 'camera') { this.classic = !this.classic; this.saveData.settings.classicCam = this.classic; writeSave(this.saveData); }
+      if (a === 'camera' && this.mode === 'park') this.parkMenu.toggleView();
+      else if (a === 'camera') { this.classic = !this.classic; this.saveData.settings.classicCam = this.classic; writeSave(this.saveData); }
       if (a === 'hud') this.hud.toggle();
-      if (this.mode === 'park' && (a === 'pause' || a === 'backToGate')) this.browse();
+      if (this.mode === 'park' && (a === 'pause' || a === 'backToGate')) {
+        if (!this.hud.visible) this.hud.toggle();
+        this.parkMenu.open(this.practice.destination);
+      }
       else if (a === 'pause') this.toTitle();
       else if (a === 'backToGate') this.backToGate();
     }
   }
 
-  private browse(summary?: RiderState) {
-    this.state = 'stations';
-    telemetry.state = 'stations';
-    this.hud.showTitle(false);
-    this.hud.setPrompt(null);
-    this.hud.touch.setLive(false);
-    this.parkMenu.open(summary);
-  }
-
-  private rideStation() {
-    if (!this.park) {
-      this.park = buildPark();
-      this.items = new ParkItems(this.park);
-    }
-    if (this.course !== this.park) {
-      this.course = this.park;
-      this.view.setCourse(this.course);
-      this.view.scene.add(this.items!.group);
-      this.rebakeCitadel();
-    }
-    this.course.start = startAt(this.parkMenu.index);
-    this.beginRun('park');
-  }
-
   private toTitle() {
     this.parkMenu.hide();
-    if (this.items) this.view.scene.remove(this.items.group);
-    const url = new URL(location.href);
-    if (url.searchParams.has('park')) {
-      url.searchParams.delete('park');
-      history.replaceState(null, '', url);
+    if (this.mode === 'park') {
+      this.practice.address(true);
+      // A direct sandbox link only downloaded the bike. Load the mountain on demand.
+      if (!this.descent) { location.replace(location.href); return; }
+      this.course = this.descent;
+      this.view.leavePractice(this.descent);
     }
     this.state = 'title';
     telemetry.state = 'title';
@@ -321,7 +319,11 @@ export class Game {
   }
 
   beginRun(m: ModeId) {
-    if (m === 'park' && this.state === 'title') { this.browse(); return; }
+    if (m === 'park') {
+      const course = this.practice.course();
+      if (this.mode !== 'park' || this.course !== course) this.view.setPractice(course, this.practice.spots);
+      this.course = course;
+    }
     this.audio.start();
     // the run-start whoosh (title or results -> the start line); R's restart plays its own
     this.audio.ui('transition');
@@ -362,13 +364,13 @@ export class Game {
     const sn = c.hf.sample(c.start.x, c.start.z, { h: 0, nx: 0, ny: 1, nz: 0 });
     this.s.nx = sn.nx; this.s.ny = sn.ny; this.s.nz = sn.nz;
     this.s.glideCharge = 1.6;
+    this.waiting = m === 'park';
     if (m === 'park') {
       this.input.clearEdges();
       this.s.zone = c.zoneAt(c.start.z);
-      this.s.speed = 17;
-      this.s.vz = -17;
+      this.practice.restart();
       resetItems(c);
-      this.items!.update(0, this.s.z, this.s.collectedRings);
+      this.view.updatePractice(0, this.s.z);
       snapshot(this.s, this.drawSnap);
       this.parkMenu.start();
     }
@@ -426,6 +428,14 @@ export class Game {
 
   private onEvent(e: GameEvent) {
     this.audio.onEvent(e);
+    if (this.mode === 'park') {
+      if (e.type === 'respawn') {
+        this.capeReset = true;
+        resetItems(this.course, this.s.z);
+      }
+      this.parkMenu.event(e, this.s);
+      return;
+    }
     this.hud.onEvent(e);
     const v = this.view;
     if (!v) return;
@@ -594,8 +604,8 @@ export class Game {
     return {
       s: this.drawSnap.x === 0 && this.drawSnap.z === 0 ? this.curSnap : this.drawSnap,
       mode: s.mode, airT: s.airT, pred: s.predLand, apexIn: s.apexIn, gliding: s.gliding, finished: s.finished,
-      shake: s.shake, tier: s.tier, course: this.course, citadel: this.view.citadel.group.position,
-      classic: this.classic, dt, time: this.time,
+      shake: s.shake, tier: s.tier, course: this.course, citadel: this.view.citadel?.group.position ?? this.noCitadel,
+      classic: this.classic, sandbox: this.mode === 'park', side: this.mode === 'park' && this.practice.side, dt, time: this.time,
     };
   }
 
@@ -605,9 +615,10 @@ export class Game {
     this.last = now;
     recordFrame(dt * 1000);
     dt = Math.min(dt, 0.1);
+    if (this.mode === 'park' && this.practice.slow) dt *= 0.5;
     if (this.frozen) dt = 0;
     this.time += dt;
-    this.input.pollPad();
+    this.input.pollPad(this.state === 'stations');
     // the mouse buttons are trick buttons only during a run: on the title and results cards a click is a click
     this.input.gameplayMouse = this.state === 'run';
     this.hud.touch.setLive(this.state === 'run' && !this.shot);
@@ -618,6 +629,12 @@ export class Game {
       let ticks = 0;
       while (this.acc >= DT && ticks < 24) {
         this.input.frame(this.inp);
+        if (this.waiting) {
+          if (this.inp.up <= 0.08) { this.acc = 0; break; }
+          this.waiting = false;
+          this.s.speed = this.practice.launchSpeed;
+          this.s.vz = -this.s.speed;
+        }
         if (this.inp.heavy > 0.5) this.usedHeavy = true;
         if (this.inp.up > 0.1) this.usedPedal = true;
         // Release any held opening shot on analog gamepad throttle/steer or pre-held keys too
@@ -634,7 +651,8 @@ export class Game {
           }
           this.vAccel = this.vAccel * 0.8 + ((this.s.vy - this.prevVy) / DT) * 0.2;
           snapshot(this.s, this.curSnap);
-          if (this.mode !== 'endless' && this.mode !== 'park') this.ghostRec.record(this.s.runTime, this.s.x, this.s.y, this.s.z, this.s.heading, DT);
+          if (this.mode === 'park') this.practice.record(this.s, DT);
+          else if (this.mode !== 'endless') this.ghostRec.record(this.s.runTime, this.s.x, this.s.y, this.s.z, this.s.heading, DT);
         } else if (this.s.finished) {
           // coast through the Gatehouse
           snapshot(this.s, this.prevSnap);
@@ -646,17 +664,21 @@ export class Game {
         ticks++;
         telemetry.ticks++;
         // Stop on the crossing tick even when the renderer is catching up several ticks at once.
-        if (this.mode === 'park' && this.course.start.z - this.s.z >= runLength) {
+        if (this.mode === 'park' && this.practice.isYard && (this.s.z < yardEnd || this.s.z > 60)) {
+          this.restart();
+          this.parkMenu.feedback('End of the grid · back at your start');
+          break;
+        }
+        if (this.mode === 'park' && !this.practice.isYard && this.course.start.z - this.s.z >= runLength) {
           bankLine(this.s, this.ev);
           this.acc = 0;
-          this.browse(this.s);
+          this.parkMenu.open('lines', this.s);
           break;
         }
       }
       telemetry.simTickMs = ticks ? +((performance.now() - tStart) / ticks).toFixed(3) : telemetry.simTickMs;
       if (this.mode === 'park') {
-        this.items!.update(this.s.runTime, this.s.z, this.s.collectedRings);
-        this.parkMenu.update(this.course.start.z - this.s.z);
+        this.view.updatePractice(this.s.runTime, this.s.z);
       }
       this.course.stream?.(this.s.z);
       // endless: the Citadel hangs on the horizon at 0.985x, gently following the curved valley axis
@@ -672,7 +694,7 @@ export class Game {
       }
       // control prompts: pedal first (nothing moves the bike for you), then Heavy if unused
       this.promptT += dt;
-      const pedalHint = !this.usedPedal && this.s.speed < 3 && this.promptT > 1.2;
+      const pedalHint = this.mode !== 'park' && !this.usedPedal && this.s.speed < 3 && this.promptT > 1.2;
       const heavyHint = this.mode !== 'park' && this.usedPedal && !this.usedHeavy && this.promptT > 6 && this.promptT < 16 && this.mode !== 'endless';
       this.hud.setPrompt(pedalHint ? 'hold w to pedal' : heavyHint ? 'hold shift' : null);
     }
@@ -701,7 +723,9 @@ export class Game {
       }, this.frozen ? 1 / 120 : dt, this.time, this.capeReset);
       this.capeReset = false;
       if (!this.shot) this.view.director.update(this.camInput(dt));
-      if (!this.frozen) this.slideSpray(snap, dt);
+      if (this.mode === 'park') {
+        this.parkMenu.update(s, this.course, this.view.director.cam, this.waiting, this.hud.touch.on, this.input.padView.connected);
+      } else if (!this.frozen) this.slideSpray(snap, dt);
       // drift callouts are placed by the HUD itself: keep its anchor on the rider
       const ap = this.anchorV.set(snap.x, snap.y + 1.2, snap.z).project(this.view.director.cam);
       this.hud.anchor.x = Math.min(0.85, Math.max(0.15, ap.x * 0.5 + 0.5 + 0.08));

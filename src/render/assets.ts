@@ -64,11 +64,11 @@ function complete(g: GLTF): boolean {
   return tris > 4000 && mapped;
 }
 
-export async function loadModels(onProgress?: (done: number, total: number) => void): Promise<{ models: Models; errors: string[] }> {
+export async function loadModels(onProgress?: (done: number, total: number) => void, riderOnly = false): Promise<{ models: Models; errors: string[] }> {
   const loader = new GLTFLoader();
   const base = (import.meta.env.BASE_URL || '/') + DIR;
-  const required = Object.entries(MODEL_URLS);
-  const optional = Object.entries(OPTIONAL_URLS);
+  const required = Object.entries(MODEL_URLS).filter(([id]) => !riderOnly || id === 'rider');
+  const optional = riderOnly ? [] : Object.entries(OPTIONAL_URLS);
   const total = required.length + optional.length;
   const models: Models = {};
   const errors: string[] = [];
