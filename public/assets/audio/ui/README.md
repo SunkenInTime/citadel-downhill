@@ -12,7 +12,7 @@ To add your own, drop audio files (`.ogg`, `.mp3`, `.wav`, `.m4a`, `.opus`, `.fl
 | `callout` | Trick and line callouts |
 | `tierUp` | Combo tier up |
 | `driftBoost` | Drift boost release |
-| `lineBank` | Banking a line's score |
+| `lineBank` | Banking at least 200 points. Use a single soft hit, up to 0.22 s. |
 | `finish` | Run finished |
 | `transition` | Run start / restart |
 | `thread` | Threading a tight gap |

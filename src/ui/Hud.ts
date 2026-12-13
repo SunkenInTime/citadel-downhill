@@ -366,6 +366,7 @@ export class Hud {
   }
 
   private padConnected() {
+    if (this.root.classList.contains('in-lab')) return this.input.padInUse;
     try { return [...(navigator.getGamepads?.() ?? [])].some((p) => p?.connected); } catch { return false; }
   }
 
@@ -530,7 +531,7 @@ export class Hud {
       // a rail: RAIL rolling (RAIL MANUAL on the back wheel); thrown into a slide, RAIL SLIDE over the drift's own charge bar
       else if (ride.mode === 'grind') ground = ride.rail > 0 ? { chips: ['RAIL SLIDE'], live: 0, bar: ride.rail, stage: ride.railStage } : { chips: [ride.manual ? 'RAIL MANUAL' : 'RAIL'], live: 0, track: ride.manual };
       else if (ride.drift >= 0) ground = { chips: ['DRIFT'], live: 0, bar: ride.drift, stage: ride.driftStage };
-      else if (ride.manual) ground = { chips: ['MANUAL'], live: 0, track: true };
+      else if (ride.manual) ground = { chips: [this.root.classList.contains('in-lab') ? 'WHEELIE' : 'MANUAL'], live: 0, track: true };
       if (ground && ride.lineOpen) ground.mult = ride.mult;
       // a fresh result holds its moment; a slide or a wall ride started after it takes the slot
       view = res && (!ground || res.t > RESULT_HOLD - 0.7) ? res : ground;

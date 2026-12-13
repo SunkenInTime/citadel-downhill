@@ -8,7 +8,8 @@ import { clamp, dampAngle, dampRate, invLerp, lerp, smoothstep, wrapAngle } from
 import { type Course, type GroundHit, type RailHit, type CollideHit, type BayHit, drumRadius } from '../world/Course';
 import { WALL_X, MERLON_H, WALKWAY_H, BAY, type Collider } from '../world/types';
 import { WATCH_OUT } from '../world/placement';
-import { gripAt } from '../world/course/surfaces';
+import { treadAt } from '../world/course/surfaces';
+import { skid } from './surfaces';
 import type { InputFrame, RiderState } from './RiderState';
 import { addFlow, bankLine, lineAction, lineTick, loseLine, updateLine } from './flow';
 import { predictArc, newPrediction, type Prediction } from './trajectory';
@@ -32,6 +33,7 @@ export const createSimContext = (course: Course, ev: EventBus, mode: GameMode): 
 });
 
 const G = PHYS.G;
+const practiceGrace = 0.16;
 const hit: GroundHit = { h: 0, nx: 0, ny: 1, nz: 0, stone: false, deck: null, walkway: false };
 const hit2: GroundHit = { h: 0, nx: 0, ny: 1, nz: 0, stone: false, deck: null, walkway: false };
 const rh: RailHit = { rail: null!, seg: 0, s: 0, dist: 0, px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0 };
@@ -109,11 +111,28 @@ function speedCap(s: RiderState) {
   return Math.min(PHYS.softCapMax, PHYS.softCapBase + PHYS.softCapPerTier * s.tier) + raise;
 }
 
+/** A successful trick gives a little speed on touchdown in practice.
+ * Pay once per flight, with diminishing returns for multiple rotations. */
+function trickBoost(ctx: SimContext, points: number) {
+  if (!points || ctx.mode !== 'park') return 0;
+  const gain = Math.min(2.8, Math.sqrt(points) / 9);
+  ctx.ev.emit({ type: 'trickBoost', gain });
+  return gain;
+}
+
 // ---------------------------------------------------------------- entry point
 export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   const ev = ctx.ev;
   s.t += dt;
   ev.now = s.t;
+  // A held brake always stops. A fresh squeeze at rest backs up, even on a
+  // slope. Remember the lever through airtime so a landing cannot engage it.
+  if (ctx.mode === 'park') {
+    if (s.mode === 'ground' && !s.brakeHeld && inp.down > 0.3 && inp.up < 0.1 && s.speed < PHYS.footSpeed) {
+      s.reversing = s.started = true;
+    }
+    s.brakeHeld = inp.down > (s.brakeHeld ? 0.15 : 0.3);
+  }
   if (!s.started && (inp.steer !== 0 || inp.up > 0 || inp.heavy > 0 || inp.light || s.speed > 0.5)) s.started = true;
   if (s.started && !s.finished) s.runTime += dt;
 
@@ -218,7 +237,7 @@ export function step(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number
 
   // visual drivetrain state (deterministic, part of the snapshot)
   const TAU = Math.PI * 2;
-  if (s.mode !== 'bail') s.wheelSpin = (s.wheelSpin + (s.speed / 0.35) * dt) % TAU;
+  if (s.mode !== 'bail') s.wheelSpin = (s.wheelSpin + (s.reversing ? -1 : 1) * (s.speed / 0.35) * dt) % TAU;
   if (s.mode !== 'ground' && s.mode !== 'grind') s.pedaling = false;
   if (s.pedaling) s.pedalPhase = (s.pedalPhase + dt * (3.2 + s.speed * 0.32)) % TAU;
   // Handlebars (+ points the wheel left). The true angle is atan(wheelbase * curvature), nothing at
@@ -302,13 +321,44 @@ function whipBike(s: RiderState, inp: InputFrame, dt: number) {
 }
 
 // ---------------------------------------------------------------- ground
+/** Walk the bike back with both feet down. Keep the camera and bars facing
+ * the approach, including when the rear wheel brushes a pillar. */
+function backUp(s: RiderState, inp: InputFrame, course: Course, dt: number) {
+  const target = s.brakeHeld && inp.up < 0.1 ? 4.5 * clamp(inp.down, 0, 1) : 0;
+  s.speed += clamp(target - s.speed, -22 * dt, 10 * dt);
+  s.pedaling = s.braking = s.manual = s.draft = s.preloadArmed = false;
+  s.lightBuffer = s.preload = s.brakeLever = s.carveCharge = s.pumpPhase = 0;
+  s.steerCmd = dampRate(s.steerCmd, clamp(inp.steer, -1, 1), PHYS.steerRateLow, dt);
+  s.curv = s.steerCmd / 2;
+  s.heading = wrapAngle(s.heading + s.speed * s.curv * dt);
+  s.lean = dampRate(s.lean, 0, PHYS.leanRate, dt);
+  const fx = fwdX(s.heading), fz = fwdZ(s.heading);
+  s.skidX = skid(s, treadAt(course, s.x, s.z), dt);
+  s.vx = -s.speed * fx + s.skidX;
+  s.vz = -s.speed * fz;
+  const x = s.x + s.vx * dt, z = s.z + s.vz * dt;
+  course.groundAt(x, z, s.y + 0.4, hit);
+  // Stop short of backing over a drop. A deck sinking beneath the rider
+  // still has to let the bike fall, so only block a step off solid ground.
+  if (hit.h < s.y - 0.5 && course.groundAt(s.x, s.z, s.y + 0.4, hit2).h >= s.y - 0.5) {
+    s.speed = s.vx = s.vy = s.vz = 0;
+  } else {
+    s.x = x; s.z = z; s.vy = (hit.h - s.y) / dt; s.y = hit.h;
+    s.nx = hit.nx; s.ny = hit.ny; s.nz = hit.nz; s.stone = hit.stone;
+    s.pitch = dampRate(s.pitch, Math.atan2(-s.nx * fx - s.nz * fz, s.ny), 20, dt);
+  }
+  if (!target && !s.speed) s.reversing = false;
+}
+
 function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, heavyReleased: boolean, chargeHeld: number) {
   const ev = ctx.ev;
   const course = ctx.course;
+  if (s.reversing) return backUp(s, inp, course, dt);
   let v = s.speed;
 
   const manual = updateManual(s, inp, dt, 0, ev);
-  const traction = ctx.mode === 'park' ? gripAt(course, s.x, s.z) : 1;
+  const tread = ctx.mode === 'park' ? treadAt(course, s.x, s.z) : undefined;
+  const traction = tread?.kind === 'ice' ? tread.setting / 100 : 1;
   // (at low speed the ceiling comes down: a tight turn at a jog is steered with the bars, the bike
   // tipped in under an upright rider, not laid over)
   const leanMax = Math.min(lerp(PHYS.leanMaxSlow, PHYS.leanMaxLow, invLerp(PHYS.leanMaxSlowSpeed, PHYS.leanMaxLowSpeed, v)),
@@ -336,9 +386,14 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
     // a berm banked into the turn holds the tyres (its slope's gravity turns the bike); off-camber lets go
     const camber = (s.nx * Math.cos(s.heading) - s.nz * Math.sin(s.heading)) / Math.max(0.3, s.ny); // + = falls away to the right
     grip = Math.max(grip * 0.55, grip + PHYS.bermGrip * G * camber * Math.sign(s.steerCmd)) * traction;
-    const kMax = Math.min(1 / PHYS.minRadius, grip / Math.max(v * v, 0.01));
+    // Small corrections between practice pieces should fit inside one lane.
+    // Fade the extra steering out before reaching downhill cruising speed.
+    const slow = ctx.mode === 'park' ? invLerp(16, 9, v) : 0;
+    grip *= 1 + 0.45 * slow;
+    const kMax = Math.min(1 / (PHYS.minRadius - 0.6 * slow), grip / Math.max(v * v, 0.01));
     s.curv = s.steerCmd * kMax;
     omega = v * s.curv;
+    if (slow && v < 2.5) omega += s.steerCmd * 1.6 * (1 - v / 2.5);
     const aLat = v * omega;
     const prevLean = s.lean;
     s.lean = dampRate(s.lean, clamp(Math.atan(aLat / G), -leanMax, leanMax), PHYS.leanRate, dt);
@@ -423,8 +478,10 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   // (the legs keep turning for as long as W is held, spun out or not: past pedalCeil the stroke
   // adds nothing, `spin` is 0, but a rider who is asked to pedal is seen and heard to, ever faster
   // with the bike. `pedaling` only feeds the cranks, the rig and the drivetrain's sound.)
-  s.pedaling = pedal > 0.1 && !s.braking && !s.drifting && !manual && s.tuck < 0.5;
-  const aPedal = s.pedaling ? pedal * Math.min(PHYS.pedalLaunch, PHYS.pedalPower / Math.max(v, 1)) * spin : 0;
+  // In practice the rider can pedal a wheelie. Holding the button from the
+  // start used to raise and drop the wheel on every crossing of 6 m/s.
+  s.pedaling = pedal > 0.1 && !s.braking && !s.drifting && (!manual || ctx.mode === 'park') && s.tuck < 0.5;
+  const aPedal = s.pedaling ? pedal * Math.min(PHYS.pedalLaunch, PHYS.pedalPower / Math.max(v, 1)) * spin * (manual ? 0.7 : 1) : 0;
   // standing tall into an up-face is part of the pump, not sitting up into the wind: the stance's
   // aero holds through the release
   const aero = Math.max(s.tuck, 1 - s.heavyReleaseT / PHYS.pumpReleaseTime);
@@ -446,6 +503,11 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   // move along the surface
   const inv = 1 / Math.sqrt(1 + slopeF * slopeF);
   s.vx = v * fx * inv; s.vy = v * slopeF * inv; s.vz = v * fz * inv;
+  if (tread || s.skidX) {
+    s.skidX = skid(s, tread, dt);
+    s.vx += s.skidX;
+    s.vy -= s.skidX * s.nx / Math.max(0.2, s.ny);
+  }
   const nx = s.x + s.vx * dt, nz = s.z + s.vz * dt;
   course.groundAt(nx, nz, s.y + 0.4, hit);
   s.x = nx; s.z = nz;
@@ -471,6 +533,12 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
     if (crest) s.squashV -= PHYS.soakExtend * dt;
     s.y = h0;
     s.nx = hit.nx; s.ny = hit.ny; s.nz = hit.nz; s.stone = hit.stone;
+    // Follow the angle painted on a wall ramp as the front tyre rolls up
+    // it. Steering away cuts the assist, and it ends at the lip.
+    if (ctx.mode === 'park' && hit.deck?.wallRide && !s.drifting && !s.braking && steer >= 0 &&
+        Math.abs(wrapAngle(s.heading - hit.deck.rotY)) < 0.65) {
+      s.heading = dampAngle(s.heading, hit.deck.rotY, 9, dt);
+    }
     if (hit.deck && hit.deck.kind === 'ramp') s.lastRamp = 0; else s.lastRamp += dt;
   }
   if (s.mode !== 'ground') return;
@@ -484,7 +552,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
     addFlow(s, FLOW.gain.driftPerS * dt, ev);
     s.shake = Math.max(s.shake, 0.06 + 0.1 * Math.min(1, Math.abs(s.driftAngle) / DRIFT.angleMax));
   }
-  s.coyote = PHYS.coyote;
+  s.coyote = ctx.mode === 'park' ? practiceGrace : PHYS.coyote;
 
   // crest detection: slope relative to the 40 m mean grade, plus a short look-ahead for the apex
   const meanK = Math.min(1, (v * dt) / PHYS.meanGradeTau);
@@ -645,7 +713,7 @@ function driftControl(s: RiderState, inp: InputFrame, ctx: SimContext, v: number
   const ev = ctx.ev;
   const steer = clamp(inp.steer, -1, 1);
   if (!s.drifting) {
-    if (s.manual || !s.started || s.landedT < DRIFT.landedMin) return v;
+    if (s.manual || !s.started || s.landedT < DRIFT.landedMin || (ctx.mode === 'park' && v < 10)) return v;
     if (inp.down < DRIFT.brakeIn || Math.abs(steer) < DRIFT.steerIn) return v;
     const carving = Math.abs(s.lean) > leanMax * 0.55 && Math.sign(s.lean) === Math.sign(steer);
     if (v < DRIFT.minSpeed && !(carving && v >= DRIFT.carveSpeed)) return v;
@@ -745,6 +813,7 @@ function driftHop(s: RiderState, ctx: SimContext, charge: number) {
 }
 
 function takeOff(s: RiderState, ctx: SimContext, popped: boolean) {
+  s.skidX = 0;
   // rolled off a kicker's lip unpopped: the ramp still springs the bike up a little
   if (!popped && s.lastRamp < 0.15) s.vy += PHYS.lipLift;
   // the carve the bike leaves the ground in winds up a spin thrown the same way (+ = turning right)
@@ -797,7 +866,8 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   // coyote: a late Light press still counts as a ground hop
   // (a preload released just after rolling off a lip pops too)
   const lateRelease = s.preloadArmed && !inp.light;
-  if (!s.popped && s.coyote > 0 && (inp.lightPressed || lateRelease) && s.airT < PHYS.coyote) {
+  const grace = ctx.mode === 'park' ? practiceGrace : PHYS.coyote;
+  if (!s.popped && s.coyote > 0 && (inp.lightPressed || lateRelease) && s.airT < grace) {
     const vy0 = Math.max(s.vy, 0);
     s.vy = capRampPop(vy0, vy0 + (PHYS.hopSpeed + (lateRelease ? PHYS.chargeMax * preloadCharge(s.preload) : 0)) * 0.9);
     s.preloadArmed = false;
@@ -806,7 +876,7 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
     ev.emit({ type: 'pop', crest: 'none', speed: s.speed });
   }
   s.coyote = Math.max(0, s.coyote - dt);
-  if (s.airT >= PHYS.coyote) s.preloadArmed = false;
+  if (s.airT >= grace) s.preloadArmed = false;
   // Tyre tap: Space with the tyres just over a stone's top knocks the bike back up off it. Over open
   // meadow it does nothing here (the buffer waits for the landing's hop, as ever).
   if (s.lightBuffer > 0 && s.airT > 0.02) tyreTap(s, ctx);
@@ -859,6 +929,9 @@ function air(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   s.predLand.nx = p.nx; s.predLand.ny = p.ny; s.predLand.nz = p.nz;
   // Lean: W pushes the nose down, S pulls it up, about the flight path. Match the landing yourself.
   let leanIn = clamp(inp.pitch, -1, 1);
+  // Pedaling again while a practice flip is unwinding should behave like
+  // holding the pedal at takeoff, not pitch the front wheel into the floor.
+  if (ctx.mode === 'park' && s.trick.pitchV && inp.up > 0.5 && leanIn < -0.3) s.pitchLatch = -1;
   if (s.pitchLatch !== 0) {
     if (Math.abs(leanIn) > 0.3 && Math.sign(leanIn) === s.pitchLatch) leanIn = 0; else s.pitchLatch = 0;
   }
@@ -908,7 +981,8 @@ function stoneContact(s: RiderState, ctx: SimContext, inp: InputFrame, dt: numbe
   for (const rail of course.railsNear(s.z)) {
     // (down off the merlons onto the wall-walk: the parapet just left is not taken again from the paving)
     if (rail.merlon && s.crownT < 1.2) continue;
-    const reach = rail.halfWidth + GRIND.touchdownMargin + travel;
+    const margin = ctx.mode === 'park' && !rail.merlon ? 0.34 : GRIND.touchdownMargin;
+    const reach = rail.halfWidth + margin + travel;
     if (s.x < rail.minX - reach || s.x > rail.maxX + reach || s.z < rail.minZ - reach || s.z > rail.maxZ + reach || s.y > rail.maxY + 4) continue;
     const p = rail.pts;
     for (let i = 0; i + 5 < p.length; i += 3) {
@@ -937,7 +1011,7 @@ function stoneContact(s: RiderState, ctx: SimContext, inp: InputFrame, dt: numbe
       if (d < 0 || d > len) continue;
       const vl = -s.vx * uz + s.vz * ux;
       const l = -(s.x - ax) * uz + (s.z - az) * ux + vl * tc;
-      if (Math.abs(l) > rail.halfWidth + GRIND.touchdownMargin) continue;
+      if (Math.abs(l) > rail.halfWidth + margin) continue;
       first = tc; best = rail; lat = l; latV = vl; along = va;
       bestS = rail.cum[i / 3] + (d / len) * Math.hypot(len, dy);
     }
@@ -947,7 +1021,11 @@ function stoneContact(s: RiderState, ctx: SimContext, inp: InputFrame, dt: numbe
   if (ang > GRIND.maxAngle) return false;
   course.railPoint(best, bestS, rh);
   const dir = along >= 0 ? 1 : -1;
-  latch(s, ctx, rh, ang, inp, clamp(lat * dir, -best.halfWidth, best.halfWidth), latV * dir);
+  // Leave one tyre's width on the landing side for the residual sideways
+  // speed to bleed off. There is no centering force after contact.
+  const practice = ctx.mode === 'park' && !best.merlon;
+  const edge = best.halfWidth - (practice ? 0.16 : 0);
+  latch(s, ctx, rh, ang, inp, clamp(lat * dir, -edge, edge), (practice ? clamp(latV, -9, 9) : latV) * dir);
   return true;
 }
 
@@ -1002,7 +1080,7 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number, inp: Inp
   s.heading = lineH;
   s.trick.yaw += travelOff;
   const o0 = wrapAngle(bodyYaw(s));
-  const touch = landTricks(s, ev, true);
+  const { result: touch, points } = landTricks(s, ev, true, ctx.mode === 'park');
   s.speed = Math.max(v, GRIND.dropSpeed + 1);
   s.mode = 'grind';
   s.rail = r.rail;
@@ -1056,6 +1134,8 @@ function latch(s: RiderState, ctx: SimContext, r: RailHit, ang: number, inp: Inp
   }
   s.squashV += 1 + impact * PHYS.suspLand * 0.8;
   ev.emit({ type: 'latch', clean, rail: r.rail.id, impact });
+  const gain = trickBoost(ctx, points);
+  if (gain) { s.speed += gain; onStone(s); }
   if (transfer) {
     const worth = repeatWorth(s, 'railTransfer', SCORE.railTransfer);
     lineAction(s, 'railTransfer', SCORE.railTransfer, ev, false);
@@ -1115,7 +1195,7 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
     // the bike's yaw off its travel as the tyres touch (the spin's residual and the whip), read
     // before the tricks are banked
     const body = bodyYaw(s), whipPart = whipYaw(s), spinDir = s.trick.lastSpinDir || Math.sign(s.trick.yawV), spinRest = wrapAngle(s.trick.yaw);
-    const trick = landTricks(s, ev, true);
+    const { result: trick, points } = landTricks(s, ev, true, ctx.mode === 'park');
     if (trick === 'crash' && s.immune <= 0) {
       // came down sideways or on its back
       s.speed = vt * (1 - LANDING.slamLoss);
@@ -1128,7 +1208,11 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
     if (alpha <= LANDING.butterAlpha && misalign <= LANDING.butterAlign) grade = 'butter';
     else if (alpha <= LANDING.cleanAlpha || impact < (matched ? LANDING.matchSoak : 5.5)) grade = 'clean'; // small hops never punish
     else if (alpha <= LANDING.heavyAlpha) grade = matched ? 'clean' : 'heavy';
-    else grade = matched && impact <= LANDING.bailNormal ? 'heavy' : 'slam';
+    else if (ctx.mode === 'park' && !slammed && misalign < Math.PI / 6 && impact <= LANDING.bailNormal + 5) {
+      // A wheels-down drop into a bank can have a large normal velocity
+      // even when the bike is aligned. Let the suspension take that hit.
+      grade = 'heavy';
+    } else grade = matched && impact <= LANDING.bailNormal ? 'heavy' : 'slam';
     // touching down still laid over (a tabletop) or with the bars crossed (an X-up): a grade worse
     if (Math.abs(s.trick.roll) > TRICK.tableHeavy || Math.abs(s.trick.fork) > TRICK.xupHeavy) grade = grade === 'butter' ? 'clean' : grade === 'clean' ? 'heavy' : grade;
     if (grade === 'butter') {
@@ -1167,6 +1251,7 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
     s.landGrade = grade;
     s.shake = grade === 'butter' ? 0 : Math.min(1, impact / 14) * (grade === 'clean' ? 0.4 : 0.8);
     ev.emit({ type: 'land', grade, impact, stomp });
+    if (grade === 'butter' || grade === 'clean') speed += trickBoost(ctx, points);
     if (grade === 'butter') ev.emit({ type: 'callout', text: stomp ? 'BUTTER STOMP' : 'BUTTER' });
     else if (grade === 'sketchy') ev.emit({ type: 'callout', text: 'SKETCHY' });
     checkGap(s, ctx);
@@ -1537,7 +1622,8 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
       lineAction(s, 'endPop', SCORE.endPop, ev);
       ev.emit({ type: 'callout', text: 'END POP', value: SCORE.endPop });
     }
-    popOff(GRIND.exitUp + GRIND.hopCharge * charge + (endPop ? GRIND.endPopUp : 0), endPop ? GRIND.endPopSpeed : GRIND.popSpeed, endPop, charge);
+    const up = ctx.mode === 'park' ? 6.4 : GRIND.exitUp;
+    popOff(up + GRIND.hopCharge * charge + (endPop ? GRIND.endPopUp : 0), endPop ? GRIND.endPopSpeed : GRIND.popSpeed, endPop, charge);
     return;
   }
   // ---- the style button with A / D: the same hop across, low (to a twin rail if there is one)
@@ -1608,6 +1694,9 @@ function grind(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
   if (s.railS < 0 || s.railS > r.length) {
     course.railPoint(r, s.railS, rh);
     exitTo(0.4, 0);
+    // A press or preload released just past the end of the coping still
+    // counts, like a bunny hop at the lip of a dirt jump.
+    if (ctx.mode === 'park') { s.popped = false; s.coyote = practiceGrace; }
     return;
   }
   course.railPoint(r, s.railS, rh);
@@ -1695,9 +1784,15 @@ function railTransfer(s: RiderState, ctx: SimContext, r: Rail, dir: number, stee
   const course = ctx.course, ev = ctx.ev;
   const tx = rh.tx * dir, ty = rh.ty * dir, tz = rh.tz * dir;
   const hl = Math.hypot(tx, tz) || 1, ux = tx / hl, uz = tz / hl;
-  const v = s.speed, look = v * hl * GRIND.transferLook;
+  const v = s.speed, vAlong = v + GRIND.transferCarry, hv = vAlong * hl;
+  // The two edges of a bridge are 8.2 m apart. A low shuffle between
+  // neighbouring rails would fall short here, so use a full bunny hop.
+  const acrossDeck = ctx.mode === 'park' && r.deck;
+  const vy0 = vAlong * ty + (acrossDeck ? 5.9 : ctx.mode === 'park' ? 4.7 : GRIND.transferUp);
+  // Look at the landing, which can be on the far side of a break.
+  const look = acrossDeck ? hv * dropTime(vy0, vAlong * ty, 0) : v * hl * GRIND.transferLook;
   const px = s.x + ux * look, pz = s.z + uz * look, py = s.y + (ty / hl) * look;
-  const [latMin, latMax] = GRIND.transferLat;
+  const latMin = GRIND.transferLat[0], latMax = acrossDeck ? 9 : GRIND.transferLat[1];
   const cosMax = Math.cos(GRIND.transferAngle);
   let best: Rail | null = null, bestLat = 0;
   for (const o of course.railsNear(pz)) {
@@ -1710,14 +1805,13 @@ function railTransfer(s: RiderState, ctx: SimContext, r: Rail, dir: number, stee
     if (Math.abs(along) < cosMax) continue;
     if (Math.abs(steer) >= GRIND.transferSteer && Math.sign(steer) !== Math.sign(lat)) continue;
     // and it runs on far enough ahead to come down on
-    if ((along > 0 ? o.length - tq.s : tq.s) < v * 0.6 + 2) continue;
+    if ((along > 0 ? o.length - tq.s : tq.s) < (acrossDeck ? 1 : v * 0.6 + 2)) continue;
     if (!best || Math.abs(lat) < Math.abs(bestLat)) { best = o; bestLat = lat; }
   }
   if (!best) return false;
   // the hop, flown on the sim's gravity until it falls back onto the target's coping, from the
   // rider's straight line on. Down a hill the whole hop is falling in world terms: it is the drop
   // through the target's own height (both rails falling together) that is the touchdown.
-  const vAlong = v + GRIND.transferCarry, hv = vAlong * hl, vy0 = vAlong * ty + GRIND.transferUp;
   let y = s.y, vy = vy0, t = 0, T = 0, above = -Infinity;
   const step = 0.01;
   while (t < 1.4) {
@@ -1733,7 +1827,7 @@ function railTransfer(s: RiderState, ctx: SimContext, r: Rail, dir: number, stee
   course.nearestOnRail(best, qx, y, qz, 60, tq);
   // aimed a little inside the target's near edge (right of travel is (-uz, ux)): the coping's
   // width is the margin, the hop has no help once it has left
-  const short = Math.sign(bestLat) * best.halfWidth * (1 - GRIND.transferShort);
+  const short = Math.sign(bestLat) * best.halfWidth * (ctx.mode === 'park' ? 0.15 : 1 - GRIND.transferShort);
   const latX = (tq.px + uz * short - qx) / T, latZ = (tq.pz - ux * short - qz) / T;
   if (Math.hypot(latX, latZ) > GRIND.transferLatMax) return false;
   s.vx = ux * hv + latX; s.vz = uz * hv + latZ; s.vy = vy0;
@@ -1802,14 +1896,15 @@ function tryWall(s: RiderState, ctx: SimContext): boolean {
   const course = ctx.course;
   if (!course.wallAt(s.z) || !course.wallAt(s.z - 6)) return false;
   const hs = Math.hypot(s.vx, s.vz);
-  if (hs < WALL.entrySpeed) return false;
+  const approach = ctx.mode === 'park' && (s.wallFromRamp < 1.6 || s.wallSeek > 0);
+  if (hs < WALL.entrySpeed - (approach ? 2 : 0)) return false;
   const wx = course.wallX(s.z);
   const ws = course.wallSlope(s.z);
   const inv = ws === 0 ? 1 : 1 / Math.hypot(1, ws);
   const dist = (wx - s.x) * inv;
   // (the masonry stands up to ~1 m behind the wall line, so a hop that brushed the battered plinth
   // can be that far in and still take the face)
-  if (dist < -1.1 || dist > WALL.entryDist) return false;
+  if (dist < -1.1 || dist > WALL.entryDist + (approach ? 1.2 : 0)) return false;
   const h = s.y - course.wallBase(s.z);
   if (h < WALL.entryMin || h > WALL.yMax + 2) return false;
   // a hop aimed at the wall is taken however it arrives (it may already have brushed the face)
@@ -1818,13 +1913,14 @@ function tryWall(s: RiderState, ctx: SimContext): boolean {
   const vTan = -s.vx * ws * inv - s.vz * inv;
   if (vIn <= (seek ? -1 : 0)) return false;
   const ang = Math.atan2(vIn, Math.max(0.01, vTan));
-  if (ang > (seek ? WALL.seekAngle : WALL.angleMax)) return false;
+  if (ang > (seek || approach ? WALL.seekAngle : WALL.angleMax)) return false;
   if (!seek && ang < WALL.angleMin * (ctx.pure ? 1 : 0.5)) return false;
   s.wallSeek = 0;
   s.softLand = false;
   s.transferRail = null; s.transferT = 0;
   s.scrubbed = false; s.scrubT = 0; s.scrubOwed = false; s.lipWindUp = 0;
-  if (landTricks(s, ctx.ev, false) === 'crash' && s.immune <= 0) { doBail(s, ctx, 'trick'); return true; }
+  const { result, points } = landTricks(s, ctx.ev, false, ctx.mode === 'park');
+  if (result === 'crash' && s.immune <= 0) { doBail(s, ctx, 'trick'); return true; }
   s.mode = 'wall';
   s.wallT = 0;
   // a low entry is lifted into the rideable band, above the rubble plinth
@@ -1833,9 +1929,9 @@ function tryWall(s: RiderState, ctx: SimContext): boolean {
   s.vy = Math.min(9, Math.max(s.vy + lift * 0.5, lift, need));
   // the tyres cross what is left of the gap at the speed they came in with
   s.wallIn = clamp(Math.max(Math.max(vIn, 0), (dist + 1.45) / WALL.plantTime), 7, 20);
-  s.speed = hs;
-  s.vx = -ws * inv * hs;
-  s.vz = -inv * hs;
+  s.speed = hs + trickBoost(ctx, points);
+  s.vx = -ws * inv * s.speed;
+  s.vz = -inv * s.speed;
   s.heading = Math.atan(ws);
   s.squashV += 5;
   ctx.ev.emit({ type: 'wallStart' });
@@ -2010,8 +2106,10 @@ function wall(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number) {
 export function doBail(s: RiderState, ctx: SimContext, reason = 'crash') {
   const ev = ctx.ev;
   s.bailReason = reason;
+  s.reversing = false;
   endDrift(s, ev, 'air');
   s.mode = 'bail';
+  s.skidX = 0;
   s.bailT = 0;
   s.shake = 0.8;
   s.rail = null;
@@ -2178,7 +2276,7 @@ function collisions(s: RiderState, ctx: SimContext) {
       s.vx += ch.nx * vn; s.vz += ch.nz * vn;
       const hs = Math.hypot(s.vx, s.vz);
       s.speed = hs;
-      if (hs > 0.5 && s.mode === 'ground') s.heading = Math.atan2(-s.vx, -s.vz);
+      if (hs > 0.5 && s.mode === 'ground' && !s.reversing) s.heading = Math.atan2(-s.vx, -s.vz);
     }
   }
   if (s.mode === 'ground') leanOffStone(s, course);

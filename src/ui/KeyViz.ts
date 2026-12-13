@@ -19,10 +19,11 @@ export class KeyViz {
         <span>pedal</span>
         ${key('up', 'W')}
         <div class="kv-row">${key('left', 'A')}${key('down', 'S')}${key('right', 'D')}</div>
-        <span>steer · <i>S</i> brake</span>
+        <span>steer · <i>S</i> brake<b class="kv-lab"> / reverse</b></span>
       </div>
       <div class="kv-g">${key('light', 'Space', 'kv-space')}<span>hop</span></div>
-      <div class="kv-g"><div class="kv-row kv-mouse">${key('trick', 'L')}${key('style', 'R')}</div><span>trick · spin</span></div>`;
+      <div class="kv-g"><div class="kv-row kv-mouse">${key('trick', 'L')}${key('style', 'R')}</div>
+        <div class="kv-row kv-lab">${key('trick', 'J')}${key('style', 'K')}</div><span>trick · spin</span></div>`;
     for (const k of el.querySelectorAll<HTMLElement>('.kv-k')) this.keys.push({ el: k, a: k.dataset.a as Action, on: false });
   }
 

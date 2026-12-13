@@ -18,26 +18,49 @@ function watch(ctx: LevelCtx, x: number, z: number) {
   c.casters.push(cylCaster(x, z, 2.4, foot - 2, foot + 14));
 }
 
+// Keep the openings and the steering cues on the same line. The last two
+// gaps line up so there is room to straighten the bike before the squeeze.
+export const needles = [0, -3, 3.5, -3.5, 2.5, -2, 0, 0].map((dx, i) => ({
+  dx, distance: 40 + 45 * i, width: [15, 12, 10, 8, 6.5, 5, 4, 3][i],
+}));
+
+// The suggested route and the rider's prompts use the same coordinates as the obstacles.
+// Riders can carry extra speed from a trick over each row. Give the last
+// two jumps another metre to get both wheels above the taller stones.
+export const stoneRows = [15, 16, 16, 16, 17, 17].map((lead, i) => ({
+  distance: 50 + 57 * i, opening: i % 2 ? 5 : -5, lead,
+}));
+export const piers = Array.from({ length: 5 }, (_, i) => ({
+  distance: 55 + 72 * i, dx: i % 2 ? 8.5 : -8.5,
+}));
+
+function towerRamp(ctx: LevelCtx, x: number, z: number, height: number) {
+  const y = ctx.ground.height(x, z);
+  const slope = (ctx.ground.height(x, z - 18) - y) / 18;
+  ctx.ground.add(L.pad(x, z - 9, y + 9 * slope, 4, 2, { halfL: 10, slope, tag: 'tower-ramp' }));
+  buildRamp(ctx.c, x, z, 0, { y: y - 0.025, slope, name: 'Tower jump' });
+  ctx.c.decks[ctx.c.decks.length - 1].rampH = height;
+}
+
 export const stoneStations: Station[] = [
   {
     name: 'Needle Gates',
-    hint: 'Steer through eight narrowing gaps between the pillars.',
+    hint: 'Weave through eight openings. The last one is just 3 m wide.',
     build(ctx, x, z) {
       const chain = ctx.chain();
-      [0, -3, 4, -4, 4.5, -4.5, 4.5, 0].forEach((dx, i) => {
-        seatGate(ctx, x + dx, z - 40 - i * 45, i, chain, {
-          scale: i === 0 ? 0.9 : 0.67 - i * 0.035, alabaster: i % 2 === 1,
-        });
+      needles.forEach(({ dx, distance, width }, i) => {
+        seatGate(ctx, x + dx, z - distance, i, chain, { scale: width / 18, alabaster: i % 2 === 1 });
       });
     },
   },
   {
     name: 'Watchmen',
-    hint: 'Pass between the towers. Steer early for the next pair.',
+    hint: 'Ride the ramps between narrowing towers. Land tricks for speed.',
     build(ctx, x, z) {
-      [0, 4, -4, 4, -4, 0].forEach((offset, index) => {
+      [0, 2, -1.7, 0, 0, 0].forEach((offset, index) => {
         const cx = x + offset, cz = z - 44 - 60 * index;
-        const spread = 6 - 0.3 * index;
+        const spread = 7 - 0.54 * index;
+        if (index === 3 || index === 5) towerRamp(ctx, cx, cz + 32, index === 3 ? 1.9 : 2.7);
         watch(ctx, cx - spread, cz);
         watch(ctx, cx + spread, cz);
       });
@@ -45,14 +68,13 @@ export const stoneStations: Station[] = [
   },
   {
     name: 'Shepherd’s Hurdles',
-    hint: 'Hop the stone rows or carve through alternating gaps.',
+    hint: 'Hop at yellow or steer through the green openings.',
     build(ctx, x, z) {
-      for (let i = 0; i < 6; i++) {
-        const cz = z - 50 - i * 57;
-        const side = i % 2 ? 1 : -1;
+      for (const [i, { distance, opening }] of stoneRows.entries()) {
+        const cz = z - distance;
         for (let j = -5; j <= 5; j++) {
-          if (j * side === 2 || j * side === 3) continue;
-          cairnAt(ctx, x + 2 * j, cz, 0, 1 + 0.06 * i);
+          if (Math.abs(2 * j - opening) < 2) continue;
+          cairnAt(ctx, x + 2 * j, cz, 0, 0.8 + 0.04 * i);
         }
         ctx.c.gaps.push({ name: 'Hurdle ' + (i + 1), x, halfW: 1, zTop: cz + 1, zBot: cz - 1, points: 100 });
       }
@@ -84,26 +106,30 @@ export const stoneStations: Station[] = [
   },
   {
     name: 'Missing Teeth',
-    hint: 'Pop across the breaks. Cairns mark each landing.',
+    hint: 'Grind the blue ledge. Hop three longer breaks, from yellow to green.',
     build(ctx, x, z) {
-      drystoneWall(ctx, z - 35, { len: 120, offset: 0, gaps: 1, gapLen: 3.5, cairns: true, name: 'First Cut' });
-      drystoneWall(ctx, z - 193, { len: 155, offset: 0, gaps: 2, gapLen: 5.5, cairns: true, name: 'Twin Cuts' });
+      parapetGrindLine(ctx, z - 35, { x, len: 66, name: 'First tooth' });
+      for (const [edge, gap, end] of [[113, 6, 200], [200, 9, 272], [272, 12, 365]]) {
+        const zTop = z - edge, zBot = zTop - gap;
+        buildParapet(ctx.c, x, zBot, z - end, 'Tooth');
+        ctx.c.gaps.push({ name: gap + ' m break', x, halfW: 1, zTop, zBot, points: gap * 35, crossing: 'rail' });
+      }
     },
   },
   {
     name: 'Underbridge',
-    hint: 'Start on the left. Weave under the arches between the piers.',
+    hint: 'Follow the blue dashes under the bridge. Pass the first pillar on the left.',
     build(ctx, x, z) {
-      const top = z - 55;
       const spans: [number, number][] = [];
-      for (let i = 0; i < 4; i++) spans.push([top - 72 * i, top - 72 * (i + 1)]);
+      for (let i = 1; i < piers.length; i++) spans.push([z - piers[i - 1].distance, z - piers[i].distance]);
       buildAqueduct(ctx.c, x, spans, (zz) => ctx.ground.height(x, zz) + 13, 'High Arches');
     },
   },
   {
     name: 'Broken Causeway',
-    hint: 'Hop twice to stay on the bridge, or drop into the ravine.',
+    hint: 'Ride the middle or either blue edge. Hop at both yellow stripes.',
     build(ctx, x, z) {
+      const first = ctx.c.gaps.length;
       adaptiveViaduct(ctx, z - 47, {
         x, name: 'Broken Causeway', spans: 8, halfW: 9, bankSoft: 5, depth: 8, floorBerms: 3,
         gaps: [
@@ -111,6 +137,7 @@ export const stoneStations: Station[] = [
           { after: 5, len: 10, points: 500, name: 'The Breach', updraft: true },
         ],
       });
+      for (const gap of ctx.c.gaps.slice(first)) gap.crossing = 'bridge';
     },
   },
   {

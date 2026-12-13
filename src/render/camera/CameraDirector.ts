@@ -464,6 +464,16 @@ export class CameraDirector {
     if (course.wallAt(pz) && s.x < course.wallX(s.z) - 0.2 && py < course.wallTop(pz) + 0.5) px = Math.min(px, wxCam - RIG.wallGap);
     const gCam = course.heightAt(px, pz, py + 2);
     py = Math.max(py, gCam + RIG.clearance);
+    if (inp.sandbox && !inp.side) {
+      // Cutting across a halfpipe can put a ridge *between* a clear camera
+      // and a clear rider. Keep the sightline to the bike above the terrain.
+      const y = s.y + 0.65;
+      for (let i = 1; i < 12; i++) {
+        const t = i / 12;
+        const ground = course.hf.heightAt(lerp(s.x, px, t), lerp(s.z, pz, t));
+        py = Math.max(py, y + (ground + 0.2 - y) / t);
+      }
+    }
 
     // --- view direction
     // yaw: straight along the boom, turned back toward the rider after a side step off the wall
@@ -521,6 +531,7 @@ export class CameraDirector {
 
     if (first) this.pitchS = pitch;
     this.pitchS = damp(this.pitchS, pitch, RIG.pitchTau, dt);
+    if (inp.sandbox) this.pitchS = clamp(this.pitchS, top, bottom);
     this.init = true;
 
     let cy = yaw, cp = this.pitchS, cr = this.roll, cf = fov;

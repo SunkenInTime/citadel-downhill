@@ -570,7 +570,7 @@ export function bastionWallRide(ctx: LevelCtx, z: number, o: { rotY?: number; sx
   const yPivot = yHead + slope * runIn;
   const fc = (18 - runIn) / 2;
   ctx.ground.add(L.pad(x + fx * fc, zp + fz * fc, yPivot + slope * fc, halfW + 1.6, 8, { rotY: rot, halfL: (runIn + 18) / 2, slope, tag: 'bastion-apron' }));
-  buildRamp(ctx.c, x, zp, rot, { sx, y: yPivot - 0.04, slope, apron: runIn, name: o.name ?? 'Bastion' });
+  buildRamp(ctx.c, x, zp, rot, { sx, y: yPivot - 0.04, slope, apron: runIn, wallRide: true, name: o.name ?? 'Bastion' });
   // the face it launches at, and the bays beside the apron, carry no culvert
   const zLip = zp + fz * 18;
   ctx.c.culvertFree.push([zp + runIn + 8, zLip - 70]);

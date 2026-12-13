@@ -11,7 +11,8 @@ import {
 import type { GhostTrack } from '../sim/ghost';
 import type { Course } from '../world/Course';
 import { stations, runLength, startAt } from '../world/course/park';
-import { parkItems } from '../world/course/parkItems';
+import { downhillBarLead, parkItems } from '../world/course/parkItems';
+import { piers, stoneRows } from '../world/course/parkStone';
 import { surfaces } from '../world/course/surfaces';
 import { panelDelay } from '../sim/surfaces';
 import type { Deck } from '../world/types';
@@ -177,35 +178,47 @@ function surfaceMeshes(c: Course, group: Group, material: MeshBasicNodeMaterial)
     const y = base + grade * len / 2;
     const mid = z - len / 2;
     const baseMesh = new Blocks();
-    if (m.kind === 'belt' || m.kind === 'ice') {
-      const ice = m.kind === 'ice';
-      baseMesh.box(ice ? 0x82d8f7 : B.navy, 0, -0.05, 0, w * 2, 0.18, len);
-      for (const sign of [-1, 1]) {
-        baseMesh.box(ice ? B.blue : B.yellow, sign * (w - 0.13), 0.055, 0, 0.26, 0.025, len);
+    if (m.kind === 'ice') {
+      // Follow the terrain triangles all the way through the bank. The
+      // downhill edge is darker and the white skates run across the fall.
+      const at = (u: number, d: number, dy = 0.026): Point =>
+        [x + u, c.hf.heightAt(x + u, z - d) + dy, z - d];
+      for (let d = 0; d < len; d++) for (let u = -w; u < w; u++) {
+        const edge = u === -w || u === w - 1;
+        const tint = edge ? B.blue : m.crossSlope * (u + 0.5) < 0 ? 0x4cc2f4 : 0x82d8f7;
+        baseMesh.quad(tint, at(u, d), at(u + 1, d), at(u + 1, d + 1), at(u, d + 1));
       }
-      if (ice) {
-        // Parallel skates and a crisp lip make the patch legible from a low camera.
-        for (let i = 0; i * 3.1 <= len - 5; i++) {
-          const xx = (i * 7 % 10 - 4.5) * 0.95, zz = len / 2 - 2.5 - 3.1 * i;
-          baseMesh.box(B.white, xx, 0.052, zz, 0.18, 0.015, 4.3, -0.68);
-          baseMesh.box(B.white, xx + 0.52, 0.052, zz, 0.07, 0.015, 2.6, -0.68);
+      for (let d = 2; d <= len - 4; d += 4) {
+        const x0 = ((d * 3) % 9 - 4) * 0.9;
+        const dir = m.crossSlope < 0 ? 1 : -1;
+        for (const u of [x0, x0 + 0.46]) {
+          const a = u - dir * 1.5, b = u + dir * 1.5;
+          baseMesh.quad(B.white, at(a, d, 0.065), at(a + 0.18, d, 0.065),
+            at(b + 0.18, d + 2, 0.065), at(b, d + 2, 0.065));
         }
-      } else {
-        // Chevron rows travel at the same metres per second as the tyre contact.
-        for (let j = 0; j < 6; j++) {
-          const row = new Blocks();
-          row.box(0x287a98, 0, 0.052, 0, 1.91, 0.012, len - 0.4);
-          const edge = Math.floor((len / 2 - 1.4) / 4) * 4;
-          for (let i = -edge; i <= edge; i += 4) for (const side of [-1, 1]) {
-            row.box(B.white, 0, 0.075, i + 0.45 * side, 0.24, 0.02, 1.38, -Math.sign(setting) * side * 0.72);
-          }
-          const mesh = place(row, x, y, mid, grade);
-          updates.push(t => {
-            const u = ((2 * j + t * setting + 1) % (2 * w) + 2 * w) % (2 * w) - w;
-            mesh.position.x = x + u;
-            mesh.scale.x = Math.min(1, w - Math.abs(u));
-          });
+      }
+      group.add(baseMesh.mesh(material));
+      continue;
+    }
+    if (m.kind === 'belt') {
+      baseMesh.box(B.navy, 0, -0.05, 0, w * 2, 0.18, len);
+      for (const sign of [-1, 1]) {
+        baseMesh.box(B.yellow, sign * (w - 0.13), 0.055, 0, 0.26, 0.025, len);
+      }
+      // Chevron rows travel at the same metres per second as the tyre contact.
+      for (let j = 0; j < 6; j++) {
+        const row = new Blocks();
+        row.box(0x287a98, 0, 0.052, 0, 1.91, 0.012, len - 0.4);
+        const edge = Math.floor((len / 2 - 1.4) / 4) * 4;
+        for (let i = -edge; i <= edge; i += 4) for (const side of [-1, 1]) {
+          row.box(B.white, 0, 0.075, i + 0.45 * side, 0.24, 0.02, 1.38, -Math.sign(setting) * side * 0.72);
         }
+        const mesh = place(row, x, y, mid, grade);
+        updates.push(t => {
+          const u = ((2 * j + t * setting + 1) % (2 * w) + 2 * w) % (2 * w) - w;
+          mesh.position.x = x + u;
+          mesh.scale.x = Math.min(1, w - Math.abs(u));
+        });
       }
       place(baseMesh, x, y, mid, grade);
       continue;
@@ -271,6 +284,33 @@ function structures(c: Course, group: Group, material: MeshBasicNodeMaterial) {
     if (d.kind === 'ramp') { kicker(b, d); continue; }
     b.box(B.white, d.x, d.y0 - 1, d.z, d.halfW * 2, 2, d.len * 2, d.rotY, d.slope);
     for (const s of [-1, 1]) b.box(B.blue, d.x + s * (d.halfW - 0.1), d.y0 + 0.012, d.z, 0.18, 0.02, d.len * 2, d.rotY, d.slope);
+    if (d.name === 'Rail approach') {
+      for (const f of [-3, 0, 3]) for (const side of [-1, 1]) {
+        const at = (u: number, l: number): Point => [d.x + u, d.y0 + d.slope * l + 0.03, d.z - d.cos * l];
+        const w = side * 0.68;
+        b.quad(B.blue, at(w, f - 0.7), at(0, f + 0.1), at(0, f + 0.7), at(w, f - 0.1));
+      }
+    }
+  }
+  // On bridges the marks follow both the deck and its two raised edges.
+  // Use the collision rails' own slope so the paint never hangs over a gap.
+  for (const gap of c.gaps) {
+    if (!gap.crossing) continue;
+    for (const landing of [false, true]) {
+      const z = landing ? gap.zBot - 1.5 : gap.zTop + 9;
+      const color = landing ? B.green : B.yellow;
+      const b = section(z);
+      for (const rail of c.railsNear(z)) {
+        if (z > rail.maxZ || z < rail.minZ || Math.abs(rail.pts[0] - gap.x) > gap.halfW + 1) continue;
+        const a = rail.pts, end = a.length - 3;
+        const grade = (a[end + 1] - a[1]) / (a[2] - a[end + 2]);
+        const y = a[1] + grade * (a[2] - z);
+        b.box(color, a[0], y + 0.045, z, rail.halfWidth * 2 + 0.04, 0.06, 2.1, 0, grade);
+        if (gap.crossing === 'bridge' && a[0] < gap.x) {
+          b.box(color, gap.x, y - 0.69, z, 7, 0.045, 1.2, 0, grade);
+        }
+      }
+    }
   }
   for (const o of c.colliders) {
     const b = section(o.z);
@@ -322,12 +362,27 @@ function runMarkings(c: Course, material: MeshBasicNodeMaterial) {
     }
   };
   for (const item of parkItems(c)) {
-    if (item.kind === 'hurdle' || item.kind === 'duck' || item.kind === 'spring') {
-      stripe(B.yellow, item.x, item.z + 7, 7, 1);
+    if (item.kind === 'hurdle' || item.kind === 'duck' || item.kind === 'spring' || item.kind === 'shutter') {
+      stripe(B.yellow, item.x, item.z + (item.kind === 'spring' ? 7 : downhillBarLead), 7, 1);
     }
   }
   for (let j = 0; j < stations.length; j++) {
     const { x, z } = startAt(j);
+    if (j === 12) for (const row of stoneRows) {
+      stripe(B.yellow, x, z - row.distance + row.lead, 6, 1);
+      stripe(B.green, x + row.opening, z - row.distance + 1.5, 3, 3);
+    }
+    if (j === 16) {
+      let from = { dx: 0, distance: 0 };
+      for (const pier of piers) {
+        const span = pier.distance - from.distance;
+        for (let m = 5; m <= span; m += 5) {
+          const t = 0.5 - 0.5 * Math.cos(Math.PI * m / span);
+          stripe(B.blue, x + from.dx + (pier.dx - from.dx) * t, z - from.distance - m, 1, 1.8);
+        }
+        from = pier;
+      }
+    }
     stripe(B.blue, x, z, 7, 0.25);
     for (let i = -20; i < 20; i++) {
       for (let k = 0; k < 2; k++) stripe((i + k) % 2 ? B.navy : B.white, x + i + 0.5, z - runLength - k, 1, 1);
@@ -379,7 +434,12 @@ function terrainPaint(b: Blocks, c: Course, spot: TestSpot) {
       edges(4, landing);
       break;
     }
-    case 'rail': case 'curve': case 'twin': edges(0.8, 10); break;
+    case 'rail': case 'curve': case 'twin':
+      for (let i = 0; i < 10; i++) for (const sign of [-1, 1]) {
+        const w = sign * (1.8 - i * 0.12);
+        b.quad(B.blue, at(w, i), at(w + sign * 0.2, i), at(w + sign * 0.08, i + 1), at(w - sign * 0.12, i + 1));
+      }
+      break;
     case 'ledge': edges(2, 10); break;
   }
 }
@@ -398,9 +458,8 @@ function markings(c: Course, spots: TestSpot[], material: MeshBasicNodeMaterial,
       b.box(B.blue, x + sign * 3.6, 0.012, start - 0.5, 0.2, 0.018, 1.25);
     }
     const bands: number[] = [];
-    if (piece === 'bridge') bands.push(z - 24);
     if (piece === 'steps') bands.push(z + 2);
-    if (piece === 'hurdle' || piece === 'duck' || piece === 'spring' || piece === 'manual') bands.push(z + 7);
+    if (piece === 'hurdle' || piece === 'duck' || piece === 'spring' || piece === 'manual' || piece === 'shutter') bands.push(z + 7);
     if (spot.extra === 'hurdle' || spot.extra === 'duck') bands.push(z + spot.approach / 2 + 6);
     for (const line of bands) {
       const h = line < z ? 0.055 : 0.018;

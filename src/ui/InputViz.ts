@@ -135,8 +135,8 @@ export class InputViz {
   }
 
   /** Once per rendered frame. */
-  update(p: PadView) {
-    const show = p.connected || this.force;
+  update(p: PadView, active = true) {
+    const show = (active && p.connected) || this.force;
     if (show !== this.shown) { this.shown = show; this.root.classList.toggle('show', show); }
     if (!show) return;
     this.ls.set(p.lx, p.ly);

@@ -10,6 +10,7 @@ import { terrainStations } from './parkTerrain';
 import { stoneStations } from './parkStone';
 import { itemStations } from './parkItems';
 import { seatSurfaces } from './surfaces';
+import { preparePracticeRails } from './practiceRails';
 
 export interface Station {
   name: string;
@@ -19,7 +20,16 @@ export interface Station {
 
 export const stations = [...terrainStations, ...stoneStations, ...itemStations];
 export const runLength = 410;
-export const startAt = (i: number) => ({ x: -144 + (i % 5) * 40, z: -20 - Math.floor(i / 5) * 500, heading: 0 });
+const width = 40;
+const center = (i: number) => -144 + (i % 5) * width;
+export const startAt = (i: number) => ({ x: center(i), z: -20 - Math.floor(i / 5) * 500, heading: 0 });
+
+/** The lanes have no fences. Use the lane the rider is actually in for cues. */
+export function laneAt(line: number, x: number) {
+  const row = line - line % 5;
+  const col = Math.round((x - center(row)) / width);
+  return col >= 0 && col < 5 ? row + col : undefined;
+}
 
 export function buildPark() {
   const hf = new Heightfield(641, 3801, 1, -420, 200);
@@ -62,6 +72,7 @@ export function buildPark() {
   // The longer practice runs use the same contact rules as the grid.
   c.gates.length = c.rings.length = 0;
   seatSurfaces(c);
+  preparePracticeRails(c);
   c.reindex();
   paintMap(c, 0, hf.nz, {
     lineX: c.lineX, meanGrade: 0.085,
