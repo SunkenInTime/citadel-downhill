@@ -1,0 +1,45 @@
+CITADEL DOWNHILL
+Roblox Studio playtest
+
+Extract the ZIP, open Citadel-Downhill.rbxl in Roblox Studio and press Play
+(F5 on Windows). Use Play so the rider and camera start on the client.
+Use a recent Studio build. The first load builds the scenery locally.
+
+Start with Sandbox to ride the jump ramp. Hold W, let the bike roll over the
+lip and watch the landing measurement. Press R for a fresh attempt against
+your last run, B to change the ramp or M to pick another start. The map also
+leads to 30 complete practice runs. Press P to return to the title screen.
+
+W / S       Pedal and brake or reverse
+A / D       Steer
+Shift       Pump
+Space       Hop
+J / K       Trick or spin with a direction (also left / right mouse)
+R           Retry
+Tab         Controls
+C           Change camera
+H           Hide or show the HUD
+N           Sound
+G           Personal ghost
+T           Half speed in Sandbox
+[ / ]       Previous or next Sandbox start
+
+Original recordings
+The default place uses a small set of built-in sounds. For the original mix,
+before pressing Play, open Studio's Command Bar in Edit mode. Run this line.
+
+require(game.ServerStorage.PreviewAudio)()
+
+In the file picker select every .ogg file inside StudioAudio. Studio uses
+the files only for this session. No upload or account changes are needed.
+Press Play. The files are optional and you can discard changes on close.
+
+Riding together
+Use Studio's Server & Clients test with two clients. On one client, start a
+course and open Riders with V. On the other, use Riders to join that course.
+Line up together to get a shared countdown. Visiting a course leaves the
+visitor's own layout intact. These are local tests. No live experience is
+published from this file.
+
+The CC0 recordings and their authors are listed in Audio credits.md.
+The controller art is Xelu's CC0 diagram, from Haaldor's SVG conversion.

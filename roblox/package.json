@@ -1,0 +1,17 @@
+{
+  "name": "citadel-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build/place.mjs",
+    "test": "node tests/run.mjs",
+    "bundle": "node build/place.mjs && python build/bundle.py",
+    "place": "node build/place.mjs --place-only"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "sharp": "0.35.6",
+    "typescript": "6.0.2",
+    "typescript-to-lua": "1.37.5"
+  }
+}

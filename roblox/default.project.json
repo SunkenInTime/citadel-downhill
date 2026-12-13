@@ -1,0 +1,82 @@
+{
+  "name": "Citadel Downhill",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$className": "Workspace",
+      "$properties": {
+        "StreamingEnabled": false
+      }
+    },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "$properties": {
+        "ChatVersion": "TextChatService"
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "Technology": "Future",
+        "Ambient": [
+          1,
+          1,
+          1
+        ],
+        "OutdoorAmbient": [
+          1,
+          1,
+          1
+        ],
+        "GlobalShadows": false,
+        "Brightness": 0,
+        "FogEnd": 100000,
+        "EnvironmentDiffuseScale": 0,
+        "EnvironmentSpecularScale": 0,
+        "ExposureCompensation": -0.04
+      }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Engine": {
+        "$path": "../artifacts/roblox/generated/Engine"
+      },
+      "Data": {
+        "$path": "../artifacts/roblox/generated/Data"
+      },
+      "Manifest": {
+        "$path": "../artifacts/roblox/generated/Manifest.txt"
+      },
+      "Race": {
+        "$path": "src/shared",
+        "SoundBank": {
+          "$path": "../public/assets/audio/manifest.json"
+        }
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Citadel": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$properties": {
+        "EnableMouseLockOption": false
+      },
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Citadel": {
+          "$path": "src/client"
+        }
+      }
+    },
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "PreviewAudio": {
+        "$path": "src/studio/PreviewAudio.luau"
+      }
+    }
+  }
+}
