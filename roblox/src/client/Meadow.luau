@@ -15,7 +15,7 @@ local white = Color3.new(1, 1, 1)
 local outerLight = Color3.fromRGB(245, 239, 214)
 local coolShade = Color3.fromRGB(88, 162, 255)
 local flowerShade = Color3.fromRGB(142, 158, 255)
-local flowerBase = Color3.fromRGB(156, 167, 187)
+local flowerBase = Color3.fromRGB(172, 179, 193)
 local KINDS = { "near", "middle", "flower", "buttercup", "far", "strokes" }
 local Field = require(script.Parent.Field)
 local fastHeightAt, fastMapAt = Field.height, Field.map
@@ -129,7 +129,7 @@ local function pigment(x, z, t, slope, shade, flower, kind)
 	local k = math.clamp((light - 0.72) * 1.16 + 0.75, 0, 1)
 	if flower then return flowerBase:Lerp(white, k):Lerp(flowerShade, shade) end
 	local tint =
-		Color3.new(math.min(1, 0.22 + 0.99 * k), math.min(1, 0.25 + 0.84 * k), math.min(1, 0.44 + 0.6 * k))
+		Color3.new(math.min(1, 0.25 + 0.99 * k), math.min(1, 0.25 + 0.87 * k), math.min(1, 0.388 + 0.6 * k))
 	local c = tint:Lerp(coolShade, shade)
 	-- A single shadow at the centre of a large patch should not tint
 	-- every seed head in it. Their roots already sample the light field.
@@ -149,7 +149,7 @@ local function paint(patch, t, dist)
 		local c = patch.tint
 		patch.material.Color = if shade == 0
 			then c
-			else Color3.new(c.R * (1 - 0.135 * shade), c.G * (1 - 0.052 * shade), c.B * (1 - 0.07 * shade))
+			else Color3.new(c.R * (1 - 0.065 * shade), c.G * (1 - 0.021 * shade), c.B * (1 - 0.12 * shade))
 	end
 end
 

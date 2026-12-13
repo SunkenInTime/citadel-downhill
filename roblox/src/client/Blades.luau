@@ -187,7 +187,7 @@ local function grow(kind, variant)
 		end
 		-- Three planes give the moving flower a soft edge even in a side view.
 		if uv then
-			local half = radius * 1.43
+			local half = radius * 1.57
 			local slope = Vector3.new(0, 0.05, -0.8) * half
 			for arc = 0, 2 do
 				local axis = Vector3.new(math.cos(arc * math.pi / 3), math.sin(arc * math.pi / 3), 0) * half
@@ -255,7 +255,7 @@ local function grow(kind, variant)
 				local height = (stand[1] + (stand[2] - stand[1]) * rand(0, 1) ^ palette.flowerStandSkew) * stalk
 				local radius = palette.flowerNearSize
 					* between(palette.flowerR)
-					* (if cup then 0.93 elseif purple then 1.25 else 1.31)
+					* (if cup then 0.93 elseif purple then 1.26 else 1.345)
 				blossom(Vector3.new(u, 0, v), Vector3.new(math.sin(a), 0, math.cos(a)), height, tint, seed, radius)
 			end
 		end

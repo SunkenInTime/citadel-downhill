@@ -13,18 +13,28 @@ local Mesh = require(script.Parent.Mesh)
 local Cape = {}
 Cape.__index = Cape
 
+-- Gold thread and red wool respond differently in the blue shade of
+-- the wall. A 2x2 atlas lets them change colour independently without
+-- another layer of triangles or a second cloth simulation.
 local embroidery
+local patchSize = 384
+local function atlas(u, v, tile)
+	local side = patchSize - 6
+	return Vector2.new((3 + u * side) / patchSize + tile % 2, (3 + v * side) / patchSize + math.floor(tile / 2))
+		* 0.5
+end
+
 local function fabric()
 	if embroidery then return embroidery end
-	local n = 384
+	local n = patchSize * 2
 	local image = assert(Assets:CreateEditableImage({ Size = Vector2.new(n, n) }))
 	local pixels = buffer.create(n * n * 4)
-	for i = 0, n - 1 do
-		local v = (i + 0.5) / n
+	for i = 0, patchSize - 1 do
+		local v = math.clamp((i - 2.5) / (patchSize - 6), 0, 1)
 		local width = cut.widthTop + (cut.widthBottom - cut.widthTop) * v ^ cut.yoke
 		local y = math.abs((v - 0.61) * cut.length)
-		for j = 0, n - 1 do
-			local x = math.abs((j + 0.5) / n - 0.5) * width
+		for j = 0, patchSize - 1 do
+			local x = math.abs(math.clamp((j - 2.5) / (patchSize - 6), 0, 1) - 0.5) * width
 			local r = math.sqrt(x * x + y * y)
 			local point = math.min(x + 0.215 * y, y + 0.31 * x)
 			local edge = math.min(width * 0.5 - x, (1 - v) * cut.length)
@@ -34,8 +44,13 @@ local function fabric()
 				or math.abs(edge - 0.06) < 0.0035
 			local k = (i * n + j) * 4
 			local cord = if (i + j) % 4 < 2 then 3 else -2
-			local warm = math.floor(7 * v + math.noise(j * 0.25, i * 0.25) * 5 + cord)
-			buffer.writeu32(pixels, k, if gold then 0xff96e5ff else 0xff283df1 + math.clamp(warm, -12, 14) * 257)
+			local thread = math.clamp(math.floor(6 * v + math.noise(j * 0.25, i * 0.25) * 5 + cord), -10, 8)
+			local step = patchSize * 4
+			local weave = thread * 257
+			buffer.writeu32(pixels, k, if gold then 0xffbdf4ff else 0xff273ff7 + weave)
+			buffer.writeu32(pixels, k + step, if gold then 0xffadeeff else 0xff3033de + weave)
+			buffer.writeu32(pixels, k + step * n, if gold then 0xff9ce8ff else 0xff3925c6 + weave)
+			buffer.writeu32(pixels, k + step * (n + 1), if gold then 0xff8ce2ff else 0xff4017af + weave)
 		end
 	end
 	image:WritePixelsBuffer(Vector2.zero, image.Size, pixels)
@@ -75,6 +90,8 @@ end
 local function color(hex)
 	return Color3.fromRGB(bit32.rshift(hex, 16), bit32.extract(hex, 8, 8), bit32.band(hex, 255))
 end
+local levels = 64
+local stride = levels * 5
 local shadeLUT = {}
 do
 	local deep, fold, mid = color(dye.foldDeep), color(dye.fold), color(dye.mid)
@@ -82,17 +99,24 @@ do
 	for band = 0, 16 do
 		local occluded = band / 16
 		local vis = 1 - occluded
-		for i = 0, 127 do
-			local dot = i / 63.5 - 1
-			local d = math.clamp((dot + 0.22) / 1.22, 0, 1) ^ 1.5 * vis
-			local shadow = deep:Lerp(fold, 0.53 + 0.47 * smooth(0, 0.14, d))
-			local c = shadow:Lerp(mid, smooth(0.16, 0.5, d)):Lerp(lit, smooth(0.5, 0.8, d))
-			c = c:Lerp(hem, 0.4 * smooth(0.8, 1, d)):Lerp(glow, smooth(0.12, 0.72, -dot) * vis * dye.transGain)
-			c = c:Lerp(deep, occluded * (1 - dye.laneDim))
-			-- The gold selvedge shares this multiplier, so constrain the
-			-- green loss to keep the stitch from turning red in shade.
-			shadeLUT[128 * band + i] =
-				Color3.new(math.min(1, c.R * 1.08), math.min(1, 0.54 + c.G * 1.68), math.min(1, 0.46 + c.B * 2.26))
+		for shape = 0, 4 do
+			local trough = math.max(0, shape - 2) * 0.5
+			local crest = math.max(0, 2 - shape) * 0.5
+			for i = 0, levels - 1 do
+				local dot = i / 31.5 - 1
+				local wrapped = math.clamp((dot + 0.22) / 1.22, 0, 1)
+				local d = math.min(1, wrapped ^ 1.5 * (1 - trough * 0.6) + crest * wrapped * 0.14)
+				local shadow = deep:Lerp(fold, 0.53 + 0.47 * smooth(0, 0.14, d))
+				local c = shadow:Lerp(mid, smooth(0.16, 0.5, d)):Lerp(lit, smooth(0.5, 0.8, d))
+				c = c:Lerp(hem, 0.4 * smooth(0.8, 1, d)):Lerp(glow, smooth(0.12, 0.72, -dot) * dye.transGain)
+				c = c:Lerp(deep, trough * 0.6 * (1 - d * 0.6))
+				local light = (0.99 + dot * 0.06 + crest * 0.04 - trough * 0.09) * occluded
+				shadeLUT[stride * band + levels * shape + i] = Color3.new(
+					math.min(1, (c.R * 1.12 + d * 0.03) * vis + (dye.laneDim + 0.04) * light),
+					math.min(1, (0.425 + c.G * 2.22) * vis + 0.66 * light),
+					math.min(1, (0.51 + c.B * 1.78) * vis + 0.72 * light)
+				)
+			end
 		end
 	end
 end
@@ -125,7 +149,7 @@ function Cape.new(parent, simple)
 			local u = i / (cols - 1)
 			local k = j * cols + i + 1
 			verts[k] = m:AddVertex(Vector3.new((u - 0.5) * 0.94, -v, v))
-			uv[k] = m:AddUV(Vector2.new(u, v))
+			uv[k] = m:AddUV(atlas(u, v, 0))
 			colors[k] = m:AddColor(Color3.new(1, 1, 1), 1)
 			if i > 0 and j > 0 then
 				panel(m, verts, uv, colors, k - cols - 1, k - 1, k)
@@ -148,6 +172,8 @@ function Cape.new(parent, simple)
 		part = part,
 		cloth = cloth,
 		verts = verts,
+		uv = uv,
+		tile = 0,
 		colors = colors,
 		cols = cols,
 		rows = rows,
@@ -342,10 +368,22 @@ function Cape:update(s, root, rig, dt, reset)
 			end
 		end
 	end
-	local m = self.mesh
+	self:paint(world + ac)
+end
+
+function Cape:paint(origin)
+	local m, points, cols, rows = self.mesh, self.points, self.cols, self.rows
 	local verts, colors, lastShade = self.verts, self.colors, self.lastShade
-	local lightBand = 128 * math.clamp(math.round((self.lane or 0) * 16), 0, 16)
-	local toEye = workspace.CurrentCamera.CFrame.Position / Units.studs - (world + ac)
+	local lane = self.lane or 0
+	local lightBand = stride * math.clamp(math.round(lane * 16), 0, 16)
+	local tile = math.clamp(math.round(lane * 3), 0, 3)
+	if self.tile ~= tile then
+		self.tile = tile
+		for k, id in self.uv do
+			m:SetUV(id, atlas((k - 1) % cols / (cols - 1), math.floor((k - 1) / cols) / (rows - 1), tile))
+		end
+	end
+	local toEye = workspace.CurrentCamera.CFrame.Position / Units.studs - origin
 	for r = 0, rows - 1 do
 		local base = r * cols
 		local hasUp = r > 0
@@ -354,13 +392,20 @@ function Cape:update(s, root, rig, dt, reset)
 			local i = base + c
 			local p = points[i]
 			m:SetPosition(verts[i], p)
-			local a = (if c < cols then points[i + 1] else p) - (if c > 1 then points[i - 1] else p)
-			local b = (if hasDn then points[i + cols] else p) - (if hasUp then points[i - cols] else p)
-			local n = vector.cross(b, a)
-			local mag = vector.magnitude(n)
-			local side = if vector.dot(n, toEye) < 0 then -1 else 1
-			local nd = side * vector.dot(n, sun) / math.max(0.0001, mag)
-			local idx = lightBand + math.clamp(math.floor(64 + nd * 63.5), 0, 127)
+			-- CapeView measures a trough from its four neighbours, in
+			-- units of local stitch spacing. Use the same coarse cell here.
+			local l = if c > 1 then points[i - 1] - p else vector.zero
+			local h = if c < cols then points[i + 1] - p else vector.zero
+			local u = if hasUp then points[i - cols] - p else vector.zero
+			local v = if hasDn then points[i + cols] - p else vector.zero
+			local n = vector.cross(v - u, h - l)
+			local side = if vector.dot(n, toEye - p) < 0 then -1 else 1
+			n *= side / math.max(0.0001, vector.magnitude(n))
+			local span = vector.magnitude(l) + vector.magnitude(h) + vector.magnitude(u) + vector.magnitude(v)
+			local cavity = vector.dot(n, l + h + u + v) * 3.2 / math.max(0.0001, span)
+			local shape = math.clamp(2 + math.round(cavity * 2), 0, 4)
+			local sunIndex = math.clamp(math.floor(32 + vector.dot(n, sun) * 31.5), 0, levels - 1)
+			local idx = lightBand + shape * levels + sunIndex
 			if idx ~= lastShade[i] then
 				lastShade[i] = idx
 				m:SetColor(colors[i], shadeLUT[idx])

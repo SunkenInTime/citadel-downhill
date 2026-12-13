@@ -42,7 +42,7 @@ function Exposure.blades(mesh, columns, samples)
 				mesh:GetColor(column[1]),
 				mesh:GetColor(column[2]),
 				mesh:GetColor(column[3]),
-				Color3.fromHex("246340"):Lerp(Color3.fromHex("b4cd44"), (i - 1) / 4),
+				Color3.fromHex("326437"):Lerp(Color3.fromHex("BED346"), (i - 1) / 4),
 			}
 		end
 		grass = create(width, function(pixels, offset, i, j)
@@ -58,7 +58,7 @@ function Exposure.blades(mesh, columns, samples)
 			local soft = falloff * falloff * (3 - 2 * falloff)
 			for step, px in pixels do
 				local t = step / STEPS
-				local color = pigment:Lerp(column[4], 0.52 * t)
+				local color = pigment:Lerp(column[4], 0.61 * t)
 				local edge = 1 - (1 - soft) * (0.35 + 0.65 * math.sqrt(t))
 				local alpha = edge / (1 + 8.3 * t) * (1 - 0.17 * t) * (1 - t * math.abs(2 * h - 1) ^ 2 * 0.52)
 				buffer.writeu8(px, offset, math.round(color.R * 255))
@@ -107,7 +107,7 @@ function Exposure.flowers(mesh, colors)
 				local t = step / STEPS
 				-- Preserve the opaque centre next to the tyres, where the two
 				-- swept edges coincide. The outer track carries the soft light.
-				local alpha = if x < 8 then 1 - 0.905 * t ^ 0.73 else falloff * math.sqrt(t) * 0.218
+				local alpha = if x < 8 then 1 - 0.84 * t ^ 1.16 else falloff * math.sqrt(t) * 0.263
 				buffer.writeu32(px, offset, rgb + math.round(alpha * 255) * 0x1000000)
 			end
 		end)

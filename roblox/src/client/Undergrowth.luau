@@ -69,7 +69,7 @@ local function light(tile, x, z, t)
 	local broad, crest = Light.tone(x, z, t)
 	local k = (0.61 + 0.42 * Terrain.cloud(x, z, t)) * tile.slope
 	local col = groundLow:Lerp(groundHigh, broad):Lerp(low:Lerp(high, broad), 0.55):Lerp(tip, crest * 0.026)
-	tile.target = Color3.new(col.R * k, col.G * k, col.B * k):Lerp(shade, tile.shade)
+	tile.target = Color3.new(col.R * k * 1.14, col.G * k * 1.062, col.B * k * 0.965):Lerp(shade, tile.shade)
 	tile.nextLight = t + 0.19
 end
 
