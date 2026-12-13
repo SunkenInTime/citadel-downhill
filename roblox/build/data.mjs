@@ -1,5 +1,6 @@
 import { createServer } from 'vite';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { zstdCompressSync, constants } from 'node:zlib';
 import { root, output } from './compile.mjs';
@@ -27,7 +28,9 @@ export function pack(name, bytes) {
   const string = compressed.toString('base64');
   const count = Math.ceil(string.length / 160000);
   for (let i = 0; i < count; i++) {
-    fs.writeFileSync(path.join(dir, (i + 1) + '.txt'), string.slice(i * 160000, (i + 1) * 160000));
+    // A folder can arrive before its last child in a networked session.
+    const header = i === 0 ? count + ':' : '';
+    fs.writeFileSync(path.join(dir, (i + 1) + '.txt'), header + string.slice(i * 160000, (i + 1) * 160000));
   }
   for (const file of fs.readdirSync(dir)) {
     if (/^\d+\.txt$/.test(file) && parseInt(file, 10) > count) fs.unlinkSync(path.join(dir, file));
@@ -35,13 +38,21 @@ export function pack(name, bytes) {
   return compressed.length;
 }
 
-export function terrain(name, course) {
+function terrain(name, course, hashes) {
   let total = 0;
   for (const channel of ['h', 'map', 'ceil']) {
     const src = course.hf[channel];
     // A byte-plane transpose makes the long runs in the high-order bytes
     // visible to zstd. Reassemble without a lossy change to any height.
     const bytes = Buffer.from(src.buffer, src.byteOffset, src.byteLength);
+    hashes[name + channel] = createHash('sha256').update(bytes).digest('base64');
+    // Height benefits from transposition by several MiB. The other
+    // channels compress almost as well in memory order. Preserve that
+    // order so the client copies two full fields in two buffer calls.
+    if (channel !== 'h') {
+      total += pack(name + channel, bytes);
+      continue;
+    }
     const planes = Buffer.alloc(bytes.length);
     for (let k = 0; k < 4; k++) {
       for (let i = k, j = k * bytes.length / 4; i < bytes.length; i += 4) planes[j++] = bytes[i];
@@ -95,7 +106,10 @@ export async function sward(load) {
 export async function bake() {
   await web(async load => {
     await sward(load);
-    terrain('Descent', (await load('world/course/descent')).buildDescent());
-    terrain('Park', (await load('world/course/park')).buildPark());
+    const hashes = {};
+    terrain('Descent', (await load('world/course/descent')).buildDescent(), hashes);
+    terrain('Park', (await load('world/course/park')).buildPark(), hashes);
+    // Read only by the Studio test runner. The place doesn't need a copy.
+    fs.writeFileSync(path.join(output, 'fields.json'), JSON.stringify(hashes));
   });
 }

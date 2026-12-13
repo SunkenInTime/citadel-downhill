@@ -75,7 +75,7 @@ local function trial()
 	local Ride,Pose=require(storage.Race.Ride),require(storage.Race.Pose)
 	local Field=require(script.Field)
 	local r,controls,scene=app.run,app.controls,app.scene
-	local report={modes={},plots=0,lines=0}
+	local report={modes={},plots=0,lines=0,fields={}}
 	local function waitFor(name,fn)
 		local deadline=os.clock()+48
 		repeat
@@ -110,6 +110,15 @@ local function trial()
 		assert(not Pose.valid(packet),"Infinite pose")
 		table.insert(report.modes,course.course)
 		local hf=r.course.hf
+		-- Include every height and shadow, even outside the test ride.
+		local field=if r.route=="park" then "Park" elseif r.route=="descent" then "Descent" else nil
+		if field and not report.fields[field.."h"] then
+			local enc=game:GetService("EncodingService")
+			for _,key in {"h","map","ceil"} do
+				local hash=enc:ComputeBufferHash(hf[key].data,Enum.HashAlgorithm.Sha256)
+				report.fields[field..key]=buffer.tostring(enc:Base64Encode(hash))
+			end
+		end
 		for k=1,140 do
 			local x=hf.x0-25+(k*13.743)%(hf.nx*hf.cell+50)
 			local z=r.s.z+11-(k*35.7)%472

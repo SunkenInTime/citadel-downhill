@@ -88,6 +88,17 @@ try {
     if ($reason) { $reason | Write-Output }
     throw "Studio did not return a passing $Test result. See $($log.FullName)"
   }
+  if ($Test -eq 'smoke') {
+    $expected = Get-Content -LiteralPath (Join-Path $output 'fields.json') -Raw | ConvertFrom-Json
+    $line = $success | Select-Object -Last 1
+    $fields = ($line.Substring('CitadelBench report '.Length) | ConvertFrom-Json).fields
+    foreach ($name in 'Descenth','Descentmap','Descentceil','Parkh','Parkmap','Parkceil') {
+      if (!$fields.$name -or $fields.$name -cne $expected.$name) {
+        throw "The Studio $name field differs from the web course"
+      }
+    }
+    Write-Output 'All six terrain fields matched the web generator byte for byte.'
+  }
 } finally {
   foreach ($file in @($place, $report, $trial)) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }

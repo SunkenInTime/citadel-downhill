@@ -142,8 +142,16 @@ function adapt(file, s) {
       s = change(s, 'rasterise(c, g);', "const baked = PlatformJS.bake(hf, 'Descent'); if (!baked) rasterise(c, g);");
       s = change(s, 'c.seatReport = auditSeats', 'if (!baked) c.seatReport = auditSeats');
       return change(s, 'paintMap(c, 0, hf.nz,', 'if (baked) return c; paintMap(c, 0, hf.nz,');
+    case 'world/course/surfaces.ts':
+      // The baked park already has the ice banks and the trenches under
+      // the falling panels. Recreate the moving decks without carving it
+      // twice. The yard, the editor and unbaked runs still need both steps.
+      s = change(s, 'function seatSurfaces(c: Course)', 'function seatSurfaces(c: Course, baked = false)');
+      s = change(s, "if (m.kind === 'ice' && m.crossSlope)", "if (!baked && m.kind === 'ice' && m.crossSlope)");
+      return change(s, 'if (!pivot) {', 'if (!baked && !pivot) {');
     case 'world/course/park.ts':
       s = change(s, 'ground.rasterise(0, hf.nz);', "const baked = PlatformJS.bake(hf, 'Park'); if (!baked) ground.rasterise(0, hf.nz);");
+      s = change(s, 'seatSurfaces(c);', 'seatSurfaces(c, baked);');
       return change(s, 'paintMap(c, 0, hf.nz,', 'if (baked) return c; paintMap(c, 0, hf.nz,');
     default: return s;
   }
