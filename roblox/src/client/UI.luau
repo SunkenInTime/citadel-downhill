@@ -55,6 +55,11 @@ function UI.resize(canvas,scale,size,touch,ride)
 	local k = math.clamp(math.min(math.max(size.X,size.Y)/1100,small/660),0.68,1.85)
 	-- Keep text and tap targets close to device points on a phone.
 	-- A ride needs room for both thumbs and the cue between them.
+	-- The web ride uses fixed keycaps and margins on a laptop. At 4K let
+	-- them grow with the shorter side, without scaling up on ultrawide.
+	if ride and not touch then
+		k = math.min(k,math.max(1,math.min(size.X/1680,size.Y/960)))
+	end
 	if touch then
 		local wide = size.X > size.Y*1.38
 		local minWidth = if ride then (if wide then 840 else 500) else 420

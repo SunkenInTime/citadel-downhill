@@ -47,7 +47,14 @@ function Workbench:refresh(run, index, plot, speed, label)
 		local course, spot = test.course, test.spots[1]
 		local trace = solver:testRide(test, speed, run.pure)
 		local samples = trace.path.samples
-		local note = if trace.jump > 3 then string.format(" · %.1f m jump", trace.jump) else ""
+		-- A straight run latches onto these rails. Its only flight starts
+		-- at the exit, unless another obstacle launches the bike first.
+		local rail = spot.piece == "rail" or spot.piece == "twin" or spot.piece == "curve"
+		local note = ""
+		if trace.jump > 3 then
+			local distance = if rail and not plot.extra then " · %.1f m off rail" else " · %.1f m jump"
+			note = string.format(distance, trace.jump)
+		end
 		if label.Parent then
 			label.Text = "Pedal straight" .. note .. (if last then "     •  Last ride in blue" else "")
 		end

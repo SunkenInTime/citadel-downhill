@@ -10,15 +10,15 @@ local function descent(hud,app)
 	local run,w,h = app.run,hud.w,hud.h
 	local touch = app.controls.source=="touch"
 	local y = if touch then hud.safe+10 else h-78
-	local clock = UI.softText(UI.label(hud.root,"",40,y,218,37,24,UI.white,true,"left"))
+	local clock = UI.softText(UI.label(hud.root,"",40,y,218,37,if touch then 24 else math.clamp(math.round(0.02*w),21,34),UI.white,true,"left"))
 	local flow = UI.frame(hud.root,40,y+42,120,2,UI.white,0.66)
 	local meter = UI.frame(flow,0,0,0,2,UI.gold)
 	for n=1,3 do UI.frame(flow,30*n,-3,1,8,UI.white,0.4) end
 	local score = UI.softText(UI.label(hud.root,"",40,if touch then y+52 else y-32,216,31,18,UI.white,true,"left"))
 	local lineY = if touch then y else h-92
-	local line = UI.softText(UI.label(hud.root,"",w-244,lineY,204,34,26,UI.white,true,"right"))
-	local multiplier = UI.softText(UI.label(hud.root,"",w-244,lineY+33,204,18,12,UI.white,true,"right"))
-	local split = UI.softText(UI.label(hud.root,"",if touch then w/2-100 else 172,y,200,37,15,Color3.fromHex("DDD8FF"),true,if touch then nil else "left"))
+	local line = UI.softText(UI.label(hud.root,"",w-244,lineY,204,34,28,UI.white,true,"right"))
+	local multiplier = UI.softText(UI.label(hud.root,"",w-244,lineY+33,204,18,14,UI.white,true,"right"))
+	local split = UI.softText(UI.label(hud.root,"",if touch then w/2-100 else 40,y,200,37,15,Color3.fromHex("DDD8FF"),true,if touch then nil else "left"))
 	if touch then
 		for i,cmd in {"pause","camera","restart"} do
 			local key = if cmd=="camera" then "camera" elseif cmd=="restart" then "retry" else "close"
@@ -43,6 +43,7 @@ local function descent(hud,app)
 			underline.Size=UDim2.fromOffset(span,1)
 		end
 		clock.Text = if run.mode=="endless" then math.round(s.distance).." m" else UI.clock(s.runTime)
+		if not touch then split.Position=UDim2.fromOffset(52+clock.TextBounds.X,y) end
 		meter.Size = UDim2.fromScale(math.clamp(s.flow/100,0,1),1)
 		score.Text = if run.mode=="flowScore" then math.round(s.score).."  pts" else ""
 		if s.line.open then

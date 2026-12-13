@@ -77,7 +77,12 @@ function InputDisplay.desktop(hud,app)
 	local w,h = hud.w,hud.h
 	local practice = app.run.mode=="park"
 	local dark = if practice then UI.ink else UI.white
-	local group = UI.frame(hud.root,w-(if practice then 353 else 361),h-(if practice then 107 else 201),324,92)
+	-- Leave space for "reverse" in the yard. On a narrow course view
+	-- put the keys above the coach so the jump result stays readable.
+	local extra = if practice then 42 else 0
+	local bottom = if practice then (if w<1248 then 122 else 25) elseif hud.size.Y<=820 then 100 else 112
+	local group = UI.frame(hud.root,w-(if practice then 362 else 374)-extra,h-bottom-90,338+extra,90)
+	local steer,hop,action = 100+extra/2,174+extra,282+extra
 	local list = {}
 	local function hint(str,x,y,width)
 		local l = UI.label(group,str,x,y,width,16,if practice then 10 else 11,dark,true)
@@ -88,22 +93,23 @@ function InputDisplay.desktop(hud,app)
 	local onColor = if practice then UI.blue else Color3.fromHex("FFD98A")
 	local transparency = if practice then 0.14 else 0.7
 	for _,v in {
-		{"heavy","SHIFT",0,47,52},{"left","A",74,47,25},{"down","S",103,47,25},
-		{"right","D",132,47,25},{"up","W",103,18,25},{"light","SPACE",174,47,if practice then 79 else 90},
-		{"trick",if practice then "J" else "L",272,47,23},{"style",if practice then "K" else "R",298,47,23},
+		{"heavy","SHIFT",0,47,54},{"left","A",steer-30,47,26},{"down","S",steer,47,26},
+		{"right","D",steer+30,47,26},{"up","W",steer,17,26},{"light","SPACE",hop,47,92},
+		{"trick",if practice then "J" else "L",action,47,if practice then 26 else 24},
+		{"style",if practice then "K" else "R",action+(if practice then 30 else 26),47,if practice then 26 else 24},
 	} do
-		local mouse = v[3]>=272 and not practice
-		local o = UI.frame(group,v[3],if mouse then 33 else v[4],v[5],if mouse then 27 else 25,idle,transparency,if mouse then 7 else 4)
+		local mouse = v[3]>=action and not practice
+		local o = UI.frame(group,v[3],if mouse then 33 else v[4],v[5],if mouse then 28 else 26,idle,transparency,if mouse then 7 else 4)
 		local outline = UI.stroke(o,border,0.28)
-		local label = UI.label(o,v[2],0,0,v[5],25,11,dark,true)
+		local label = UI.label(o,v[2],0,0,v[5],if mouse then 28 else 26,11,dark,true)
 		list[v[1]] = {button=o,label=label,outline=outline}
 	end
-	if not practice then UI.stroke(UI.frame(group,272,63,49,9,idle,transparency,6),border,0.48) end
-	hint("pump",0,76,52)
-	hint("pedal",89,-1,53)
-	hint(if practice then "steer · S brake / reverse" else "steer · S brake",52,76,128)
-	hint("hop",174,76,if practice then 79 else 90)
-	hint("trick · spin",262,76,68)
+	if not practice then UI.stroke(UI.frame(group,action,63,50,10,idle,transparency,6),border,0.48) end
+	hint("pump",0,76,54)
+	hint("pedal",steer-14,-2,54)
+	hint(if practice then "steer · S brake / reverse" else "steer · S brake",56,76,114+extra)
+	hint("hop",hop,76,92)
+	hint("trick · spin",action-9,76,68)
 	group.Visible = w>938 and h>452
 	return function()
 		local i, cue = app.run.input, app.run:prompt()

@@ -107,7 +107,8 @@ function Spray:update(run, view, dt, rider)
 	local velocity = Vector3.new(b.vx, b.vy, b.vz)
 	local speed = velocity.Magnitude
 	local fast = if active then math.clamp((speed - 24) / 10, 0, 1) else 0
-	self.alpha += (fast * 0.075 - self.alpha) * math.min(1, dt * 3.6)
+	local airflow = if active and s.gliding then 1 else fast
+	self.alpha += (airflow * 0.075 - self.alpha) * math.min(1, dt * 3.6)
 	local want = if self.alpha > 0.002 then 10 + fast * 10 + s.tier * 2 else 0
 	self.active += (want - self.active) * math.min(1, dt * 3)
 	local n = if self.alpha > 0.002 and speed > 0.5 then math.min(lines, math.ceil(self.active)) else 0
