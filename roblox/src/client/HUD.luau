@@ -19,7 +19,8 @@ local function descent(hud,app)
 	local lineY = if touch then y else h-92
 	local line = UI.softText(UI.label(hud.root,"",w-244,lineY,204,34,28,UI.white,true,"right"))
 	local multiplier = UI.softText(UI.label(hud.root,"",w-244,lineY+33,204,18,14,UI.white,true,"right"))
-	local split = UI.softText(UI.label(hud.root,"",if touch then w/2-100 else 40,y,200,37,15,Color3.fromHex("DDD8FF"),true,if touch then nil else "left"))
+	local splitY = if touch and w<720 then y+82 else y
+	local split = UI.softText(UI.label(hud.root,"",if touch then w/2-100 else 40,splitY,200,37,15,Color3.fromHex("DDD8FF"),true,if touch then nil else "left"))
 	if touch then
 		for i,cmd in {"pause","camera","restart"} do
 			local key = if cmd=="camera" then "camera" elseif cmd=="restart" then "retry" else "close"

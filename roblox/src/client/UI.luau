@@ -38,8 +38,9 @@ end
 function UI.screen()
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "Citadel"
-	gui.IgnoreGuiInset = true
-	gui.ScreenInsets = Enum.ScreenInsets.None
+	-- Projected labels and controls use Camera.ViewportSize. Its origin
+	-- excludes the phone cutout and still includes Roblox's top bar.
+	gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
 	gui.ClipToDeviceSafeArea = false
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling

@@ -26,7 +26,8 @@ function InputDisplay.mobile(hud,app)
 	end
 	local thumb,center
 	local function position(input)
-		return Vector2.new(input.Position.X,input.Position.Y)/hud.scale.Scale
+		-- Touch positions use the core UI origin, below the top bar.
+		return (Vector2.new(input.Position.X,input.Position.Y)-root.AbsolutePosition)/hud.scale.Scale
 	end
 	local function move(input)
 		if thumb~=input then return end

@@ -16,7 +16,12 @@ function CrewPanel.shortcut(hud,app)
 	local x,y=if title then w-width-19 else (w-width)/2, hud.safe+3
 	local touch=hud.source=="touch"
 	if title and h>w then x,y=(w-width)/2,h-134 end
-	if not title and app.run.mode=="park" and w<860 then y+=if touch then 59 else 45 end
+	-- The middle of the sandbox is for the obstacle label. Keep the
+	-- rider shortcut above the right toolbar, clear of Roblox's menu.
+	if not title and (app.run.mode=="park" or not touch or w>=720) then
+		if app.run.mode=="park" then x=w-width-17 end
+		y=math.max(4,(hud.safe-(if touch then 45 else 34))/2)
+	end
 	local b=UI.button(hud.root,text..extra,x,y,width,if touch then 45 else 34,function() crew:toggle() end,UI.navy,UI.ivory,14,17)
 	b.BackgroundTransparency=0.17
 	if title then return end

@@ -273,6 +273,11 @@ local function trial()
 	end
 
 	ready("title")
+	local gui=app.hud.gui
+	local origin=game:GetService("GuiService"):GetGuiInset()
+	assert((gui.AbsoluteSize-workspace.CurrentCamera.ViewportSize).Magnitude<2
+		and (gui.AbsolutePosition+origin).Magnitude<2,
+		"Touch controls and projected labels use different screen origins")
 	app:command("up","key")
 	app:command("confirm","key")
 	checkMode()

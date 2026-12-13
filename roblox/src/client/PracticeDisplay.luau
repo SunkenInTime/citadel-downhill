@@ -8,7 +8,7 @@ local UI = require(script.Parent.UI)
 local PracticeDisplay = {}
 local function measure(str, size) return Text:GetTextSize(str, size, UI.heavy, Vector2.new(1600, 64)).X end
 
-local function pinLayer(hud, app)
+local function pinLayer(hud, app, barBottom, gapLeft, gapRight)
 	local w, h = hud.w, hud.h
 	local run = app.run
 	local pins = {}
@@ -32,10 +32,11 @@ local function pinLayer(hud, app)
 		local v, visible = view:WorldToViewportPoint(Vector3.new(spot.x, spot.top, spot.z - 6) * Units.studs)
 		if not visible then return n end
 		local x, y = v.X / hud.scale.Scale, v.Y / hud.scale.Scale - 17
-		local minimum = if w < h
-			then hud.safe + 130
-			elseif x < 235 and h < 515 then hud.safe + 110
-			elseif x < 322 or x > w - 310 then hud.safe + 69
+		-- The label rises 29 points above its anchor. Leave enough
+		-- room for the words on either side of the toolbar opening.
+		local minimum = if x < 242 and (hud.source == "touch" or h < 531)
+			then barBottom + 102
+			elseif x < gapLeft + 76 or x > gapRight - 76 then barBottom + 28
 			else 63
 		if x < 76 or x > w - 76 or y < minimum or y > h * 0.63 then return n end
 		for j = 1, n do
@@ -56,8 +57,11 @@ local function pinLayer(hud, app)
 		end
 		if toast then
 			local top = toast.Position.Y.Offset
-			if y + 10 > top and y - 35 < top + toast.Size.Y.Offset
-				and math.abs(x - w / 2) < (pin.width + toast.Size.X.Offset) / 2 + 6 then
+			if
+				y + 10 > top
+				and y - 35 < top + toast.Size.Y.Offset
+				and math.abs(x - w / 2) < (pin.width + toast.Size.X.Offset) / 2 + 6
+			then
 				return n
 			end
 		end
@@ -132,18 +136,23 @@ local function toolbar(hud, app)
 			UI.label(button, v[3], space, 0, v[4] - space, height, if touch then 14 else 13, ink, true)
 			px += v[4]
 		end
+		return if right then x else x + width
 	end
-	group(
-		if compact
-			then { { "grid", "map", "", 39 }, { "edit", "edit", "", 39 }, { "lines", "lines", "", 39 } }
-			else { { "grid", "map", "Grid", 69 }, { "edit", "edit", "Edit", 64 }, {
+	local left = group(if compact
+		then { { "grid", "map", "", 39 }, { "edit", "edit", "", 39 }, { "lines", "lines", "", 39 } }
+		else {
+			{ "grid", "map", "Grid", 69 },
+			{ "edit", "edit", "Edit", 64 },
+			{
 				"lines",
 				"lines",
 				"Downhill",
 				98,
-			} }
-	)
-	group(
+			},
+		})
+	-- Keep the camera shortcut as an icon on small landscape phones.
+	local labelCamera = w >= (if touch then 924 else 856)
+	local right = group(
 		if compact
 			then {
 				{ "camera", "camera", "", 39, run.side },
@@ -153,7 +162,13 @@ local function toolbar(hud, app)
 				{ "pause", "close", "", 39 },
 			}
 			else {
-				{ "camera", "camera", if run.side then "Follow" else "Side view", 105, run.side },
+				{
+					"camera",
+					"camera",
+					if not labelCamera then "" elseif run.side then "Follow" else "Side view",
+					if labelCamera then 105 else side,
+					run.side,
+				},
 				{ "slow", nil, "½ speed", 78, run.slow },
 				{ "restart", "retry", "Retry", 76 },
 				{ "guide", nil, "?", 33 },
@@ -161,14 +176,14 @@ local function toolbar(hud, app)
 			},
 		true
 	)
-	return y + side + 8
+	return y + side + 8, left, right
 end
 
 function PracticeDisplay.new(hud, app)
 	local run, feedback, w, h = app.run, app.feedback, hud.w, hud.h
 	local grid = run.route == "yard"
-	local pins = grid and pinLayer(hud, app)
-	local head = toolbar(hud, app)
+	local head, gapLeft, gapRight = toolbar(hud, app)
+	local pins = grid and pinLayer(hud, app, head, gapLeft, gapRight)
 	local touch = app.controls.source == "touch"
 	local tiny = h < 531
 	local left = touch or tiny
