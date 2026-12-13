@@ -1,0 +1,130 @@
+local UI = require(script.Parent.UI)
+local Front = {}
+Front.names = {"Descent · Time Attack","Descent · Flow Score","Endless Alpine Flow","Sandbox"}
+Front.modes = {"timeAttack","flowScore","endless","park"}
+local gold = UI.gold
+
+function Front.loading(hud)
+	local w,h = hud.w,hud.h
+	local layer = UI.frame(hud.root,0,0,w,h,Color3.fromHex("101F57"))
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(Color3.fromHex("426ACC"),Color3.fromHex("101D40"))
+	g.Rotation,g.Parent = 75,layer
+	local width = math.min(365,w*0.67,h*0.65)
+	local height = width*224/520
+	UI.image(layer,"Logo",(w-width)/2,h*0.45-height/2,width,height)
+	local y = h*0.45+height/2+44
+	local meter = UI.frame(layer,(w-width)/2,y,width,2,UI.white,0.78)
+	local progress = UI.frame(meter,0,0,1,2,gold)
+	local status = UI.label(layer,"",0,y+16,w,22,15,UI.ivory)
+	hud.progress = function(value,message)
+		progress.Size = UDim2.fromScale(value,1)
+		status.Text = message
+	end
+end
+
+function Front.title(hud,app)
+	local w,h = hud.w,hud.h
+	local root = hud.root
+	local portrait = w<h
+	UI.image(root,"Wash",0,0,w,h)
+	local width = if portrait then math.min(w*0.79,h*0.36) else math.min(w*0.281,h*0.55,540)
+	local height = width*224/520
+	local x = if portrait then (w-width)/2 else w*0.054
+	local y = if portrait then hud.safe+14 else math.max(hud.safe+3,h*0.145)
+	UI.image(root,"Logo",x,y,width,height)
+	local step = math.clamp(h*0.061,38,61)
+	local listY = y+height+math.clamp(h*0.052,22,65)
+	local size = math.clamp(width*0.048,15,23)
+	local selected,labels = {},{}
+	local function illuminate()
+		for i,bg in selected do
+			local on = app.selection==i
+			bg.Visible = on
+			labels[i].TextColor3 = if on then UI.ivory else Color3.fromHex("ECF2FF")
+		end
+	end
+	for i,name in Front.names do
+		local row = UI.button(root,"",x,listY+step*(i-1),width,step-3,function()
+			if app.state=="title" then app.selection=i;app:command("confirm","pointer") end
+		end)
+		local bg = UI.feather(UI.frame(row,0,0,width,step-3,Color3.fromHex("14285D"),0.24))
+		for _,offset in {0,step-4} do UI.feather(UI.frame(bg,0,offset,width,1,gold,0.23)) end
+		local label = UI.softText(UI.label(row,name,0,0,width,step-3,size,UI.ivory,false))
+		label.Font = Enum.Font.GothamMedium
+		for _,a in {-1,1} do
+			local at = width/2+a*(#name*size*0.25+size*1.2)
+			UI.icon(bg,"star",at-size*0.55,(step-3-size*1.1)/2,size*1.1,gold)
+		end
+		selected[i],labels[i] = bg,label
+		row.MouseEnter:Connect(function()
+			if app.controls.source=="key" and app.selection~=i then
+				app.selection=i;illuminate()
+			end
+		end)
+	end
+	hud.select = illuminate
+	illuminate()
+	local text = if app.controls.source=="pad" then "↑ ↓    Choose       A    Ride       X    Controls"
+		elseif app.controls.source=="touch" then "Riding controls" else "↑ ↓    Choose        ENTER    Ride        TAB    Controls"
+	local hint = UI.button(root,text,if portrait then 0 else x,h-55,if portrait then w else 380,38,
+		function() app:command("guide","pointer") end,nil,UI.ivory,13)
+	hint.TextXAlignment = if portrait then Enum.TextXAlignment.Center else Enum.TextXAlignment.Left
+	UI.softText(hint)
+end
+
+local rows = {
+	{"W  /  S","RT  /  LT","Stick ↑ ↓","Pedal or brake. In the air, tilt the nose down or up."},
+	{"A  /  D","LS  /  RS","Stick ← →","Steer, carve or whip the bike. Lean to balance a grind."},
+	{"Shift","LB  /  B","Pump","Crouch down a slope. Stand up into the next rise."},
+	{"Space","A","Hop","Tap for a hop. Hold to preload, then release to jump."},
+	{"S + steer","LT + steer","Stick ↘","Slide. Straighten up and release the brake to boost."},
+	{"J  /  LMB","X","Trick","Hold for a wheelie. Add a direction in the air for a trick."},
+	{"K  /  RMB","Y","Spin","Spin left or right. Pull back or push forward to flip."},
+	{"R  /  C","View  /  L3","Retry / View","Retry your run or switch the camera."},
+	{"M  /  B  /  T","↑  /  RB  /  ↓","Grid / Edit / ½","Sandbox grid, spot editor and half speed."},
+	{"P  /  H","←  /  R3","Menu","Return to the title or hide the display."},
+}
+
+function Front.guide(hud,app)
+	local w,h = hud.w,hud.h
+	local width,height = math.min(680,w-28),math.min(602,h-hud.safe-21)
+	local source = if app.controls.source=="touch" then 3 elseif app.controls.source=="pad" then 2 else 1
+	UI.frame(hud.root,0,0,w,h,Color3.fromHex("04112C"),0.41)
+	local y = math.max(hud.safe,(h-height)/2)
+	local p = UI.panel(hud.root,(w-width)/2,y,width,height)
+	UI.label(p,"Riding controls",23,10,width-88,46,24,UI.ink,true,"left")
+	local step = (height-111)/#rows
+	for i,row in rows do
+		local top = 54+(i-1)*step
+		UI.frame(p,22,top,width-44,1,UI.edge)
+		UI.label(p,row[source],22,top,112,step,14,UI.blue,true,"left")
+		local hint = UI.label(p,row[4],140,top,width-158,step,14,UI.ink,false,"left")
+		hint.TextWrapped=true
+	end
+	UI.button(p,"Back",width-116,height-48,94,35,function() app:command("back","pointer") end,UI.blue,UI.white)
+end
+
+function Front.results(hud,app)
+	local run = app.run
+	local w,h = hud.w,hud.h
+	UI.frame(hud.root,0,0,w,h,Color3.fromHex("051335"),0.42)
+	local width = math.min(485,w-24)
+	local p = UI.frame(hud.root,(w-width)/2,(h-366)/2,width,366,UI.navy,0.05,14)
+	UI.stroke(p,gold,0.42)
+	local name = if run.route=="park" then require(game.ReplicatedStorage.Engine.world.course.park).stations[run.line+1].name
+		else Front.names[table.find(Front.modes,run.mode)]
+	UI.label(p,string.upper(name),8,22,width-16,29,16,gold,true)
+	local value = if run.mode=="endless" then math.round(run.s.distance).." m" elseif run.mode=="flowScore" then tostring(math.round(run.s.score)) else UI.clock(run.s.runTime)
+	UI.label(p,value,0,66,width,60,55,UI.ivory,true)
+	UI.label(p,if run.mixed then "Free ride · crossed lanes" elseif run.banked then "Session best" else "Run complete",0,133,width,28,16,gold)
+	local details = {{math.round(run.s.score),"SCORE"},{math.round(run.peak*3.6).." km/h","PEAK SPEED"},{string.format("%.1f s",run.air),"AIRTIME"}}
+	for i,d in details do
+		UI.label(p,tostring(d[1]),(i-1)*width/3,193,width/3,32,21,UI.white,true)
+		UI.label(p,d[2],(i-1)*width/3,228,width/3,23,11,UI.edge,true)
+	end
+	UI.button(p,if run.mode=="park" then "Downhill courses" else "Title",16,288,width/2-24,50,
+		function() app:command("back","pointer") end,UI.paper,UI.navy)
+	UI.button(p,"Ride again",width/2+8,288,width/2-24,50,function() app:command("restart","pointer") end,UI.gold,UI.navy)
+end
+return Front

@@ -1,0 +1,49 @@
+# Studio's local RunScript task requires a Windows desktop with Studio signed in.
+# Build a private throwaway copy. Never stop or attach to any open Studio window.
+[CmdletBinding()]
+param(
+  [ValidateSet('benchmark','multiplayer','smoke')][string]$Test = 'benchmark',
+  [string]$Studio = $env:ROBLOX_STUDIO,
+  [int]$TimeoutSeconds = 235
+)
+
+$ErrorActionPreference = 'Stop'
+$project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$output = (Resolve-Path (Join-Path $project '..\artifacts\roblox')).Path
+if (!$Studio) {
+  $Studio = Get-ChildItem -Path "$env:LOCALAPPDATA\Roblox\Versions\*\RobloxStudioBeta.exe" |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if (!$Studio -or !(Test-Path -LiteralPath $Studio)) { throw 'Set ROBLOX_STUDIO to the path to RobloxStudioBeta.exe' }
+$rojo = if ($env:ROJO) { $env:ROJO } else { Join-Path $output 'tools\rojo\rojo.exe' }
+$scriptFile = (Resolve-Path (Join-Path $PSScriptRoot "$Test.luau")).Path
+$stem = "Citadel-$Test-$PID"
+$place = Join-Path $output "$stem.rbxl"
+$report = Join-Path $output "$stem.out"
+$started = (Get-Date).AddSeconds(-2)
+& $rojo build (Join-Path $project 'default.project.json') -o $place
+if ($LASTEXITCODE) { throw 'Build failed. Run npm --prefix roblox run build first.' }
+$arguments = @('--task','RunScript','--runScriptFile',('"{0}"' -f $scriptFile),
+  '--outputFile',('"{0}"' -f $report),'--localPlaceFile',('"{0}"' -f $place),'--quitAfterExecution')
+$child = Start-Process -FilePath $Studio -ArgumentList $arguments -PassThru -WindowStyle Hidden -WorkingDirectory $output
+Write-Output "Launched $Test in Studio process $($child.Id)"
+if (!$child.WaitForExit($TimeoutSeconds*1000)) {
+  $child.Kill()
+  throw "Local test timed out after $TimeoutSeconds seconds"
+}
+
+# Some Studio versions return only the execution status via --outputFile.
+# Locate this run by the unique temporary filename. Only read test-specific messages.
+$log = Get-ChildItem -Path "$env:LOCALAPPDATA\Roblox\logs" -Filter '*Studio*.log' |
+  Where-Object { $_.LastWriteTime -ge $started } |
+  Sort-Object CreationTime |
+  Where-Object { Select-String -SimpleMatch -LiteralPath $_.FullName -Pattern "$stem.rbxl" -Quiet } |
+  Select-Object -First 1
+if (!$log) { throw "Studio log missing for $stem" }
+$events = Select-String -LiteralPath $log.FullName -Pattern 'FLog::CreatorOutput\] (CitadelBench .*|\[Citadel\].*)' |
+  ForEach-Object { $_.Matches[0].Groups[1].Value }
+$events | Write-Output
+$success = $events | Where-Object { $_ -like 'CitadelBench report {*' }
+if (!$success) { throw "Studio did not return a passing $Test result" }
+Remove-Item -LiteralPath $place
+if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
