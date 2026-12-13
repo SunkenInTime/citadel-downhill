@@ -71,6 +71,8 @@ export interface Rail {
 
 export interface Deck {
   kind: 'box' | 'ramp';
+  /** Moving boards carry the tyres to the physical edge, where the bike inherits their velocity. */
+  moving?: boolean;
   x: number;
   z: number;
   rotY: number;

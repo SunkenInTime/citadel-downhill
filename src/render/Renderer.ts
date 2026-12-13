@@ -33,6 +33,8 @@ import { WALL_X, CLIFF_X, MERLON_H, WALL_THICK } from '../world/types';
 import { WindFx } from './objects/WindFx';
 import { Particles } from './objects/Particles';
 import { Ghost } from './objects/Ghost';
+import { Whitebox, Workbench } from './Whitebox';
+import type { TestSpot } from '../world/course/yard';
 import { Pipeline } from './post/Pipeline';
 import { CameraDirector } from './camera/CameraDirector';
 import type { Models } from './assets';
@@ -41,6 +43,10 @@ import type { CapeDrive } from '../sim/cape/ClothSim';
 export class GameView {
   readonly renderer: WebGPURenderer;
   readonly scene = new Scene();
+  private sandbox?: Whitebox;
+  private workbench?: Workbench;
+  private editing = false;
+  private practice = false;
   readonly director: CameraDirector;
   pipeline!: Pipeline;
   readonly dyn: SunMap;
@@ -97,8 +103,8 @@ export class GameView {
   isWebGPU = false;
   frameMs = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new WebGPURenderer({ canvas, antialias: false, reversedDepthBuffer: true, powerPreference: 'high-performance' });
+  constructor(canvas: HTMLCanvasElement, riderOnly = false) {
+    this.renderer = new WebGPURenderer({ canvas, antialias: riderOnly, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = NoToneMapping;
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.setPixelRatio(1);
@@ -125,9 +131,20 @@ export class GameView {
     };
   }
 
-  async init(course: Course, models: Models, pines: PineAssets | null = null) {
+  async init(course: Course, models: Models, pines: PineAssets | null = null, riderOnly = false) {
     await this.renderer.init();
     this.isWebGPU = !!(this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
+    this.rider = new RiderView(models.rider, this.dyn);
+    this.cape = new CapeView(this.dyn);
+    this.birds = new Birds(300);
+    this.windfx = new WindFx();
+    this.particles = new Particles();
+    this.ghost = new Ghost();
+    if (riderOnly) {
+      this.resize();
+      addEventListener('resize', () => this.resize());
+      return;
+    }
     this.scene.backgroundNode = skyBackground(positionLocal);
     this.course = course;
     this.syncWallCurve(course);
@@ -147,14 +164,8 @@ export class GameView {
     this.mountains = new Mountains(models.mountains);
     this.pineAssets = pines;
     this.pines = new PineForest(pines, this.terrainGPU);
-    this.rider = new RiderView(models.rider, this.dyn);
-    this.cape = new CapeView(this.dyn);
-    this.birds = new Birds(300);
     this.skyships = new Skyships(models.skyship);
     if (this.skyships.mesh) this.scene.add(this.skyships.mesh);
-    this.windfx = new WindFx();
-    this.particles = new Particles();
-    this.ghost = new Ghost();
     const add = (o: Object3D) => this.scene.add(o);
     [this.terrain.group, this.meadow.group, this.fortress.group, this.citadel.group, this.mountains.group, this.pines.group, this.rider.root, this.cape.mesh,
       this.birds.mesh, this.windfx.rings, this.windfx.lines, this.particles.mesh, this.ghost.group].forEach(add);
@@ -163,6 +174,33 @@ export class GameView {
     this.pipeline = new Pipeline(this.renderer, this.scene, this.director.cam);
     this.resize();
     addEventListener('resize', () => this.resize());
+  }
+
+  setPractice(course: Course, spots: TestSpot[]) {
+    this.course = course;
+    this.sandbox ??= new Whitebox(this.dyn);
+    this.sandbox.setCourse(course, spots);
+    this.sandbox.scene.add(this.rider.root, this.cape.mesh);
+    this.practice = true;
+  }
+
+  updatePractice(...args: Parameters<Whitebox['update']>) { this.sandbox?.update(...args); }
+
+  preview(...args: Parameters<Workbench['show']>) {
+    this.workbench ??= new Workbench(this.dyn);
+    this.workbench.show(...args);
+    this.editing = true;
+  }
+
+  framePreview(panel?: DOMRect) {
+    if (panel) this.workbench?.frame(panel);
+    else this.editing = false;
+  }
+
+  leavePractice(course: Course) {
+    this.practice = false;
+    this.course = course;
+    this.scene.add(this.rider.root, this.cape.mesh);
   }
 
   setCourse(course: Course) {
@@ -271,7 +309,7 @@ export class GameView {
     this.renderer.setSize(w, h, false);
     this.director.cam.aspect = w / h;
     this.director.cam.updateProjectionMatrix();
-    this.pipeline.u.aspect.value = w / h;
+    if (this.pipeline) this.pipeline.u.aspect.value = w / h;
   }
 
   /** Static Citadel shadow, rendered once (and again only if the Citadel drifts far in Endless). */
@@ -359,6 +397,17 @@ export class GameView {
     const { snap, time, dt } = p;
     const cam = this.director.cam;
     this.renderer.info.reset();
+    if (this.practice && this.sandbox) {
+      const draft = this.editing ? this.workbench : undefined;
+      const yard = draft ?? this.sandbox;
+      riderUniforms.pxAngle.value = (2 * Math.tan(cam.fov * Math.PI / 360)) / Math.max(1, innerHeight);
+      meadowUniforms.time.value = time;
+      this.dyn.fit(draft?.focus ?? this.tmpCenter.set(snap.x, snap.y, snap.z - 12), SHADOW.dynamicDepth);
+      this.dyn.render(this.renderer, yard.scene, this.casterMat, this.casterCam);
+      this.renderer.render(yard.scene, draft?.cam ?? cam);
+      this.frameMs = performance.now() - t0;
+      return;
+    }
     this.terrainGPU.sync(this.renderer);
     this.fortress.moss.setEye(cam.position);
     this.fortress.sync(this.course);

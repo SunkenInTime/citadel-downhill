@@ -1,0 +1,46 @@
+import type { Piece } from '../world/course/yard';
+
+// Plan and elevation symbols for the same pieces the rider sees on the floor.
+const paths: Record<Piece | 'map' | 'edit' | 'retry' | 'close' | 'lines' | 'cube' | 'link' | 'camera', string> = {
+  cube: 'M16 2 29 9 16 16 3 9Z M3 9v13l13 7 13-7V9M16 16v13M9 6l13 7',
+  map: 'M3 6l9-3 8 3 9-3v20l-9 3-8-3-9 3ZM12 3v20M20 6v20',
+  edit: 'M5 21 22 4l6 6-17 17-8 2ZM18 8l6 6M5 21l6 6',
+  retry: 'M4 13A12 12 0 1 1 6 23M4 4v9h9',
+  close: 'M6 6l20 20M6 26 26 6',
+  lines: 'M3 7h26M3 16h26M3 25h26M9 4v6M21 13v6M14 22v6',
+  link: 'M12 11 9 14l-4 4a6 6 0 1 0 9 9l6-7M20 21l7-7a6 6 0 0 0-9-9l-6 6M11 21l10-10',
+  camera: 'M3 9h6l3-4h8l3 4h6v17H3ZM22 17a6 6 0 1 1-12 0 6 6 0 1 1 12 0',
+  hurdle: 'M4 25v-8h24v8M8 11l8-6 8 6M16 5v8',
+  rollers: 'M1 22q5-18 10 0 5-18 10 0 5-18 10 0',
+  ramp: 'M2 24q16-2 25-19v19ZM8 19 20 12',
+  rail: 'M3 12h26v4H3zM7 16v8m18-8v8M3 24h8m10 0h8',
+  boost: 'M2 10l7 6-7 6m10-12 7 6-7 6m10-12 7 6-7 6',
+  duck: 'M4 26V5h24v21M10 16l6 6 6-6m-6-6v12',
+  spring: 'M4 27h24M8 23l16-4-16-4 16-4M10 8l6-5 6 5',
+  twin: 'M3 11h17v4H3zM12 21h17v4H12zM6 15v4m20 6v4',
+  bank: 'M2 25h28V7Q20 23 2 25ZM6 18q9-1 14-9',
+  wall: 'M2 24q10-1 17-12v12ZM25 3h5v21h-5zM22 7l-4-4',
+  sweep: 'M10 8h12v16H10zM7 12l-5 4 5 4m18-8 5 4-5 4M13 13l6 6m-6 0 6-6',
+  ice: 'M3 5c35-3-9 22 25 22M4 10c19-1-14 18 14 20M23 22l5 5-5 4',
+  bridge: 'M2 24V10h10v14M20 24V10h10v14M4 6q12-8 24 0',
+  manual: 'M11 22a4 4 0 1 1-8 0 4 4 0 1 1 8 0M29 10a4 4 0 1 1-8 0 4 4 0 1 1 8 0M7 22l18-12m-8 7-5-5M9 12h6',
+  cones: 'M4 26h24L19 6h-6ZM8 18h16M11 12h10',
+  gates: 'M3 26V5h26v21h-5V10H8v16ZM16 26V15m-4 4 4-4 4 4',
+  pipe: 'M2 6v20h28V6q-14 32-28 0Z',
+  seesaw: 'M2 19 29 6l1 4L3 23ZM15 18l-5 10h12l-5-11',
+  steps: 'M2 25h28V6h-9v6h-9v6H2Z',
+  shutter: 'M3 27V5h26v22M9 5v12m7-12v12m7-12v12M3 17h26M12 23l4 4 4-4',
+  belt: 'M6 9h20a5 5 0 0 1 0 10H6A5 5 0 0 1 6 9Zm1 5h.5M25 14h.5M4 25h21l-3-3m3 3-3 3M11 13h9',
+  collapse: 'M2 8h9v5H2zm11 3 8 3-2 5-8-3zM24 19l6 6-4 4-6-6zM6 17v10m-4-4 4 4 4-4',
+  gap: 'M2 25 11 14v11ZM21 25V14l9 11ZM8 9q8-10 16 0',
+  towers: 'M2 26V8q6-5 12 0v18q-6 4-12 0ZM2 8q6 4 12 0M19 24V6q5-5 11 0v18q-5 4-11 0ZM19 6q5 4 11 0',
+  ledge: 'M4 28 12 5h8l8 23ZM4 24h24M16 10v3m0 3v4',
+  curve: 'M9 28C9 15 29 15 20 4h-6c7 10-11 10-11 24Zm-3 0v2m15-17v5',
+  landing: 'M3 17q0-12 13-12t13 12-13 12T3 17M9 17a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 17h2',
+  drop: 'M2 8h12v16h16M23 7v11m-4-4 4 4 4-4',
+  brake: 'M3 6h26v20H3ZM11 12v8m10-8v8M16 10v12',
+  flat: 'M2 22l7-12h14l7 12ZM7 16h18M16 10v12',
+};
+export function icon(key: keyof typeof paths) {
+  return '<svg aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="' + paths[key] + '"/></svg>';
+}

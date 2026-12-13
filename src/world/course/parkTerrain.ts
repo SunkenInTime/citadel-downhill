@@ -5,14 +5,6 @@ import {
 } from '../modules';
 import { band, L, sstep } from '../stamps';
 
-/** Guide rings follow the finished surface so the same line works on any row. */
-function trail(ctx: LevelCtx, points: [number, number][], rise = 1.8) {
-  const chain = ctx.chain();
-  points.forEach(([x, z], index) => {
-    ctx.c.rings.push({ x, z, y: ctx.ground.height(x, z) + rise, r: 2, index, chain });
-  });
-}
-
 /** Cross sections in metres from the lane centre and start. Ease both ends into the meadow. */
 function channel(ctx: LevelCtx, x: number, z: number, tag: string, shape: (u: number, d: number) => number) {
   ctx.ground.add({
@@ -27,7 +19,7 @@ function channel(ctx: LevelCtx, x: number, z: number, tag: string, shape: (u: nu
 export const terrainStations: Station[] = [
   {
     name: 'Bellows',
-    hint: 'Pump each downslope. The crests get closer after each arch.',
+    hint: 'Pump each downslope. The crests get closer after each gate.',
     build(ctx, x, z) {
       const chain = ctx.chain();
       let toe = z - 34;
@@ -51,23 +43,19 @@ export const terrainStations: Station[] = [
     name: 'Skip Stones',
     hint: 'Zigzag between the little kickers or skim the centre.',
     build(ctx, x, z) {
-      const points: [number, number][] = [];
       for (let i = 0; i < 5; i++) {
         const side = i % 2 ? 1 : -1;
         const toe = z - 43 - i * 68;
-        const lip = sideHit(ctx, x + side * 7.5, toe, { halfW: 3.5, lip: 1.6, rotY: side * 0.12 });
-        points.push([lip.lipX - side * 1.6, lip.lipZ - 10]);
+        sideHit(ctx, x + side * 7.5, toe, { halfW: 3.5, lip: 1.6, rotY: side * 0.12 });
         cairnAt(ctx, x + side * 13, toe - 6);
       }
-      trail(ctx, points, 3.2);
     },
   },
   {
     name: 'The Flume',
-    hint: 'Surf the halfpipe. Climb each bank to catch its ring.',
+    hint: 'Carve up each wall. Pump as you drop back into the halfpipe.',
     build(ctx, x, z) {
       channel(ctx, x, z, 'halfpipe', (u) => 0.055 * Math.max(0, Math.abs(u) - 1) ** 2 - 2.6);
-      trail(ctx, [70, 137, 204, 271, 338].map((d, i) => [x + (i % 2 ? -7 : 7), z - d]));
     },
   },
   {
@@ -75,16 +63,15 @@ export const terrainStations: Station[] = [
     hint: 'Drift along the outer banks. Release to boost across.',
     build(ctx, x, z) {
       carveLine(ctx, z - 32, { turns: 5, turnLen: 66, amp: 5.5, bank: 23, halfW: 8, height: 4, offset: 0 });
-      trail(ctx, [65, 131, 197, 263, 329].map((d, i) => [x + (i % 2 ? -5 : 5), z - d]));
     },
   },
   {
     name: 'Wishbone',
-    hint: 'Angle off either hip. Cut back through the middle arch.',
+    hint: 'Angle off either hip. Cut back through the middle gate.',
     build(ctx, x, z) {
       ctx.ground.add(L.bed(() => x, z - 32, z - 375, 8, 15, ctx.spine.y, x, x));
       for (const [i, d] of [42, 213].entries()) {
-        const hip = hipJump(ctx, z - d, {
+        hipJump(ctx, z - d, {
           lip: 2.5, ramp: 13, band: i ? [23, 30] : [18, 24], halfW: 5, maxDrop: 2, hip: 22, landAngle: 22,
         });
         // Keep a flat crown at the seam of the two faces. Otherwise the tyre normal
@@ -94,11 +81,6 @@ export const terrainStations: Station[] = [
           const u = px - x;
           return face(x + u * sstep(1.5, 5, Math.abs(u)), pz, h);
         };
-        for (const lane of hip.lanes) {
-          const run = i ? 21 : 17;
-          const y = lane.lipY + 1.2;
-          ctx.c.rings.push({ x: x + run * lane.gx, z: lane.lipZ + run * lane.gz, y, r: 2.5, index: 0, chain: ctx.chain() });
-        }
       }
       seatGate(ctx, x, z - 171, 0, ctx.chain(), { scale: 0.72 });
     },
@@ -135,7 +117,6 @@ export const terrainStations: Station[] = [
         const low = 1.3 * band(u + a, 1.4, 5);
         return Math.max(high, low) - 1.4;
       });
-      trail(ctx, [72, 136, 200, 264, 328].map(d => [x + axis(d), z - d]));
     },
   },
   {
@@ -150,7 +131,6 @@ export const terrainStations: Station[] = [
       for (const d of [146, 267]) {
         ctx.c.gaps.push({ name: d === 146 ? 'First notch' : 'Last notch', x, halfW: 3, zTop: z - d + 4, zBot: z - d - 4, points: 300 });
       }
-      trail(ctx, [75, 125, 193, 244, 325].map(d => [x, z - d]));
     },
   },
   {

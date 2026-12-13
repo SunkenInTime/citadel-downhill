@@ -1,15 +1,15 @@
 import { mulberry32 } from '../../core/rng';
 import { Course } from '../Course';
 import { Heightfield } from '../Heightfield';
-import { escarpment, fortressWall, type LevelCtx } from '../modules';
+import { fortressWall, type LevelCtx } from '../modules';
 import { paintMap } from '../paint';
 import { TerrainComposer, TerrainProfile, TrackSpine, type TrackRecipe } from '../spline';
 import { band } from '../stamps';
-import { bakeSunCeiling } from '../sunCeiling';
 import { DESCENT_RECIPE } from './descent';
 import { terrainStations } from './parkTerrain';
 import { stoneStations } from './parkStone';
 import { itemStations } from './parkItems';
+import { seatSurfaces } from './surfaces';
 
 export interface Station {
   name: string;
@@ -57,15 +57,16 @@ export function buildPark() {
   });
   ctx.wallClear = [[-1490, -1940]];
   fortressWall(ctx, { turretEvery: 6 });
-  escarpment(ctx, 120, -3700);
   ground.rasterise(0, hf.nz);
   c.placeHeight = null;
+  // The longer practice runs use the same contact rules as the grid.
+  c.gates.length = c.rings.length = 0;
+  seatSurfaces(c);
   c.reindex();
   paintMap(c, 0, hf.nz, {
     lineX: c.lineX, meanGrade: 0.085,
     // A paired stone stripe across each run-out marks the timing line.
     stone: (x, z) => x >= -163 && x < 30 && z >= -2950 && z < 0 && Math.abs(((-z) % 500) - (20 + runLength)) === 2 ? 1 : 0,
   });
-  bakeSunCeiling(c, c.casters, 0, hf.nz);
   return c;
 }
