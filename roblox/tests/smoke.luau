@@ -127,6 +127,13 @@ local function trial()
 		end
 		print("CitadelBench loaded",course.course,app.hud.gui:GetAttribute("LoadSeconds"))
 	end
+	local function resultText()
+		local lines={}
+		for _,label in app.hud.root:GetDescendants() do
+			if label:IsA("TextLabel") then table.insert(lines,label.Text) end
+		end
+		return table.concat(lines,"\n")
+	end
 	local function move(seconds)
 		local began=r.s.z
 		waitFor("riding",function()
@@ -238,9 +245,32 @@ local function trial()
 			controls.source="key"
 		end
 		move(if mode=="endless" then 12 else 3)
-		if mode=="endless" then
+		if mode=="flowScore" then
+			-- Carry a score through the real finish gate. The long test rides
+			-- this whole valley in Time Attack and verifies the medal.
+			local c,start,gate=r.course,r.course.start
+			for _,g in c.gates do if g.finish then gate=g end end
+			c.start={x=gate.x,z=gate.z+25,heading=0}
+			r:reset()
+			c.start=start
+			r.s.speed,r.s.vz,r.s.score=23,-23,427
+			controls.held.up=true
+			ready("results")
+			controls:reset()
+			local result=resultText()
+			assert(r.banked and r.best.flowScore>=427 and not r.pb and not r.result.medal)
+			assert(result:find("score "..r.best.flowScore.." · best "..r.best.flowScore,1,true) and not result:find("medal"))
+			app:command("confirm","key")
+			ready("ride")
+			assert(r.mode=="flowScore" and not r.result and r.s.z>-50 and r.best.flowScore>=427)
+		elseif mode=="endless" then
 			assert(r.generator and not r.streamFailure)
 			report.endless=-r.s.z
+			r.s.flow,r.s.stillness,r.s.speed,r.s.vx,r.s.vz=0,3.1,0,0,0
+			ready("results")
+			assert(resultText():find("best "..math.round(r.result.distance).." m",1,true))
+			app:command("heavy","pad","ButtonB")
+			ready("title")
 		end
 	end
 	app.state="boot"

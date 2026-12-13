@@ -32,7 +32,7 @@ local function descent(hud,app)
 	local lastOpen = -math.huge
 	return function()
 		local s = run.s
-		local key = run:prompt()
+		local key = if run.result then nil else run:prompt()
 		prompt.Visible = key~=nil and not touch and s.mode~="grind" and s.mode~="wall" and not s.manual
 		if prompt.Visible then
 			local pad = hud.source=="pad"
@@ -45,18 +45,18 @@ local function descent(hud,app)
 		clock.Text = if run.mode=="endless" then math.round(s.distance).." m" else UI.clock(s.runTime)
 		if not touch then split.Position=UDim2.fromOffset(52+clock.TextBounds.X,y) end
 		meter.Size = UDim2.fromScale(math.clamp(s.flow/100,0,1),1)
-		score.Text = if run.mode=="flowScore" then math.round(s.score).."  pts" else ""
+		score.Text = if run.mode=="flowScore" then math.round(if run.result then run.result.score else s.score).."  pts" else ""
 		if s.line.open then
 			lastOpen = s.runTime
 			line.Text = tostring(math.round(s.line.total))
 			multiplier.Text = string.format("L I N E  ×%.1f",s.line.mult)
 		end
 		local age = s.runTime-lastOpen
-		line.Visible = age>=0 and age<1.5
+		line.Visible = run.result==nil and age>=0 and age<1.5
 		multiplier.Visible = line.Visible
 		line.TextTransparency=math.clamp((age-1.1)/0.4,0,1)
 		multiplier.TextTransparency=math.max(line.TextTransparency,0.15)
-		local ghost = run.pb
+		local ghost = if run.result then nil else run.ghost
 		local frame = ghost and ghost[math.floor(s.runTime*30)+1]
 		local mark=app.feedback.split
 		if mark and s.runTime-mark<2 then

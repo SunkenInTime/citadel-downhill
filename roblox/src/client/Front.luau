@@ -140,25 +140,74 @@ function Front.guide(hud,app)
 	UI.button(p,"Back",width-114,height-55,94,44,function() app:command("back","pointer") end,UI.blue,UI.white)
 end
 
+local function valleyResults(hud,app)
+	local run = app.run
+	local result,best = run.result,run.best
+	local endless = run.mode=="endless"
+	local w,h = hud.w,hud.h
+	-- Keep the gatehouse shot visible beneath the same left-aligned type
+	-- as the web results. The light at the end of the arch varies with yaw.
+	local fade = UI.frame(hud.root,0,h-math.min(h,370),w,math.min(h,370),UI.navy,0.12)
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation,gradient.Transparency,gradient.Parent = 90,NumberSequence.new(1,0),fade
+	local x = math.min(42,math.floor(w*0.06))
+	local y = h-(if h>480 then 84 else 65)
+	local touch,pad = hud.source=="touch",hud.source=="pad"
+	local function action(left,label,command,key,width)
+		local function activate() app:command(command,"pointer") end
+		if touch then
+			UI.button(hud.root,label,left,y,width,48,activate,UI.ivory,UI.navy,16)
+			return
+		end
+		local button=UI.button(hud.root,"",left,y,width,46,activate)
+		local span=if key=="ENTER" then 51 else 23
+		local cap=UI.frame(button,0,13,span,20,UI.navy,0.67,3)
+		UI.stroke(cap,UI.ivory,0.32)
+		UI.softText(UI.label(cap,key,0,0,span,20,11,UI.ivory,true))
+		local text=UI.softText(UI.label(button,label,span+8,0,width-span-8,46,14,UI.white,true,"left"))
+		button.MouseEnter:Connect(function() text.TextColor3=gold end)
+		button.MouseLeave:Connect(function() text.TextColor3=UI.white end)
+	end
+	local primary=if pad then 119 else 148
+	action(x,"Ride again","restart",if pad then "A" else "ENTER",primary)
+	action(x+primary+14,"Modes","back",if pad then "B" else "P",108)
+	y-=5
+	local function row(label,ink)
+		y-=24
+		UI.softText(UI.label(hud.root,label,x,y,w-2*x,24,18,ink or UI.white,false,"left"))
+	end
+	if endless then
+		row("best "..math.round(result.best).." m")
+		row(math.round(result.distance).." m · score "..math.round(result.score))
+	else
+		local lilac=Color3.fromHex("cdc6fa")
+		if run.banked then row("session best",lilac) end
+		if result.medal then row(string.lower(result.medal).." medal",lilac) end
+		row("score "..math.round(result.score)..(if best.flowScore then " · best "..math.round(best.flowScore) else ""))
+		row("time "..UI.clock(result.time)..(if best.timeAttack then " · best "..UI.clock(best.timeAttack) else ""))
+	end
+	local title=if endless then "T H E   W I N D   D I E D" elseif run.mode=="flowScore" then "F L O W   S C O R E" else "G A T E H O U S E"
+	UI.softText(UI.label(hud.root,title,x,y-43,w-2*x,34,if w<475 then 23 else 27,UI.white,false,"left"))
+end
+
 function Front.results(hud,app)
 	local run = app.run
+	if run.route~="park" then return valleyResults(hud,app) end
 	local w,h = hud.w,hud.h
 	UI.frame(hud.root,0,0,w,h,Color3.fromHex("051335"),0.42)
 	local width = math.min(485,w-24)
 	local p = UI.frame(hud.root,(w-width)/2,(h-366)/2,width,366,UI.navy,0.05,14)
 	UI.stroke(p,gold,0.42)
-	local name = if run.route=="park" then require(game.ReplicatedStorage.Engine.world.course.park).stations[run.line+1].name
-		else Front.names[table.find(Front.modes,run.mode)]
+	local name = require(game.ReplicatedStorage.Engine.world.course.park).stations[run.line+1].name
 	UI.label(p,string.upper(name),8,22,width-16,29,16,gold,true)
-	local value = if run.mode=="endless" then math.round(run.s.distance).." m" elseif run.mode=="flowScore" then tostring(math.round(run.s.score)) else UI.clock(run.s.runTime)
-	UI.label(p,value,0,66,width,60,55,UI.ivory,true)
+	UI.label(p,UI.clock(run.result.time),0,66,width,60,55,UI.ivory,true)
 	UI.label(p,if run.mixed then "Free ride · crossed lanes" elseif run.banked then "Session best" else "Run complete",0,133,width,28,16,gold)
 	local details = {{math.round(run.s.score),"SCORE"},{math.round(run.peak*3.6).." km/h","PEAK SPEED"},{string.format("%.1f s",run.air),"AIRTIME"}}
 	for i,d in details do
 		UI.label(p,tostring(d[1]),(i-1)*width/3,193,width/3,32,21,UI.white,true)
 		UI.label(p,d[2],(i-1)*width/3,228,width/3,23,11,UI.edge,true)
 	end
-	UI.button(p,if run.mode=="park" then "Downhill courses" else "Title",16,288,width/2-24,50,
+	UI.button(p,"Downhill courses",16,288,width/2-24,50,
 		function() app:command("back","pointer") end,UI.paper,UI.navy)
 	UI.button(p,"Ride again",width/2+8,288,width/2-24,50,function() app:command("restart","pointer") end,UI.gold,UI.navy)
 end

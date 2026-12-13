@@ -91,6 +91,7 @@ local function trial()
 	local wallStart=os.clock()
 	local minLead,mark,lastZ,stall=math.huge,0,0,0
 	local run=app.run
+	local crossing
 	local function riding()
 		if not longRide then return run.s.runTime<16 and elapsed<30 end
 		if endless and run.s.z<=-2175 then return false end
@@ -107,7 +108,12 @@ local function trial()
 			local aim=if s.z < -2540 then -12 else -95+5*math.sin(s.z/169)
 			local desired=math.clamp((aim-s.x)*0.3,-11,11)
 			app.controls.stick=Vector2.new(math.clamp((desired-s.vx)*0.12,-0.9,0.9),0)
-			if endless then minLead=math.min(minLead,run.generator.rowGen-run.course.hf:zToRow(s.z)) end
+			if endless then
+				minLead=math.min(minLead,run.generator.rowGen-run.course.hf:zToRow(s.z))
+			elseif s.finished and not crossing then
+				crossing={time=s.runTime,score=run.result.score,z=s.z,trace=#run.trace,clock=run.clock,medal=run.result.medal}
+				print("CitadelBench crossed",crossing.time,crossing.medal)
+			end
 			if s.z<mark then
 				print("CitadelBench range",math.round(s.x),math.round(s.z),math.round(s.speed),run.course.hf.rowLo)
 				mark-=500
@@ -143,6 +149,14 @@ local function trial()
 	elseif longRide then
 		assert(state=="results" and run.s.finished and z<=-3205,"Rider did not finish the descent")
 		assert(run.banked and run.pb and #run.pb>0,"Finished without a session best and ghost")
+		assert(crossing and crossing.time==time and crossing.score==run.result.score and crossing.trace==#run.pb,
+			"Coasting changed the time, score or recorded ghost")
+		assert(math.abs(run.clock-crossing.clock-2.6)<0.11 and z<crossing.z-5,"Missing gatehouse camera follow")
+		local medal
+		for _,label in app.hud.root:GetDescendants() do
+			if label:IsA("TextLabel") and label.Text:match(" medal$") then medal=label.Text end
+		end
+		assert(crossing.medal=="Citadel" and medal=="citadel medal","Missing Citadel medal for the reference ride")
 	else
 		assert(z < -300,"Rider did not reach the first gate")
 	end
@@ -151,7 +165,7 @@ local function trial()
 	for k,v in sums do sums[k]=math.round(100000*v/n)/100 end
 	return game:GetService("HttpService"):JSONEncode({
 		trial=trialName,load=load,start=start,z=z,state=state,distance=distance,time=time,wall=wall,
-		frames=n,slow=slow,fps=n/elapsed,oldest=oldest,minLead=if endless then minLead else nil,
+		crossing=crossing,frames=n,slow=slow,fps=n/elapsed,oldest=oldest,minLead=if endless then minLead else nil,
 		p50ms=frames[math.ceil(n*0.5)]*1000,p95ms=frames[math.ceil(n*0.95)]*1000,meanMS=sums,
 		p99ms=frames[math.ceil(n*0.99)]*1000,maxMS=frames[n]*1000,
 		peakQueue=backlog,endQueue=endQueue,noValleyFrames=empty,joinedVertices=joins,maxGap=gap,

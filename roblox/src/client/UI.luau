@@ -179,7 +179,8 @@ function UI.panel(parent,x,y,w,h)
 end
 
 function UI.clock(t)
-	return string.format("%d:%05.2f",math.floor(t/60),t%60)
+	local centis = math.round(t*100)
+	return string.format("%d:%02d.%02d",math.floor(centis/6000),math.floor(centis/100)%60,centis%100)
 end
 
 return UI

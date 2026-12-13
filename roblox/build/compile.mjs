@@ -11,7 +11,7 @@ export const root = path.resolve(here, '../..');
 export const output = path.join(root, 'artifacts/roblox');
 const src = path.join(root, 'src');
 const inputs = [
-  'audio/AudioEngine', 'core/events', 'sim/step', 'sim/RiderState', 'sim/parkItems', 'sim/cape/ClothSim', 'sim/testRide',
+  'app/save', 'audio/AudioEngine', 'core/events', 'sim/step', 'sim/RiderState', 'sim/parkItems', 'sim/cape/ClothSim', 'sim/testRide',
   'world/course/descent', 'world/course/yard', 'world/course/park', 'world/course/endless',
   'ui/PracticeCoach', 'render/camera/CameraDirector', 'render/Whitebox', 'render/objects/Birds', 'render/objects/Particles',
   'config/controls', 'config/giLook', 'world/geology',
@@ -54,6 +54,10 @@ function section(source, start, end) {
 
 function adapt(file, s) {
   switch (file) {
+    case 'app/save.ts':
+      // Share the medal thresholds. Studio keeps bests in the ride
+      // session and has no browser localStorage.
+      return change(s, /^[\s\S]*?(?=export const DEV_BEST =)/, '');
     case 'audio/AudioEngine.ts':
       return fs.readFileSync(path.join(here,'Mix.ts'),'utf8')
         .replace('// SOURCE CONSTANTS', section(s,'export interface AudioParams','export class AudioEngine'))

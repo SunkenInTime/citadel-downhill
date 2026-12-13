@@ -8,6 +8,7 @@ local step = require(E.sim.step)
 local state = require(E.sim.RiderState)
 local items = require(E.sim.parkItems)
 local flow = require(E.sim.flow)
+local awards = require(E.app.save)
 local lens = require(E.render.camera.CameraDirector)
 local tuning = require(E.config.tuning)
 local city = require(E.config.look).CITADEL_PLACEMENT.pos
@@ -16,6 +17,7 @@ local runs = require(E.world.course.park)
 local endless = require(E.world.course.endless)
 local runtime = require(E.Compat)
 local dt = 1 / 120
+local gatehouseTicks = math.round(2.6 / dt)
 local Run = {}
 Run.__index = Run
 
@@ -135,6 +137,7 @@ function Run:reset()
 	clearLoad(self)
 	self.usedPedal, self.usedPump, self.mixed = false, false, false
 	self.snap, self.done, self.banked = true, false, false
+	self.result, self.coast = nil, 0
 	self.director = new(lens.CameraDirector, 1.77)
 	if mode == "title" or (self.first and (mode == "timeAttack" or mode == "flowScore")) then
 		self.director:startOpening(c, s, if mode == "title" then "title" else "opening")
@@ -152,6 +155,7 @@ function Run:reset()
 end
 
 function Run:rewind()
+	if self.result then return end
 	local s, c, gate = self.s, self.course
 	for _, g in c.gates do
 		if g.z > s.z and (not gate or g.z < gate.z) then gate = g end
@@ -188,7 +192,7 @@ end
 
 function Run:ghostPose()
 	local g = self.ghost
-	if not g then return end
+	if not g or self.result then return end
 	local time = self.s.runTime * 30
 	local i = 1 + math.floor(time)
 	if not g[i + 1] then return end
@@ -199,7 +203,7 @@ function Run:ghostPose()
 end
 
 function Run:finish()
-	if self.done then return end
+	if self.result then return end
 	local s = self.s
 	if self.route == "park" then flow:bankLine(s, self.ev) end
 	local key = if self.route == "park" then self.line else self.mode
@@ -210,8 +214,17 @@ function Run:finish()
 		self.best[key], self.banked = value, true
 		if self.route == "descent" and fast then self.pb = self.trace end
 	end
-	self.previousBest = old
-	self.done = true
+	-- Freeze the score, clock and replay at the crossing. The original
+	-- director has another 2.6 seconds to swing low under the arch.
+	self.result = {
+		time = s.runTime,
+		score = s.score,
+		distance = s.distance,
+		best = self.best[key],
+		medal = if self.mode == "timeAttack" then awards:medalFor(s.runTime) else nil,
+	}
+	self.coast = if self.route == "descent" then gatehouseTicks else 0
+	self.done = self.coast == 0
 end
 
 local function stream(run, c)
@@ -255,6 +268,9 @@ function Run:advance(elapsed, controls)
 	while self.acc >= dt do
 		local i = self.input
 		controls:sample(i)
+		if self.coast > 0 then
+			i.steer, i.heavy, i.lightPressed = 0, 0, false
+		end
 		if self.waiting then
 			local backing = i.down > 0.3 and i.up <= 0.08
 			if i.up <= 0.08 and not backing then
@@ -288,12 +304,20 @@ function Run:advance(elapsed, controls)
 		-- tumble time to all three render paths, including best runs.
 		self.current.bobTarget = if s.mode == "ground" then math.clamp(-0.003 * self.vAccel, -0.07, 0.05) else 0
 		self.current.bailTime = if s.mode == "bail" then s.bailT else 0
+		self.acc -= dt
+		if self.coast > 0 then
+			self.coast -= 1
+			if self.coast == 0 then
+				self.done = true
+				break
+			end
+			continue
+		end
 		self:record()
 		self.peak = math.max(self.peak, s.speed)
 		if s.mode == "air" then
 			self.air += dt
 		end
-		self.acc -= dt
 		if self.route == "yard" and (s.z < yard.yardEnd or s.z > 60) then
 			self:reset()
 			self.feedback(nil, "End of the grid · back at your start")
@@ -305,7 +329,7 @@ function Run:advance(elapsed, controls)
 			or (mode == "endless" and s.stillness > 3 and s.speed < 0.5)
 		then
 			self:finish()
-			break
+			if self.done then break end
 		end
 	end
 	if mode == "endless" then
