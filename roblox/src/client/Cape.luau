@@ -32,7 +32,7 @@ local function fabric()
 			local k = (i * n + j) * 4
 			local cord = if (i + j) % 4 < 2 then 3 else -2
 			local warm = math.floor(7 * v + math.noise(j * 0.25, i * 0.25) * 5 + cord)
-			buffer.writeu32(pixels, k, if gold then 0xff96e5ff else 0xff2630ee + warm * 257)
+			buffer.writeu32(pixels, k, if gold then 0xff96e5ff else 0xff283df1 + math.clamp(warm,-12,14) * 257)
 		end
 	end
 	image:WritePixelsBuffer(Vector2.zero, image.Size, pixels)
@@ -58,10 +58,40 @@ local function dorsalFields()
 	return fields
 end
 
-local shadeLUT = table.create(256)
-for idx = 0, 255 do
-	local intensity = 0.73 + 0.27 * (idx / 255)
-	shadeLUT[idx] = Color3.new(intensity, intensity ^ 1.7, intensity ^ 1.4)
+-- MeshPart.Color has no effect on this textured cloth. Paint the smooth
+-- transition into the wall shadow, including its embroidery, in the vertex
+-- colours. The signed light term keeps the glowing back of a fold distinct
+-- from its directly lit face (CapeView's wrapped lobe and transmittance).
+local look = require(E.config.look)
+local dye=look.CAPE
+local sun=Vector3.new(unpack(look.SUN_DIR))
+local function smooth(a,b,x)
+	local t=math.clamp((x-a)/(b-a),0,1)
+	return t*t*(3-2*t)
+end
+local function color(hex)
+	return Color3.fromRGB(bit32.rshift(hex,16),bit32.extract(hex,8,8),bit32.band(hex,255))
+end
+local shadeLUT={}
+do
+	local deep,fold,mid=color(dye.foldDeep),color(dye.fold),color(dye.mid)
+	local lit,glow,hem=color(dye.lit),color(dye.trans),color(dye.hem)
+	for band=0,16 do
+		local occluded=band/16
+		local vis=1-occluded
+		for i=0,127 do
+			local dot=i/63.5-1
+			local d=math.clamp((dot+0.22)/1.22,0,1)^1.5*vis
+			local shadow=deep:Lerp(fold,0.53+0.47*smooth(0,0.14,d))
+			local c=shadow:Lerp(mid,smooth(0.16,0.5,d)):Lerp(lit,smooth(0.5,0.8,d))
+			c=c:Lerp(hem,0.4*smooth(0.8,1,d)):Lerp(glow,smooth(0.12,0.72,-dot)*vis*dye.transGain)
+			c=c:Lerp(deep,occluded*(1-dye.laneDim))
+			-- The gold selvedge shares this multiplier, so constrain the
+			-- green loss to keep the stitch from turning red in shade.
+			shadeLUT[128*band+i]=Color3.new(math.min(1,c.R*1.08),
+				math.min(1,0.54+c.G*1.68),math.min(1,0.46+c.B*2.26))
+		end
+	end
 end
 
 local offsets = {}
@@ -76,12 +106,11 @@ local headCapOff = offsets.Head + Vector3.new(0, 0.135, -0.026)
 local bikeCapA = Vector3.new(0, 0.95, 0.2)
 local bikeCapB = Vector3.new(0, 0.95, 0.54)
 local upVec = Vector3.yAxis
-local sun = Vector3.new(-0.57, 0.74, 0.35)
 local breezeX, breezeY, breezeZ = wind.breeze[1], wind.breeze[2], wind.breeze[3]
 local breezeSpX, breezeSpY, breezeSpZ = wind.breezePerSpeed[1], wind.breezePerSpeed[2], wind.breezePerSpeed[3]
 local skinHalf = wind.skin * 0.5
 
-function Cape.new(parent, simple, color)
+function Cape.new(parent, simple)
 	local cloth = if simple then nil else CapeCloth.new()
 	local cols, rows = if cloth then cloth.cols else 7, if cloth then cloth.rows else 10
 	local total = cols * rows
@@ -103,7 +132,6 @@ function Cape.new(parent, simple, color)
 	end
 	local part, packed = Mesh.animated(m, "Damask")
 	part.TextureContent = fabric()
-	if color then part.Color = color end
 	part.Parent = parent
 
 	local stitchOff = table.create(cols)
@@ -264,6 +292,8 @@ function Cape:update(s, root, rig, dt, reset)
 	end
 	local m = self.mesh
 	local verts, colors, lastShade = self.verts, self.colors, self.lastShade
+	local lightBand=128*math.clamp(math.round((self.lane or 0)*16),0,16)
+	local toEye=workspace.CurrentCamera.CFrame.Position-(world+ac)
 	for r = 0, rows - 1 do
 		local base = r * cols
 		local hasUp = r > 0
@@ -276,9 +306,9 @@ function Cape:update(s, root, rig, dt, reset)
 			local b = (if hasDn then points[i + cols] else p) - (if hasUp then points[i - cols] else p)
 			local n = vector.cross(b, a)
 			local mag = vector.magnitude(n)
-			local nd = math.abs(vector.dot(n, sun)) / (if mag > 0.0001 then mag else 0.0001)
-			local idx = math.floor(nd * 255 + 0.5)
-			if idx > 255 then idx = 255 end
+			local side=if vector.dot(n,toEye)<0 then -1 else 1
+			local nd=side*vector.dot(n,sun)/math.max(0.0001,mag)
+			local idx=lightBand+math.clamp(math.floor(64+nd*63.5),0,127)
 			if idx ~= lastShade[i] then
 				lastShade[i] = idx
 				m:SetColor(colors[i], shadeLUT[idx])

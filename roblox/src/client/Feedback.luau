@@ -20,7 +20,7 @@ local labels = {
 }
 
 function Feedback.new(gameRun)
-	local self = setmetatable({run=gameRun},Feedback)
+	local self = setmetatable({run=gameRun,landings=0},Feedback)
 	gameRun.onNotice = function(text,bad) self:show(text,bad) end
 	gameRun.onEvent = function(e,s) self:event(e,s) end
 	gameRun.onReset = function() self:reset() end
@@ -32,6 +32,7 @@ end
 function Feedback:reset()
 	self.readout,self.message,self.trick,self.deadline = "","","",0
 	self.braking,self.braked,self.last,self.trickTime = nil,nil,nil,nil
+	self.zone,self.split,self.airMax=nil,nil,0
 end
 
 function Feedback:show(text,bad)
@@ -55,6 +56,8 @@ function Feedback:event(e,s)
 	local kind = e.type
 	if self.onEffect then self.onEffect(e,s) end
 	if kind=="land" then
+		if self.airMax>0.45 then self.landings+=1 end
+		self.airMax=0
 		-- As in the downhill HUD, let short clean hops pass quietly. In the
 		-- sandbox the distance and the result are part of the experiment.
 		if self.run.mode~="park" and self.trickTime~=s.t and e.grade~="butter" and e.grade~="sketchy"
@@ -84,18 +87,20 @@ function Feedback:event(e,s)
 		local name = if kind=="railSnap" then "Rail snap" elseif kind=="carveSnap" then "Carve" else "Slide boost"
 		self:show(string.format("%s  +%.1f m/s",name,e.gain))
 	elseif kind=="bail" then
+		self.airMax=0
 		self:show(reasons[s.bailReason] or "Hit "..s.bailReason,true)
 	elseif labels[kind] and self.trickTime~=s.t then self:show(labels[kind])
 	elseif self.run.mode~="park" then
 		if kind=="gate" or kind=="ring" then self:show((if kind=="ring" then "Ring" else "Gate").." ×"..e.chain)
 		elseif kind=="lineBank" then self:show(string.format("Banked  +%d",math.round(e.score)))
 		elseif kind=="callout" then self:show(e.text..(if e.value then "  +"..e.value else ""))
-		elseif kind=="zone" then self:show(e.name)
+		elseif kind=="zone" and e.index>0 then self.zone,self.split=string.lower(e.name),e.split
 		elseif kind=="pop" and e.crest=="perfect" then self:show("Perfect pop") end
 	end
 end
 
 function Feedback:tick(s)
+	if s.mode=="air" then self.airMax=math.max(self.airMax,s.airT) end
 	local run = self.run
 	if run.route~="yard" then return end
 	if self.braked and s.z>self.braked.z+5 then self.braked=nil end

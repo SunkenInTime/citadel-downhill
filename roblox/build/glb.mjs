@@ -116,7 +116,7 @@ export function shadowMap(primitives, sun, size) {
           depth[j * size + i] = Math.max(depth[j * size + i], z + l * (c - z) + r * (h - z));
       }
   }
-  return (position, index, kernel) => {
+  const sample = (position, index, kernel) => {
     const [x, y, z] = project(position, index);
     if (!kernel) return depth[Math.round(y) * size + Math.round(x)] < z + 1.8 / k;
     let lit = 0;
@@ -127,4 +127,6 @@ export function shadowMap(primitives, sun, size) {
     }
     return lit / 7;
   };
+  sample.texel=1/k;
+  return sample;
 }

@@ -1,6 +1,6 @@
 // Extract the handmade ledge shapes, waterfall paths, needles and seeded
 // forest sites from the existing object builders. No browser is needed.
-import { Color, TextureLoader, Texture } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Color, TextureLoader, Texture } from 'three/webgpu';
 import { createCanvas } from '@napi-rs/canvas';
 import { pack, web } from './data.mjs';
 
@@ -54,7 +54,7 @@ export async function scenery(look,emit) {
   const loadTexture=TextureLoader.prototype.load;
   TextureLoader.prototype.load=()=>new Texture();
   try {
-    await web(async load=>{
+    return await web(async load=>{
       await masonry(load,emit);
       const {HangingValley}=await load('render/objects/HangingValley');
       const {scatter}=await load('render/objects/PineForest');
@@ -82,10 +82,22 @@ export async function scenery(look,emit) {
         }
       }
       console.log('Tree line',line.treeCount,'spruces,',far.length/5,'copses');
+      // Share the renderer's flood fill, vertex weld and per-block smoothing.
+      const {normalise}=await load('render/objects/Fortress');
+      return p => {
+        const g=new BufferGeometry();
+        g.setAttribute('position',new BufferAttribute(p.position,3));
+        g.setAttribute('normal',new BufferAttribute(p.normals,3));
+        g.setAttribute('color',new BufferAttribute(p.colors,4));
+        g.setIndex(new BufferAttribute(p.indices,1));
+        normalise(g,p.material==='Fortress_TrimLight' ? 1 : 0,true);
+        p.normals=g.attributes.normal.array;
+        p.blocks=g.attributes.blockId.array;
+      };
     },[{
       name:'citadel-scenery', enforce:'pre',
       transform(source,id) {
-        if (id.endsWith('/objects/Fortress.ts')) return source+'\nexport {parapetPrims,cairnPrims};\n';
+        if (id.endsWith('/objects/Fortress.ts')) return source+'\nexport {parapetPrims,cairnPrims,normalise};\n';
         if (id.endsWith('/objects/RampartSignals.ts')) return source+'\nexport {beacon};\n';
         if (id.endsWith('/objects/GateStandards.ts')) return source
           .replace('function damask()', 'export function damask(createCanvas)')

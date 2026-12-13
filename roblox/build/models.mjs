@@ -12,9 +12,9 @@ const sources = {
   city: ['citadel', 1],
   rider: ['rider_bike', 0.32],
   gate: ['gate_arch', 0.49], aqueduct: ['aqueduct_arch', 0.46], ramp: ['bastion_ramp', 0.4],
-  wall: ['fortress_wall_bay', 0.35], wallB: ['fortress_wall_bay_b', 0.33], wallC: ['fortress_wall_bay_c', 0.38],
-  turretL: ['fortress_turret_large', 0.34], turretLB: ['fortress_turret_large_b', 0.31],
-  turretS: ['fortress_turret_small', 0.35],
+  wall: ['fortress_wall_bay', 0.52], wallB: ['fortress_wall_bay_b', 0.52], wallC: ['fortress_wall_bay_c', 0.52],
+  turretL: ['fortress_turret_large', 0.51], turretLB: ['fortress_turret_large_b', 0.48],
+  turretS: ['fortress_turret_small', 0.49],
   cliff: ['cliff_slab', 0.2], cliffA: ['cliff_monolith_a', 0.35], cliffB: ['cliff_monolith_b', 0.35],
   cliffButtress: ['cliff_buttress', 0.33], ship: ['skyship', 0.3], alpine: ['alpine_range', 0.25],
   pines: ['pine_ridge_trees', 0.25],
@@ -93,11 +93,11 @@ function encode(id, faces, box, size, rigged, texture) {
 
 function createAsset(name, primitives, ratio, look, bones, texture, outputName=name) {
   const yaw = name === 'city' ? look.CITADEL_PLACEMENT.rotY :
-    name === 'gateSun' ? 0.46 : name === 'gateShade' ? -0.42 : 0;
+    name === 'gateSun' ? 0.46 : name === 'gateShade' ? -0.42 : name === 'gateBright' ? 0.11 : 0;
   const [x, y, z] = look.SUN_DIR, s = Math.sin(yaw), c = Math.cos(yaw);
   const sun = [x * c - z * s, y, z * c + x * s];
   const city = name === 'city';
-  const shade = shader(name, look, sun, city || name.startsWith('gate') || ['aqueduct', 'ramp', 'turretL', 'turretLB', 'turretS'].includes(name)
+  const shade = shader(name, look, sun, city || /^(gate|wall)/.test(name) || ['aqueduct', 'ramp', 'turretL', 'turretLB', 'turretS'].includes(name)
     ? shadowMap(primitives, sun, city ? 4096 : 768) : null);
   const faces = [];
   for (const p of primitives) {
@@ -196,9 +196,15 @@ export async function models() {
     ...await load('config/look'), ...await load('config/horizonLook'), ...await load('config/fortressLook'),
   }));
   const manifest = { meshes: {} };
+  const blocks = await scenery(look, (name, geometry) => {
+    manifest.meshes[name] = createAsset(name,[geometry],1,look);
+  });
   for (const [name, [file, ratio]] of Object.entries(sources)) {
     const { primitives, nodes } = await readGLB(file);
     if (name === 'city') primitives.push(...meridian());
+    if (/^(wall|turret)/.test(name)) {
+      for (const p of primitives) if (p.material !== 'Fortress_Moss') blocks(p);
+    }
     if (name === 'rider') {
       manifest.nodes = nodes;
       manifest.bones = Object.keys(nodes);
@@ -207,7 +213,7 @@ export async function models() {
     if (name === 'gate') {
       // The first two gates turn in opposite directions on the same slope.
       // Keep their broad sunlit face and their blue returns as separate bakes.
-      for (const id of ['gate', 'gateSun', 'gateShade'])
+      for (const id of ['gate', 'gateSun', 'gateShade', 'gateBright'])
         manifest.meshes[id] = createAsset(id, primitives, ratio, look);
     } else if (name === 'ship') {
       // Only the blue canvas takes dye. Preserve the hull, rigging and trim.
@@ -229,6 +235,8 @@ export async function models() {
       // The fracture maps contain thousands of tiny UV islands. Simplifying
       // across those seams stretches the dark gutter across an entire face.
       manifest.meshes[name] = createAsset(name, primitives, 1, look, null, surface);
+      const vista='vista_'+name;
+      manifest.meshes[vista]=createAsset(name,primitives,0.09,look,null,null,vista);
     } else if (name === 'pines') {
       for (const [i, p] of primitives.entries())
         manifest.meshes['pine' + (i + 1)] = createAsset('pine' + (i + 1), [p], ratio, look);
@@ -242,12 +250,10 @@ export async function models() {
     if (/^(wall|turret|aqueduct|gate)/.test(name)) {
       const id = 'vista_'+name;
       const kit = primitives.filter(p=>p.material!=='Fortress_Moss');
-      manifest.meshes[id]=createAsset(name,kit,0.049,look,null,null,id);
+      const ratio = name==='gate' ? 0.23 : name==='aqueduct' ? 0.15 : 0.10;
+      manifest.meshes[id]=createAsset(name==='gate' ? 'gateBright' : name,kit,ratio,look,null,null,id);
     }
   }
-  await scenery(look, (name, geometry) => {
-    manifest.meshes[name] = createAsset(name,[geometry],1,look);
-  });
   await web(load => practiceItems(load, manifest));
   const ids = Object.values(manifest.meshes).flatMap(group => group.map(chunk => chunk.id));
   if (new Set(ids).size !== ids.length) throw Error("Duplicate mesh data key");

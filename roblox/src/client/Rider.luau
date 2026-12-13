@@ -72,7 +72,6 @@ end
 -- Keep the vermilion and gold fabric warm through the same transition.
 local plain = Color3.new(1,1,1)
 local shaded = Color3.fromRGB(149,169,241)
-local crimson = Color3.fromRGB(173,138,192)
 function Rider:shade(covered,dt,snap)
 	local target = if covered then 1 else 0
 	local old = self.lane or 0
@@ -82,7 +81,7 @@ function Rider:shade(covered,dt,snap)
 	self.lane=lane
 	local tint=plain:Lerp(shaded,lane)
 	for _,part in self.parts do part.Color=tint end
-	self.cape.part.Color=plain:Lerp(crimson,lane)
+	self.cape.lane=lane
 end
 
 function Rider:destroy()

@@ -20,30 +20,38 @@ $scriptFile = (Resolve-Path (Join-Path $PSScriptRoot "$Test.luau")).Path
 $stem = "Citadel-$Test-$PID"
 $place = Join-Path $output "$stem.rbxl"
 $report = Join-Path $output "$stem.out"
-$started = (Get-Date).AddSeconds(-2)
-& $rojo build (Join-Path $project 'default.project.json') -o $place
-if ($LASTEXITCODE) { throw 'Build failed. Run npm --prefix roblox run build first.' }
-$arguments = @('--task','RunScript','--runScriptFile',('"{0}"' -f $scriptFile),
-  '--outputFile',('"{0}"' -f $report),'--localPlaceFile',('"{0}"' -f $place),'--quitAfterExecution')
-$child = Start-Process -FilePath $Studio -ArgumentList $arguments -PassThru -WindowStyle Hidden -WorkingDirectory $output
-Write-Output "Launched $Test in Studio process $($child.Id)"
-if (!$child.WaitForExit($TimeoutSeconds*1000)) {
-  $child.Kill()
-  throw "Local test timed out after $TimeoutSeconds seconds"
-}
+try {
+  $started = (Get-Date).AddSeconds(-2)
+  & $rojo build (Join-Path $project 'default.project.json') -o $place
+  if ($LASTEXITCODE) { throw 'Build failed. Run npm --prefix roblox run build first.' }
+  $arguments = @('--task','RunScript','--runScriptFile',('"{0}"' -f $scriptFile),
+    '--outputFile',('"{0}"' -f $report),'--localPlaceFile',('"{0}"' -f $place),'--quitAfterExecution')
+  $child = Start-Process -FilePath $Studio -ArgumentList $arguments -PassThru -WindowStyle Hidden -WorkingDirectory $output
+  Write-Output "Launched $Test in Studio process $($child.Id)"
+  if (!$child.WaitForExit($TimeoutSeconds*1000)) {
+    $child.Kill()
+    $child.WaitForExit()
+    throw "Local test timed out after $TimeoutSeconds seconds"
+  }
 
-# Some Studio versions return only the execution status via --outputFile.
-# Locate this run by the unique temporary filename. Only read test-specific messages.
-$log = Get-ChildItem -Path "$env:LOCALAPPDATA\Roblox\logs" -Filter '*Studio*.log' |
-  Where-Object { $_.LastWriteTime -ge $started } |
-  Sort-Object CreationTime |
-  Where-Object { Select-String -SimpleMatch -LiteralPath $_.FullName -Pattern "$stem.rbxl" -Quiet } |
-  Select-Object -First 1
-if (!$log) { throw "Studio log missing for $stem" }
-$events = Select-String -LiteralPath $log.FullName -Pattern 'FLog::Creator(?:Output|Warning|Error)\] (?:Warning: )?(CitadelBench .*|\[Citadel\].*|.*(editable memory|memory budget limits).*)' |
-  ForEach-Object { $_.Matches[0].Groups[1].Value }
-$events | Write-Output
-$success = $events | Where-Object { $_ -like 'CitadelBench report {*' }
-if (!$success) { throw "Studio did not return a passing $Test result" }
-Remove-Item -LiteralPath $place
-if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
+  # Some Studio versions return only the execution status via --outputFile.
+  # Locate this run by the unique temporary filename. Only read test-specific messages.
+  $log = Get-ChildItem -Path "$env:LOCALAPPDATA\Roblox\logs" -Filter '*Studio*.log' |
+    Where-Object { $_.LastWriteTime -ge $started } |
+    Sort-Object CreationTime |
+    Where-Object { Select-String -SimpleMatch -LiteralPath $_.FullName -Pattern "$stem.rbxl" -Quiet } |
+    Select-Object -First 1
+  if (!$log) { throw "Studio log missing for $stem" }
+  $events = Select-String -LiteralPath $log.FullName -Pattern 'FLog::Creator(?:Output|Warning|Error)\] (?:Warning: )?(CitadelBench .*|\[Citadel\].*|.*(editable memory|memory budget limits).*)' |
+    ForEach-Object { $_.Matches[0].Groups[1].Value }
+  $events | Write-Output
+  if ($events | Where-Object { $_ -match '^\[Citadel\]|editable memory|memory budget limits' }) {
+    throw "$Test reported a client or mesh error"
+  }
+  $success = $events | Where-Object { $_ -like 'CitadelBench report {*' }
+  if (!$success) { throw "Studio did not return a passing $Test result" }
+} finally {
+  foreach ($file in @($place, $report)) {
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+  }
+}

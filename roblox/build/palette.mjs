@@ -17,6 +17,18 @@ export function shader(asset, look, sun, unoccluded) {
     if (!paints.has(hex)) paints.set(hex, rgb(hex).map(v => v < 10.314 ? v / (12.92*255) : ((v/255+0.055)/1.055)**2.4));
     return paints.get(hex);
   };
+  const {FORTRESS_SHADE:Sh,FORTRESS_LIT:L,FORTRESS_SUN:S, FORTRESS_GEOM:G} = look;
+  const courses = Sh.ramp.map(([t,hex]) => [t,paint(hex)]);
+  const stoneAt = t => {
+    for (let j=1;j<courses.length;j++) {
+      const [u,q] = courses[j];
+      if (t<=u) {
+        const [v,p] = courses[j-1];
+        return mix(p,q,(t-v)/(u-v));
+      }
+    }
+    return courses.at(-1)[1];
+  };
   const turn = r.suitKeyTurn * Math.PI / 180;
   const suitX = sun[0] * Math.cos(turn) + sun[2] * Math.sin(turn);
   const suitZ = sun[2] * Math.cos(turn) - sun[0] * Math.sin(turn);
@@ -135,10 +147,44 @@ export function shader(asset, look, sun, unoccluded) {
         const source = smooth(-0.15, 0.45, (dx * sun[0] + dy * sun[1]) * inv);
         shadow = mix(shadow, half, throat * across ** 0.7 * source * q.bounce);
       }
-      const lit = spire || (light > 0.05 && (!unoccluded || unoccluded(p.position, k)));
-      const colors = recess ? paint(c.recess) : lit ? mix(mix(shadow,mid,smooth(0.05,0.19,light)),
-        top,smooth(0.33,0.47,light)) : shadow;
-      return colors.map(linear);
+      if (recess) return paint(c.recess).map(linear);
+      // Match the fitted SunMap texel offset and the soft shadow filter.
+      // A single depth comparison at each vertex loses the light on the
+      // thin upright flutes that frame the arch.
+      const normal = unoccluded.texel * 1.3;
+      const sample = [x+nx*normal,y+ny*normal,z+nz*normal];
+      const penumbra = look.SHADOW.citadelPenumbra / look.CITADEL_PLACEMENT.scale;
+      const vis = spire ? 1 : light>0.05 ? unoccluded(sample,0,penumbra) : 0;
+      const lit = mix(mix(shadow,mid,smooth(0.05,0.19,light)),top,smooth(0.33,0.47,light));
+      return mix(shadow,lit,vis).map(linear);
+    }
+    if (p.blocks) {
+      // FortressStone, at the scale of individual dressed blocks. The extra
+      // bay upstream shadows the wall's end and the foot of each drum.
+      const trim = m === 'Fortress_TrimLight';
+      const bid = p.blocks[i];
+      const g = a[4*i+1], face = smooth(0.3,0.7,g);
+      const valley = 0.5+0.5*(nx*look.SKY_KEY[0]+ny*look.SKY_KEY[1]+nz*look.SKY_KEY[2]);
+      const elevation = valley*valley*0.68+sky*0.32;
+      const open = smooth(Sh.aoBlack,Sh.aoOpen,ao);
+      const exposure = (elevation-Sh.skyAt[0])/(Sh.skyAt[1]-Sh.skyAt[0])
+        +(bid-0.5)*Sh.block+(clamp(y/G.walkwayH)-0.5)*Sh.height+(trim?Sh.trim:0);
+      let shade = stoneAt(clamp(exposure)*1.08);
+      const crevice = mix(paint(Sh.crevice[0]),paint(Sh.crevice[1]),elevation*1.2);
+      // Corners of a bevel are darker than the middle of its original
+      // face. Keep some of that face colour when the fan is simplified.
+      shade = mix(crevice,tint(shade,0.45+0.55*open),face*(0.31+0.69*smooth(0,0.35,open)));
+      shade = tint(shade,1-(1-Sh.underside)*smooth(0.12,0.55,-ny));
+      const contact = Math.exp(-Math.max(0,y)/Sh.contactH);
+      shade = mix(shade,paint(Sh.contact),contact*contact*Sh.contactMix);
+      const shoulder = smooth(G.walkwayH-0.6,G.walkwayH+0.4,y);
+      const sample = [x+0.09*nx,y+0.09*ny,z+0.09*nz];
+      const vis = light > -0.2 ? unoccluded(sample,0,look.SHADOW.penumbra) : 0;
+      const direct = shoulder*vis*smooth(...S.roll,(light+S.wrap)/(1+S.wrap));
+      const warm = trim ? paint(L.trim) : mix(paint(L.stone[0]),paint(L.stone[1]),bid);
+      const lit = tint(mix(paint(L.mortar),warm,face),0.34+0.66*smooth(0.04,0.29,ao));
+      const air = mix(paint(0x9baaea),paint(0xbec6fd),sky);
+      return mix(mix(shade,lit,direct),air,0.026*(1-direct)).map(linear);
     }
     const lit = light > 0.03 && (!unoccluded || unoccluded(p.position, k));
     const moss = m === 'Fortress_Moss';

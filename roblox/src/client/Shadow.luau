@@ -76,7 +76,7 @@ local function track(self,course,s,ground,along,across)
 		local step=samples[i]
 		if step and step.grass then
 			local fade=1-(i/treadSteps)^3
-			disc(self.base,i+1,step.center-ground.Position-Vector3.yAxis*0.067,step.along*0.82,step.across*(0.53*fade))
+			disc(self.base,i+1,step.center-ground.Position-Vector3.yAxis*0.035,step.along*0.82,step.across*(0.59*fade))
 		else
 			disc(self.base,i+1,Vector3.zero,Vector3.zero,Vector3.zero)
 		end

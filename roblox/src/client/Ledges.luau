@@ -28,10 +28,10 @@ local function waterSurface(data)
 		for i=0,511 do
 			local u=(i%256)/128-1
 			local veil=0.5+math.noise(u*5,1.11*x,1.11*y)
-			local streak=0.5+math.noise(u*19,2.07*x,2.07*y)
-			local white=smooth(0.21,0.85,veil*0.64+streak*0.48)
-			local shade=water:Lerp(foam,white)
-			local alpha=(1-smooth(0.58,1,math.abs(u)))*(white*0.52+0.45)
+			local streak=0.5+math.noise(u*26,2.47*x,2.47*y)
+			local white=smooth(0.31,0.76,veil*0.59+streak*0.58)
+			local shade=water:Lerp(foam,white):Lerp(Color3.new(1,1,1),white*white*0.58)
+			local alpha=(1-smooth(0.58,1,math.abs(u)))*(white*0.66+0.33)
 			if i>=256 then
 				local r=math.sqrt(u*u+(j/128-1)^2)+(veil-0.5)*0.3
 				alpha=(1-smooth(0.02,0.85,r))*(white*0.15+0.25)

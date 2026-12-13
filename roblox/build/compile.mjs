@@ -14,7 +14,7 @@ const inputs = [
   'audio/AudioEngine', 'core/events', 'sim/step', 'sim/RiderState', 'sim/parkItems', 'sim/cape/ClothSim', 'sim/testRide',
   'world/course/descent', 'world/course/yard', 'world/course/park', 'world/course/endless',
   'ui/PracticeCoach', 'render/camera/CameraDirector', 'render/Whitebox', 'render/objects/Birds', 'render/objects/Particles',
-  'config/controls', 'world/geology',
+  'config/controls', 'config/giLook', 'world/geology',
 ].map(name => path.join(src, name + '.ts'));
 
 const shim = `

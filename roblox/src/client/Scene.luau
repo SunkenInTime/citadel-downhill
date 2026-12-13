@@ -162,8 +162,8 @@ function Scene:draw(run,delta,view,showGhost)
 	if lens.Enabled then
 		local distance=(eye-point).Magnitude
 		lens.FocusDistance=distance
-		lens.InFocusRadius=math.max(0.48,distance*0.08)
-		lens.NearIntensity=math.clamp((sample.speed-3)/31,0,0.9)
+		lens.InFocusRadius=math.max(0.48,distance*0.155)
+		lens.NearIntensity=math.clamp((sample.speed-3)/42,0,0.58)
 	end
 	self.ground:update(point)
 	if self.blocks then

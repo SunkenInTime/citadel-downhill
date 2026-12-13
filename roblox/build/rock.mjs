@@ -118,7 +118,10 @@ function basalt(C,top,sun) {
     const edge=sat(smooth(0.74,0.95,bend)*0.6+smooth(0.08,0.26,kd-dot(n,key))*0.5);
     c=mix(c,col(C.bevel),edge*smooth(0.1,0.55,kd)*C.bevelMix);
     const open=Math.max(smooth(0.26,0.78,y/top),smooth(0.16,0.7,n[1]));
-    const sunK=smooth(...C.sunAt,dot(N,sun))*smooth(-0.2,0.05,dot(n,sun))*smooth(...C.sunAo,ao);
+    // The cliff is backlit. Projecting every spur in isolation exposes
+    // the vertical planes that are shadowed by the next overlapping spur.
+    const exposed=smooth(0.13,0.79,n[1])*0.56+smooth(0.66,0.96,y/top)*0.3+0.14;
+    const sunK=smooth(...C.sunAt,dot(N,sun))*smooth(-0.2,0.05,dot(n,sun))*smooth(...C.sunAo,ao)*exposed;
     c=mix(c,col(C.sun),sunK*(open*0.93+0.07)*C.sunMix);
     c=tint(c,lerp(C.aoSoft,1,smooth(C.ao[1]-0.1,0.98,ao))*lerp(C.crack,1,crack));
     c=mix(mix(col(C.crevice[0]),col(C.crevice[1]),sat(kd+0.3)),c,smooth(...C.ao,ao));
@@ -133,8 +136,12 @@ function basalt(C,top,sun) {
     const under=mix(col(C.mossFold),col(C.moss[1]),sat(ao*0.65+0.42*kd));
     const leaves=mix(col(C.mossTop),col(C.mossSun),sunK);
     c=mix(c,mix(under,leaves,smooth(0.34,0.94,kd)*smooth(0.24,0.82,banks)),moss);
+    const beds=y*0.19+z*0.034+province*3+bend;
+    const layer=Math.sin(beds)*0.075+smooth(0.8,1,Math.sin(beds*2.17))*0.11;
+    const mineral=mix([0.8,1.03,1.02],[1.21,1.08,0.96],province);
+    c=c.map((v,i)=>v*mineral[i]*(1+layer*(province+0.45)));
     return mix(tint(c,1-C.foot*Math.exp(-Math.max(0,y)/C.footH)),col(C.air),
-      (0.065+0.102*sat(y/top))*(1-moss*(1-C.mossAir)));
+      (0.066+0.12*sat(y/top))*(1-moss*(1-C.mossAir)));
   };
 }
 
@@ -223,6 +230,17 @@ export async function rockTexture(name,p,look,index,displaced) {
   const pixels=paintFaces(p,size,pigment,normal,p.relief*(range?0.6:look.CLIFF_LOOK.relief),fn,displaced);
   const id=name+'Pigment';
   pack(id,pixels);
+  if (!range) {
+    // Keep the colour of each surviving vertex on the skyline. The far
+    // mesh can cross UV seams without stretching the normal-map gutters.
+    const air=col(look.CLIFF_LOOK.air);
+    p.colorAt = i => {
+      const u=Math.round(sat(p.uv[i*2])*(size-1)),v=Math.round(sat(p.uv[i*2+1])*(size-1));
+      const k=(v*size+u)*4;
+      const shade=[toLinear[pixels[k]],toLinear[pixels[k+1]],toLinear[pixels[k+2]]];
+      return mix(shade,air,0.27).map(byte);
+    };
+  }
   return {id,size};
 }
 

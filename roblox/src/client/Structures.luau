@@ -77,13 +77,13 @@ local function panorama(p)
 	return out
 end
 
-local function project(folder,course,p,far)
+local function project(folder,course,p,far,cliff)
 	local pos = Vector3.new(p.x,p.y,p.z)
 	if not far then
 		local shelves = Ledges.place(folder,course,p)
 		if shelves then Ledges.move(shelves,CFrame.new(pos)*CFrame.Angles(0,p.rotY,0),1) end
 	end
-	local group = {pos=pos,scale=1,items={},distant=far}
+	local group = {pos=pos,scale=1,items={},distant=far,cliff=cliff}
 	for _,part in folder:GetChildren() do
 		local cf=part.CFrame
 		table.insert(group.items,{part=part,size=part.Size,pos=cf.Position,rot=cf.Rotation})
@@ -100,9 +100,9 @@ function Structures:build(point,streaming)
 	for _, p in c.placements do
 		local cliff = string.sub(p.asset, 1, 5) == "cliff"
 		local ahead = z - p.z
-		if ahead>1180 or ahead< -178 then continue end
-		local distant=not cliff and ahead>365
-		if distant and not vistas[p.asset] then continue end
+		if ahead>(if cliff then 2160 else 1200) or ahead< -178 then continue end
+		local distant=if cliff then ahead>960 and p.asset~="cliff" else ahead>365
+		if distant and not cliff and not vistas[p.asset] then continue end
 		want[p] = true
 		local wasDistant=self.projected[p] and self.projected[p].distant or false
 		if not self.visible[p] or wasDistant~=distant then
@@ -112,7 +112,7 @@ function Structures:build(point,streaming)
 			end
 			if not self.parent.Parent then return end
 			local folder = if distant then panorama(p) else place(self,p)
-			local group = if cliff or distant then project(folder,c,p,distant) else nil
+			local group = if cliff or distant then project(folder,c,p,distant,cliff) else nil
 			if not self.parent.Parent then folder:Destroy(); return end
 			if self.visible[p] then self.visible[p]:Destroy() end
 			self.projected[p] = group
@@ -138,11 +138,23 @@ end
 function Structures:horizon(eye)
 	local parts,frames = self.parts,self.transforms
 	local n=0
+	local cam=workspace.CurrentCamera
+	local forward=cam.CFrame.LookVector
+	local right=cam.CFrame.RightVector
+	local size=cam.ViewportSize
+	local cone=math.tan(math.rad(cam.FieldOfView*0.5))*size.X/math.max(size.Y,1)
 	for _,g in self.projected do
-		local d=math.max(1,(g.pos-eye).Magnitude)
+		local rel=g.pos-eye
+		local d=math.max(1,vector.magnitude(rel))
+		if g.scale==1 and d<320 then continue end
+		-- A crest can fill the whole view while its base is below the
+		-- frustum. Cull laterally only, including a full tile of overlap.
+		local margin=if g.cliff then 450 else 72
+		local ahead=vector.dot(rel,forward)
+		if ahead < -margin or math.abs(vector.dot(rel,right))>math.max(ahead,0)*cone+margin then continue end
 		-- Preserve front-to-back ordering where buttresses overlap.
-		local depth=if g.distant then 357+math.clamp((d-365)*0.024,0,20)
-			elseif d<272 then d else 272+148*(1-math.exp((272-d)/148))
+		local depth=if not g.cliff then math.min(d,384+math.clamp((d-384)*0.088,0,64))
+			elseif d<320 then d else 320+354*(1-math.exp((320-d)/354))
 		local k=math.min(1,math.round(256*depth/d)/256)
 		local resize=k~=g.scale
 		if not resize and k==1 then continue end

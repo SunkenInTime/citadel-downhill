@@ -57,11 +57,16 @@ local function descent(hud,app)
 		multiplier.TextTransparency=math.max(line.TextTransparency,0.15)
 		local ghost = run.pb
 		local frame = ghost and ghost[math.floor(s.runTime*30)+1]
-		split.Text = if frame and app.showGhost and s.runTime>1 then string.format("%+.1f m  vs best",frame.z-s.z) else ""
+		local mark=app.feedback.split
+		if mark and s.runTime-mark<2 then
+			split.Text=app.feedback.zone.." "..UI.clock(mark)
+		else
+			split.Text=if frame and app.showGhost and s.runTime>1 then string.format("%+.1f m  vs best",frame.z-s.z) else ""
+		end
 	end
 end
 
-local function result(run,source)
+local function result(run,source,feedback)
 	local s=run.s
 	local trick = s.trick
 	if s.mode=="air" then
@@ -71,9 +76,9 @@ local function result(run,source)
 		if math.abs(trick.yaw)>0.49 then add(math.round(math.abs(math.deg(trick.yaw))).."°") end
 		if math.abs(trick.pitch)>0.49 then add(if trick.pitch>0 then "Backflip" else "Frontflip") end
 		if chip~="" then return chip end
-		if s.airT>0.16 and run.mode~="park" and s.runTime<30 and not run:prompt() then
+		if s.airT>0.15 and run.mode~="park" and feedback.landings<2 then
 			return if source=="pad" then "X   Trick     Y   Spin or flip   +   Direction"
-				elseif source=="touch" then "Trick or spin    +    Stick direction" else "J   Trick     K   Spin or flip   +   Direction"
+				elseif source=="touch" then "Trick or spin    +    Stick direction" else "LMB   trick    ·    RMB   spin / flip    ·    + a direction"
 		end
 	elseif s.mode=="grind" then
 		if s.railSlideCharge>0 then return "RAIL SLIDE",s.railSlideCharge end
@@ -99,7 +104,7 @@ local function ride(hud,app)
 	local status = if practice then PracticeDisplay.new(hud,app) else descent(hud,app)
 	local bottom = if practice then (if touch and w<818 then 377 else 121) elseif touch then 207 else 115
 	local chips = UI.frame(hud.root,w/2-158,h-bottom,316,36,if practice then UI.navy else nil,0.18,18)
-	local text = UI.label(chips,"",11,1,294,32,16,UI.white,true)
+	local text = UI.label(chips,"",if practice then 11 else -30,1,if practice then 294 else 376,32,16,UI.white,true)
 	if not practice then UI.softText(text) end
 	text.TextScaled = true
 	Instance.new("UITextSizeConstraint",text).MaxTextSize=if practice then 15 else 16
@@ -119,7 +124,7 @@ local function ride(hud,app)
 	return function(view)
 		controls()
 		status(view)
-		local label,value = result(run,app.controls.source)
+		local label,value = result(run,app.controls.source,feedback)
 		chips.Visible=label~=nil
 		if label then
 			text.Text=label

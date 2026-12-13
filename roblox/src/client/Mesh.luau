@@ -266,7 +266,8 @@ function Mesh.kit(record, parent)
 	local frame = CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.rotY, 0)
 	local asset = p.asset
 	if asset=="gate" then
-		asset = if p.rotY>0.21 then "gateSun" elseif p.rotY < -0.21 then "gateShade" else asset
+		asset = if p.rotY>0.21 then "gateSun" elseif p.rotY < -0.21 then "gateShade"
+			elseif p.rotY>0.023 then "gateBright" else asset
 	end
 	local parts = Mesh.place(asset, parent, frame, Vector3.new(p.sx, p.sy, p.sz))
 	if p.shear ~= 0 then

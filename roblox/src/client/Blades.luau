@@ -8,8 +8,8 @@ local up = Vector3.yAxis
 local tau = 2 * math.pi
 local cache = {}
 
-local function lattice(size, cells)
-	local mesh, grid = Mesh.editable(), {}
+local function lattice(size, cells, moving)
+	local mesh, grid, swept = Mesh.editable(), {}, {}
 	local step = size / cells
 	for j = 0, cells do
 		for i = 0, cells do
@@ -18,6 +18,11 @@ local function lattice(size, cells)
 			local frame = CFrame.new(origin)
 			local id = mesh:AddBone({ Name = name, CFrame = frame, Virtual = false })
 			table.insert(grid, { id = id, name = name, frame = frame })
+			if moving then
+				local tailName="Sweep"..name
+				local tail=mesh:AddBone({ Name=tailName, CFrame=frame, Virtual=false })
+				swept[id]={id=tail,name=tailName,frame=frame}
+			end
 		end
 	end
 	local bones, weights = table.create(3), table.create(3)
@@ -35,9 +40,13 @@ local function lattice(size, cells)
 			weights[1], weights[2], weights[3] = 1 - v, 1 - u, u + v - 1
 		end
 	end
-	local function point(p)
+	local trailing = table.create(3)
+	local function point(p, exposure)
 		local id = mesh:AddVertex(p)
-		mesh:SetVertexBones(id, bones)
+		if exposure then
+			for j=1,3 do trailing[j]=swept[bones[j]].id end
+		end
+		mesh:SetVertexBones(id, if exposure then trailing else bones)
 		mesh:SetVertexBoneWeights(id, weights)
 		return id
 	end
@@ -46,7 +55,7 @@ local function lattice(size, cells)
 		colors[1], colors[2], colors[3] = ca, cb, cc
 		mesh:SetFaceColors(mesh:AddTriangle(a, b, c), colors)
 	end
-	return mesh, grid, root, point, tri
+	return mesh, grid, root, point, tri, swept
 end
 
 local function grow(kind, variant)
@@ -56,7 +65,7 @@ local function grow(kind, variant)
 	-- keeps the strokes grounded on ridges without drawing another near field.
 	local distant = kind == "strokes"
 	local size = if near then 4 elseif distant then 40 elseif kind == "far" then 16 else 8
-	local m, grid, root, point, tri = lattice(size,if distant then 8 else 4)
+	local m, grid, root, point, tri, swept = lattice(size,if distant then 8 else 4,near or flower or kind=="middle")
 	local random = Random.new(440 + variant * 718 + string.byte(kind))
 	local function rand(a, b) return random:NextNumber(a, b) end
 	local function pigment(hex) return m:AddColor(Color3.fromHex(hex), 1) end
@@ -67,12 +76,21 @@ local function grow(kind, variant)
 	local violet, lilac = shade(palette.gentian), shade(palette.lupine)
 	local columns = {
 		{ shade(palette.depth[1]), pigment("205C3D"), shade(palette.tip[1]) },
-		{ shade(palette.depth[1]), pigment("3A7034"), pigment("639735") },
-		{ shade(palette.depth[2]), pigment("508639"), shade(palette.tip[2]) },
-		{ shade(palette.depth[2]), pigment("779B31"), pigment("A7C343") },
+		{ shade(palette.depth[1]), pigment("427136"), pigment("639735") },
+		{ shade(palette.depth[2]), pigment("5D8634"), shade(palette.tip[2]) },
+		{ shade(palette.depth[2]), pigment("809E35"), pigment("A7C343") },
 		{ pigment("385922"), pigment("92B137"), shade(palette.tip[3]) },
 	}
 	local function between(range) return rand(range[1],range[2]) end
+	local softRim = {}
+	local function rim(id)
+		if not softRim[id] then
+			-- Let the colours of the sward show through the swept petals.
+			local c=m:GetColor(id):Lerp(Color3.fromHex("BDC57B"),0.25)
+			softRim[id]=m:AddColor(c,0.16)
+		end
+		return softRim[id]
+	end
 	local function blossom(p, dir, height, tint, seed, radius)
 		local stalk = p + (up + dir*0.24)*height
 		local center = point(stalk)
@@ -80,20 +98,22 @@ local function grow(kind, variant)
 		tri(point(p - axis),point(p + axis),center,columns[1][1],columns[3][2],columns[5][2])
 		-- Five lobes and a separate golden disc. A real lip on the rim
 		-- keeps upturned flowers visible even when skimming the grass.
-		local tilt = CFrame.Angles(rand(0.39,0.95),0,rand(-0.55,0.55))*CFrame.Angles(0,rand(0,tau),0)
-		local inner, outer = {}, {}
+		local tilt = CFrame.Angles(rand(0.31,0.82),0,rand(-0.55,0.55))*CFrame.Angles(0,rand(0,tau),0)
+		local inner, outer, edge = {}, {}, {}
 		for j = 1,15 do
 			local angle = j*tau/15
 			local u = tilt:VectorToWorldSpace(Vector3.new(math.cos(angle),0,math.sin(angle)))
 			local r = if j%3==0 then 0.65 else 1
-			outer[j] = point(stalk + (u*r + tilt.UpVector*(0.17*r))*radius)
+			local sweptEdge=u.Z>0.23
+			outer[j] = point(stalk + (u*r + tilt.UpVector*(0.17*r))*radius,sweptEdge)
+			edge[j] = if sweptEdge then rim(tint) else tint
 			inner[j] = point(stalk + (u*0.265 + tilt.UpVector*0.045)*radius)
 		end
 		for j = 1,15 do
 			local nextIndex = j%15+1
 			tri(center,inner[j],inner[nextIndex],seed,seed,seed)
-			tri(inner[j],outer[j],outer[nextIndex],tint,tint,tint)
-			tri(inner[j],outer[nextIndex],inner[nextIndex],tint,tint,tint)
+			tri(inner[j],outer[j],outer[nextIndex],tint,edge[j],edge[nextIndex])
+			tri(inner[j],outer[nextIndex],inner[nextIndex],tint,edge[nextIndex],tint)
 		end
 	end
 	if distant then
@@ -128,20 +148,20 @@ local function grow(kind, variant)
 		end
 	elseif flower then
 		local half, cupSeed = size/2,pigment("E49522")
-		for _ = 1,22 do
+		for _ = 1,24 do
 			local x,z = rand(-half,half),rand(-half,half)
 			local roll = rand(0,1)
-			local cup = kind=="buttercup" or roll < palette.buttercupShare*0.43
-			local purple = not cup and roll > 0.866
+			local cup = kind=="buttercup" or roll < palette.buttercupShare*0.31
+			local purple = not cup and roll > 0.76
 			local seed = if cup then cupSeed elseif purple then ivory else amber
-			local stalk = rand(0.25,0.346)
-			for _ = 1,random:NextInteger(3,7) do
-				local a,r = rand(0,tau),rand(0.055,0.73)
+			local stalk = rand(0.267,0.365)
+			for _ = 1,random:NextInteger(4,8) do
+				local a,r = rand(0,tau),rand(0.07,0.94)
 				local u,v = (x+math.cos(a)*r+half)%size-half,(z+math.sin(a)*r+half)%size-half
 				root(u,v)
 				local tint = if cup then honey elseif purple then (if rand(0,1)>0.5 then violet else lilac) else ivory
 				local height = between(palette.flowerStand)*stalk
-				local radius = palette.flowerNearSize * between(palette.flowerR) * (if cup then 0.91 elseif purple then 0.93 else 0.98)
+				local radius = palette.flowerNearSize * between(palette.flowerR) * (if cup then 0.77 elseif purple then 1.035 else 1.015)
 				blossom(Vector3.new(u,0,v),Vector3.new(math.sin(a),0,math.cos(a)),height,tint,seed,radius)
 			end
 		end
@@ -181,7 +201,7 @@ local function grow(kind, variant)
 				local a, b = point(floor-width*0.85),point(floor+width*0.85)
 				-- Same cubic spine as the web shader, sampled at t=0, 0.5, 1.
 				local endPoint = (bd*math.sin(bm)+up*math.cos(bm))*(1-bm*0.1)
-				local tip = point(p+endPoint*h)
+				local tip = point(p+endPoint*h,not far)
 				local column = columns[math.clamp(math.round(tone+bd.X*0.42+(b1-0.5)*0.64),1,5)]
 				local dark, mid, light = column[1],column[2],column[3]
 				if near then
@@ -220,6 +240,8 @@ local function grow(kind, variant)
 		end
 	end
 	local part = Mesh.part(m, kind, true)
+	if flower then part.Transparency=0.046 end
+	for _, tail in swept do table.insert(grid,tail) end
 	for _, item in grid do
 		local bone = Instance.new("Bone")
 		bone.Name, bone.CFrame, bone.Parent = item.name, item.frame, part
