@@ -8,7 +8,7 @@ import { surfaces, type Surface } from '../world/course/surfaces';
 import { panelDelay } from '../sim/surfaces';
 import { approachItems, pieces, defaults, columns, canPlace, defaultPlot, dimensions, type Piece, type Plot, type TestSpot } from '../world/course/yard';
 import type { Course } from '../world/Course';
-import { cap, closest, coaching } from './PracticeCoach';
+import { cap, closest, coaching, pastBox } from './PracticeCoach';
 import { icon } from './yardIcons';
 import './park.css';
 
@@ -286,6 +286,7 @@ export class ParkMenu {
     const yard = this.page === 'yard';
     const dx = a === 'left' ? -1 : a === 'right' ? 1 : 0;
     const dy = a === 'up' ? -1 : a === 'down' ? 1 : 0;
+    if (!dx && !dy) return;
     const n = yard ? defaults.length : stations.length;
     this.choice = (this.choice + (yard ? dx - columns * dy : dy + 10 * dx) + n) % n;
     this.reward = '';
@@ -446,12 +447,19 @@ export class ParkMenu {
   tick(s: RiderState, dt: number) {
     this.peakSpeed = Math.max(this.peakSpeed, s.speed);
     if (s.mode === 'air') this.air += dt;
-    if (s.mode !== 'ground' || !this.practice.isYard) return;
+    if (!this.practice.isYard) return;
+    // Riding back to the approach starts another pass, even when facing uphill
+    // (closest ignores spots behind the rider). A stationary bike measures once.
+    if (this.lastBrake && s.z > this.lastBrake.z + 5) this.lastBrake = undefined;
+    if (s.mode !== 'ground') return;
     const spot = closest(this.practice.spots, s);
     if (spot?.piece !== 'brake' || this.lastBrake === spot || s.z > spot.z + 5) return;
-    if (s.speed <= 0.2 || s.z < spot.zone!.z - spot.zone!.length / 2) {
+    if (s.speed === 0) {
       this.lastBrake = spot;
       this.measure(spot, s);
+    } else if (pastBox(spot, s.z)) {
+      // Crossing the far stripe is a miss. The stopping distance is still changing.
+      label(this.readout, 'Past the box');
     }
   }
 

@@ -20,7 +20,7 @@ import { step, createSimContext, type SimContext, type GameMode } from '../sim/s
 import { GhostTrack } from '../sim/ghost';
 import { testRide } from '../sim/testRide';
 import { spinName } from '../sim/tricks';
-import { Input } from '../input/Input';
+import { Input, type InputSource } from '../input/Input';
 import { GameView } from '../render/Renderer';
 import { loadModels, type Models } from '../render/assets';
 import { loadPineImpostor } from '../render/objects/PineForest';
@@ -195,7 +195,7 @@ export class Game {
       this.stageTitle();
       await this.warmUp(dev);
     }
-    this.input.onAction = (a) => this.onAction(a);
+    this.input.onAction = (a, source) => this.onAction(a, source);
     this.hud.onStart = (m) => this.beginRun(m);
     this.hud.onResult = (a) => this.onAction(a === 'again' ? 'confirm' : 'pause');
     this.hud.setLoading(null);
@@ -243,10 +243,10 @@ export class Game {
 
   setFrozen(f: boolean) { this.frozen = f; }
 
-  private onAction(a: string) {
+  private onAction(a: string, source?: InputSource) {
     this.audio.start();
     if (this.state === 'stations') {
-      this.parkMenu.action(a, this.input.padView.connected);
+      this.parkMenu.action(a, source === 'gamepad');
       return;
     }
     if (this.state === 'title') {

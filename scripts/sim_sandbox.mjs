@@ -16,6 +16,19 @@ try {
   const { coaching, closest } = await load('ui/PracticeCoach');
   const { course, spots } = buildYard(defaults.map((_, i) => defaultPlot(i)));
 
+  // Before contact, steer onto the belt even when the tread moves that same way.
+  // Once aligned, the cue should counteract the motion instead.
+  const belt = surfaces(course).find(m => m.kind === 'belt');
+  for (const direction of [-1, 1]) {
+    const s = createRiderState(belt.x - direction * (belt.halfW + 2), 0, belt.z + 3, 0);
+    const surface = { ...belt, setting: direction * 5 };
+    const advice = () => coaching(s, closest(spots, s), undefined, undefined, false, surface)[0];
+    s.speed = 12;
+    assert.equal(advice(), direction > 0 ? 'right' : 'left');
+    s.x = belt.x;
+    assert.equal(advice(), direction > 0 ? 'left' : 'right');
+  }
+
   function follow(spot, delayMs, strategy = 'follow') {
     resetItems(course);
     const start = course.start = yardStart(spot.index);

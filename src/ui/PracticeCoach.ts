@@ -15,6 +15,10 @@ const keys = {
 export type Cue = [key: keyof typeof keys, action: string, timing?: 'soon' | 'now'];
 export const cap = (cue: Cue, touch: boolean, pad: boolean) => keys[cue[0]][touch ? 2 : pad ? 1 : 0];
 
+export function pastBox(spot: TestSpot, z: number) {
+  return spot.zone !== undefined && z < spot.zone.z - spot.zone.length / 2;
+}
+
 // Before the bike moves, show the goal beside the start control. Avoid giving a second
 // key to press until the rider is approaching the point where they will actually use it.
 const starts: Record<Piece, string> = {
@@ -94,6 +98,8 @@ function surfaceCue(s: RiderState, m: Surface): Cue {
   const d = s.z - m.z;
   switch (m.kind) {
     case 'belt': {
+      if (Math.abs(s.x - m.x) > m.halfW) return s.x > m.x
+        ? ['left', 'Steer left onto the belt'] : ['right', 'Steer right onto the belt'];
       const dir = Math.sign(m.setting);
       if (d > 6) return ['pedal', 'Ride toward the moving arrows'];
       const counter = -s.vx * dir;
@@ -169,7 +175,8 @@ export function coaching(s: RiderState, spot: TestSpot | undefined, line: number
       ? ['retry', 'Try another landing']
       : ['pedal', 'Ride up the ramp toward the green box'];
     case 'brake':
-      if (s.speed < 0.4 && s.z < spot.z + 5) return ['retry', 'Try a different braking point'];
+      if (s.speed === 0 && s.z <= spot.z + 5) return ['retry', 'Try a different braking point'];
+      if (pastBox(spot, s.z)) return ['brake', 'Keep braking to measure your stop'];
       return d > 3 ? ['pedal', 'Pedal to the yellow stripe'] : ['brake', 'Hold to stop inside the green box', 'now'];
     case 'drop': return ['pedal', 'Roll over the yellow edge'];
     case 'ledge': return ['steer', 'Stay between the blue lines'];

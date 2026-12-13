@@ -44,6 +44,22 @@ try {
   assert.equal(await page.evaluate(() => window.__game.s.runTime), 0);
   assert.match(await page.locator('.lab-coach').innerText(), /pedal/);
   await shot('start');
+  // A connected pad must not turn Shift into B or J into X during keyboard navigation.
+  await page.evaluate(() => {
+    const pad = { connected: true, axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] });
+  });
+  await wait(() => window.__game.input.padView.connected);
+  await press('m');
+  await press('j');
+  await press('Shift+Tab');
+  assert.ok(await page.locator('.lab-map').isVisible());
+  assert.ok(await page.locator('.lab-sheet :focus').count(), 'Shift+Tab should focus a menu control');
+  await page.evaluate(() => { navigator.getGamepads()[0].buttons[1].pressed = true; });
+  await wait(() => window.__game.state === 'run');
+  await page.evaluate(() => { delete navigator.getGamepads; });
+  await wait(() => !window.__game.input.padView.connected);
   await pedal();
   await wait(() => window.__game.s.mode === 'air');
   await shot('jump');
@@ -76,7 +92,7 @@ try {
   await distance(84);
   await coast();
   const measured = await page.locator('.lab-instruments small').innerText();
-  assert.ok(measured.includes(expected.toFixed(1)), 'Prediction ' + expected + ' differed from ' + measured);
+  assert.equal(measured.replace(/\s+/g, ' '), 'Last jump ' + expected.toFixed(1) + ' m');
   console.log('Straight ride matched the edited preview', measured);
   await press('b');
   await page.getByRole('button', { name: 'Restore this spot' }).click();
@@ -130,7 +146,7 @@ try {
   await pedal();
   await distance(25);
   await coast();
-  assert.match(await page.locator('.lab-coach strong').innerText(), /bar/i);
+  assert.match(await page.locator('.lab-coach strong').innerText(), /^Hit the bar\b/);
   await shot('miss');
   await press('m');
   await go(5);
@@ -183,6 +199,42 @@ try {
   assert.ok(await page.evaluate(() => window.__game.s.x - window.__game.course.start.x > 5));
   await healthy();
   console.log('Seesaw launch and tip, falling panels and reset, cross belt displacement passed');
+  // Stage free-ride positions without changing the start or resetting the menu.
+  // Let the live simulation, camera and HUD run at each position.
+  const position = async (x, z, heading = 0, speed = 0) => {
+    const t = await page.evaluate(({ x, z, heading, speed }) => {
+      const s = window.__game.s;
+      Object.assign(s, { x, y: 0, z, heading, speed, vx: 0, vy: 0, vz: -speed * Math.cos(heading) });
+      return s.runTime;
+    }, { x, z, heading, speed });
+    await wait(t => window.__game.s.runTime > t + 0.1, t);
+  };
+  await press('c');
+  await position(20, -180);
+  assert.ok(await page.evaluate(() => {
+    const { view, course, s } = window.__game;
+    const eye = view.director.cam.position;
+    return course.wallAt(eye.z) && eye.x < s.x && eye.x < course.wallX(eye.z);
+  }), 'Side view should show the rider from the open side of the wall');
+  await shot('wall-side');
+  await press('c');
+  const readout = () => page.locator('.lab-instruments small').innerText();
+  await position(16, -639);
+  assert.match(await readout(), /^From center\s+0\.0 m$/);
+  await position(16, -638);
+  assert.match(await readout(), /^From center\s+0\.0 m$/, 'At rest the original reading should hold');
+  await position(16, -611, Math.PI);
+  await position(16, -636.5);
+  assert.match(await readout(), /^From center\s+2\.5 m$/, 'A second pass should measure the new stop');
+  await position(16, -611, Math.PI);
+  await position(16, -644, 0, 7);
+  assert.equal(await readout(), 'Past the box');
+  await page.keyboard.down('s');
+  await wait(() => window.__game.s.speed === 0);
+  await page.keyboard.up('s');
+  const overshoot = await page.evaluate(() => -639 - window.__game.s.z);
+  assert.equal(await readout(), overshoot.toFixed(1) + ' m long');
+  console.log('Mixed keyboard and controller, free-ride wall camera and repeat braking passed');
   await page.setViewportSize({ width: 390, height: 844 });
   await tool('yard').tap();
   await shot('portrait-map');

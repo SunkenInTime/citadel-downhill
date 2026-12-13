@@ -22,7 +22,7 @@ import { CITADEL_PLACEMENT } from '../../config/look';
 import { damp, clamp, lerp, wrapAngle, smoothstep } from '../../core/math';
 import type { RiderSnapshot, Mode } from '../../sim/RiderState';
 import type { Course } from '../../world/Course';
-import { WALL_X } from '../../world/types';
+import { WALL_THICK, WALL_X } from '../../world/types';
 import { surfaces } from '../../world/course/surfaces';
 
 const D = Math.PI / 180;
@@ -244,6 +244,7 @@ export class CameraDirector {
   private crest = 0;
   private side = 0;
   private sideSign = -1;
+  private dollySide = 1;
   private hips = 0.66;
   // view
   private bias = 0;
@@ -556,14 +557,14 @@ export class CameraDirector {
     this.cam.position.set(px, py, pz);
     this.cam.rotation.set(cp, cy, cr, 'YXZ');
     this.cam.fov = cf;
+    if (first || !inp.side) this.dollySide = 1;
     if (inp.side) {
       // A lateral dolly shows the wheel contacts and the floor behind the bike.
       // Keep the regular chase rig warm so the rider can cut back mid-jump.
       const narrow = 1 - smoothstep(0.55, 1.3, this.cam.aspect);
-      const side = course.start.x >= 15 ? -1 : 1;
       const height = Math.max(s.y, course.hf.heightAt(s.x, s.z));
       let aimX = s.x, aimY = s.y + 1.3, aimZ = s.z - 5;
-      let eyeX = s.x + side * (14 + 2 * narrow), eyeY = height + 7 + 5 * narrow, eyeZ = s.z + 6 + 10 * narrow;
+      let reach = 14 + 2 * narrow, eyeY = height + 7 + 5 * narrow, eyeZ = s.z + 6 + 10 * narrow;
       let lens = 48 + 12 * narrow;
       // Hold a little wider at the moving decks. The pivot and both ends stay
       // fixed in the frame as the rider crosses, so the rotation is visible.
@@ -578,11 +579,20 @@ export class CameraDirector {
         aimX = lerp(aimX, m.x, k);
         aimY = lerp(aimY, y + (m.kind === 'seesaw' ? m.setting : 0), k);
         aimZ = lerp(aimZ, z, k);
-        eyeX = lerp(eyeX, m.x + side * 19, k);
+        reach = lerp(reach, 19, k);
         eyeY = lerp(eyeY, y + 9, k);
         eyeZ = lerp(eyeZ, z + 4, k);
         lens = lerp(lens, clamp(2 * Math.atan((half + 6) / (20 * this.cam.aspect)) / D, 45, 80), k);
       }
+      // Check the final boom, including the wider view of moving decks. Choose
+      // a side before the wall enters the shot and hold it to avoid rapid cuts.
+      const wallX = course.wallX(eyeZ);
+      if (course.walls.some(w => s.z - 40 <= w.zTop && Math.max(s.z, eyeZ) >= w.zBot)) {
+        if (s.x > course.wallX(s.z) + WALL_THICK / 2) this.dollySide = 1;
+        else if (aimX + reach > wallX - RIG.wallGap) this.dollySide = -1;
+      }
+      const eyeX = aimX + this.dollySide * reach;
+      eyeY = Math.max(eyeY, course.heightAt(eyeX, eyeZ, eyeY + 2) + RIG.clearance);
       this.cam.position.set(eyeX, eyeY, eyeZ);
       this.cam.lookAt(aimX, aimY, aimZ);
       this.cam.fov = lens;
