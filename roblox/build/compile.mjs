@@ -11,7 +11,7 @@ export const root = path.resolve(here, '../..');
 export const output = path.join(root, 'artifacts/roblox');
 const src = path.join(root, 'src');
 const inputs = [
-  'core/events', 'sim/step', 'sim/RiderState', 'sim/parkItems', 'sim/cape/ClothSim', 'sim/testRide',
+  'audio/AudioEngine', 'core/events', 'sim/step', 'sim/RiderState', 'sim/parkItems', 'sim/cape/ClothSim', 'sim/testRide',
   'world/course/descent', 'world/course/yard', 'world/course/park', 'world/course/endless',
   'ui/PracticeCoach', 'render/camera/CameraDirector', 'render/Whitebox', 'render/objects/Birds', 'render/objects/Particles',
   'config/controls', 'world/geology',
@@ -53,6 +53,12 @@ function section(source, start, end) {
 
 function adapt(file, s) {
   switch (file) {
+    case 'audio/AudioEngine.ts':
+      return fs.readFileSync(path.join(here,'Mix.ts'),'utf8')
+        .replace('// SOURCE CONSTANTS', section(s,'export interface AudioParams','export class AudioEngine'))
+        .replace('// SOURCE STATE', section(s,'  private hush','  private domHooked'))
+        .replace('// SOURCE VOICES', change(section(s,'  birdFlush(','  setMuted('),
+          'glide(this.bikeBus.gain, 1 - this.duck * 0.5, now, 0.1);','this.ac.duck(1 - this.duck * 0.5);'));
     case 'sim/ghost.ts':
       // Studio keeps previous runs in session memory. It does not need
       // the browser's localStorage format or a JSON parser.

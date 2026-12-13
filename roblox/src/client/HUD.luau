@@ -1,3 +1,4 @@
+local CrewPanel=require(script.Parent.CrewPanel)
 local Front = require(script.Parent.Front)
 local PracticeDisplay = require(script.Parent.PracticeDisplay)
 local InputDisplay = require(script.Parent.InputDisplay)
@@ -120,7 +121,9 @@ function HUD:render(app)
 		self.refresh=ride(self,app)
 		self.root.Visible=not app.hide
 	elseif app.state=="map" then app.panel:render(self)
+	elseif app.state=="crew" then CrewPanel.render(self,app)
 	else Front[app.state](self,app) end
+	if app.state=="ride" or app.state=="title" then CrewPanel.shortcut(self,app) end
 	self.gui:SetAttribute("State",app.state)
 	self.gui:SetAttribute("Mode",app.run.mode or "loading")
 	self.gui:SetAttribute("Route",app.run.route)

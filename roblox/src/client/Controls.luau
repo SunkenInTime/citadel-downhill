@@ -9,7 +9,7 @@ Controls.__index = Controls
 -- Esc and Start belong to the Roblox menu. P and the left D-pad take
 -- their place without interfering with chat, navigation or system UI.
 local bindings = {
-	P="pause", M="grid", B="edit", T="slow", G="ghost", Tab="guide",
+	N="mute", V="crew", P="pause", M="grid", B="edit", T="slow", G="ghost", Tab="guide",
 	LeftBracket="previous", RightBracket="next", KeypadEnter="confirm",
 	ButtonA="light", ButtonB="heavy", ButtonL1="heavy", ButtonX="trick", ButtonY="style",
 	ButtonSelect="restart", ButtonL3="camera", ButtonR3="hud", ButtonR1="edit",

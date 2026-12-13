@@ -102,6 +102,9 @@ function Front.guide(hud,app)
 		local hint = UI.label(p,row[4],140,top,width-158,step,14,UI.ink,false,"left")
 		hint.TextWrapped=true
 	end
+	local muted=app.audio.engine.muted
+	UI.button(p,(if source==1 then "N    " else "")..(if muted then "Sound off" else "Sound on"),22,height-48,132,35,
+		function() app:command("mute","pointer") end,UI.pale,UI.ink)
 	UI.button(p,"Back",width-116,height-48,94,35,function() app:command("back","pointer") end,UI.blue,UI.white)
 end
 

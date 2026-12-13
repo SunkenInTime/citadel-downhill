@@ -9,7 +9,7 @@ import { rockTexture, massif } from './rock.mjs';
 import { scenery } from './scenery.mjs';
 
 const sources = {
-  city: ['citadel', 0.47],
+  city: ['citadel', 1],
   rider: ['rider_bike', 0.32],
   gate: ['gate_arch', 0.49], aqueduct: ['aqueduct_arch', 0.46], ramp: ['bastion_ramp', 0.4],
   wall: ['fortress_wall_bay', 0.35], wallB: ['fortress_wall_bay_b', 0.33], wallC: ['fortress_wall_bay_c', 0.38],
@@ -22,7 +22,7 @@ const sources = {
 
 // The rose above the arch is procedural in the original Citadel.ts.
 function meridian() {
-  const pieces = [new TorusGeometry(21, 1.28, 6, 48), new TorusGeometry(17.4, 0.53, 4, 48), new OctahedronGeometry(6)];
+  const pieces = [new TorusGeometry(21, 1.28, 8, 64), new TorusGeometry(17.4, 0.53, 6, 64), new OctahedronGeometry(6)];
   for (let i = 0; i < 4; i++) {
     const angle = i * Math.PI / 2, length = i % 2 ? 23 : 27;
     pieces.push(new ConeGeometry(4.2, length, 4).translate(0, length / 2, 0).rotateZ(angle));
@@ -30,7 +30,7 @@ function meridian() {
   }
   for (const s of [-1, 1]) {
     const arc = [[62, -28], [40, -24], [27, -16], [20, -4]].map(([x, y]) => new Vector3(x * s, y, 0));
-    pieces.push(new TubeGeometry(new CatmullRomCurve3(arc), 18, 1.04, 5));
+    pieces.push(new TubeGeometry(new CatmullRomCurve3(arc), 24, 1.04, 6));
     pieces.push(new ConeGeometry(5, 22, 6).translate(s * 12, -18, 0));
   }
   return pieces.map(geo => {
@@ -127,7 +127,7 @@ function createAsset(name, primitives, ratio, look, bones, texture) {
       faces.push([vertex(indices[i]), vertex(indices[i + 1]), vertex(indices[i + 2])]);
   }
   const chunks = [];
-  split(faces, (batch, b, size) => chunks.push(encode(name + (name.startsWith('alpine') ? '_' : '') + (chunks.length + 1), batch, b, size, !!bones, texture)), name === 'alpine' || name === 'alpine1' ? 106 : name.startsWith('alpine') ? 225 : 2000);
+  split(faces, (batch, b, size) => chunks.push(encode(name + (city ? 'Fine' : name.startsWith('alpine') ? '_' : '') + (chunks.length + 1), batch, b, size, !!bones, texture)), name === 'alpine' || name === 'alpine1' ? 106 : name.startsWith('alpine') ? 225 : 2000);
   console.log(name, faces.length, 'triangles,', chunks.length, 'chunks');
   return chunks;
 }

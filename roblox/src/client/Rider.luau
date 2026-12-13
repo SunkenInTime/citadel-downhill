@@ -220,9 +220,10 @@ function Rider:update(s,elapsed,reset)
 	rig.Head = rig.Torso*pivot(bind.Head,CFrame.fromOrientation(-pitch*0.78,-lean*0.24-s.steer*0.12,lean*0.18))
 	poseLimbs(rig,s,lean,slide,air,wall,tuck,stand*go,sprint,sq)
 
-	Mesh.move("rider",self.parts,root)
+	-- Apply world motion in bone space so skinning and the dynamic cloth
+	-- use the same pose even on a frame that streams new terrain.
 	for name, deformation in rig do
-		local delta = CFrame.new(-bind[name])*deformation*CFrame.new(bind[name])
+		local delta = CFrame.new(-bind[name])*root*deformation*CFrame.new(bind[name])
 		for _, joint in self.joints[name] do joint.Transform = delta end
 	end
 	self.cape:update(s,root,rig,elapsed,reset)

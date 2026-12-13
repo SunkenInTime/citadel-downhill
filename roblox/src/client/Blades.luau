@@ -65,10 +65,10 @@ local function grow(kind, variant)
 	local violet, lilac = shade(palette.gentian), shade(palette.lupine)
 	local columns = {
 		{ shade(palette.depth[1]), pigment("154831"), shade(palette.tip[1]) },
-		{ shade(palette.depth[1]), pigment("245E27"), pigment("639735") },
-		{ pigment("133723"), pigment("386C21"), shade(palette.tip[2]) },
-		{ shade(palette.depth[2]), pigment("527D23"), pigment("A7C343") },
-		{ pigment("385922"), pigment("71952A"), shade(palette.tip[3]) },
+		{ shade(palette.depth[1]), pigment("275F2D"), pigment("639735") },
+		{ pigment("133723"), pigment("39712F"), shade(palette.tip[2]) },
+		{ shade(palette.depth[2]), pigment("568626"), pigment("A7C343") },
+		{ pigment("385922"), pigment("79A32B"), shade(palette.tip[3]) },
 	}
 	local function between(range) return rand(range[1],range[2]) end
 	local function blossom(p, dir, height, tint, seed, radius)
@@ -78,7 +78,7 @@ local function grow(kind, variant)
 		tri(point(p - axis),point(p + axis),center,columns[1][1],columns[3][2],columns[5][2])
 		-- Five lobes and a separate golden disc. A real lip on the rim
 		-- keeps upturned flowers visible even when skimming the grass.
-		local tilt = CFrame.Angles(rand(0.24,0.82),0,rand(-0.55,0.55))*CFrame.Angles(0,rand(0,tau),0)
+		local tilt = CFrame.Angles(rand(0.39,0.95),0,rand(-0.55,0.55))*CFrame.Angles(0,rand(0,tau),0)
 		local inner, outer = {}, {}
 		for j = 1,15 do
 			local angle = j*tau/15
@@ -95,26 +95,26 @@ local function grow(kind, variant)
 		end
 	end
 	if flower then
-		for _ = 1,5 do
+		for _ = 1,7 do
 			local x,z = rand(-2,2), rand(-2,2)
 			local roll = rand(0,1)
 			local cup = kind=="buttercup" or roll < palette.buttercupShare*0.60
-			local purple = not cup and roll > 0.87
+			local purple = not cup and roll > 0.936
 			local seed = if cup then pigment("E49522") elseif purple then ivory else amber
-			local stalk = rand(0.245,0.335)
-			for _ = 1,random:NextInteger(4,9) do
-				local a,r = rand(0,tau),rand(0.01,0.34)
+			local stalk = rand(0.272,0.369)
+			for _ = 1,random:NextInteger(4,10) do
+				local a,r = rand(0,tau),rand(0.015,0.51)
 				local u,v = (x+math.cos(a)*r+2)%4-2,(z+math.sin(a)*r+2)%4-2
 				root(u,v)
 				local tint = if cup then honey elseif purple then (if rand(0,1)>0.5 then violet else lilac) else ivory
 				local height = between(palette.flowerStand)*stalk
-				local radius = palette.flowerNearSize * between(palette.flowerR)
+				local radius = palette.flowerNearSize * between(palette.flowerR) * (if cup then 0.91 elseif purple then 0.93 else 1.12)
 				blossom(Vector3.new(u,0,v),Vector3.new(math.sin(a),0,math.cos(a)),height,tint,seed,radius)
 			end
 		end
 	else
 		local far = kind == "far"
-		local count = if near then 2110 elseif far then 500 else 2460
+		local count = if near then 2170 elseif far then 500 else 2460
 		local n = if far then 2 else 3
 		for _ = 1, count do
 			local x,z = rand(-size/2,size/2),rand(-size/2,size/2)
@@ -129,7 +129,7 @@ local function grow(kind, variant)
 			local tone = 2.87 + patch*2.64 + crown*2.11 + bend*1.14 + rand(-0.51,0.51)
 			local az = rand(0,tau)
 			local gust = Vector3.new(-0.29+0.55*crown,0,0.05 + bend*0.58)
-			local half = if near then between(palette.bladeW)*1.23 elseif far then rand(0.04,0.092) else rand(0.018,0.037)
+			local half = if near then between(palette.bladeW)*1.12 elseif far then rand(0.04,0.092) else rand(0.018,0.037)
 			for leaf = 0,n-1 do
 				local b1,b2,b3 = rand(0,1),rand(0,1),rand(0,1)
 				local splay = (leaf-(n-1)*0.5+skew)*3.4/n*span+(b3-0.5)*1.3

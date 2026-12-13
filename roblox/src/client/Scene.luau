@@ -1,6 +1,7 @@
 local Lighting = game:GetService("Lighting")
 local Horizon = require(script.Parent.Horizon)
 local Terrain = require(script.Parent.Terrain)
+local Basin = require(script.Parent.Basin)
 local Meadow = require(script.Parent.Meadow)
 local Structures = require(script.Parent.Structures)
 local Whitebox = require(script.Parent.Whitebox)
@@ -23,7 +24,11 @@ function Scene.new()
 	local grade=Instance.new("ColorGradingEffect")
 	grade.TonemapperPreset=Enum.TonemapperPreset.Retro
 	grade.Parent=Lighting
-	return setmetatable({root=folder("Citadel Downhill",workspace),skies={}},Scene)
+	local bloom=Instance.new("BloomEffect")
+	bloom.Name="Sun bloom"
+	bloom.Intensity,bloom.Size,bloom.Threshold=0.23,19,0.63
+	bloom.Parent=Lighting
+	return setmetatable({bloom=bloom,root=folder("Citadel Downhill",workspace),skies={}},Scene)
 end
 
 local function setSky(self,practice)
@@ -35,6 +40,7 @@ local function setSky(self,practice)
 	end
 	layer.parent.Parent=self.root
 	self.sky=layer
+	self.bloom.Enabled=not practice
 	Lighting.FogColor=Color3.fromHex("DDEAFA")
 	Lighting.FogStart=if practice then 43 else 5000
 	Lighting.FogEnd=if practice then 145 else 100000
@@ -54,6 +60,7 @@ function Scene:load(run,progress)
 		if self.world then self.world:Destroy() end
 		self.world=folder("Course",self.root)
 		self.ground=Terrain.new(self.world,c,practice)
+		self.basin=if practice then nil else Basin.new(self.world,c)
 		self.meadow,self.structures,self.blocks=nil,nil,nil
 		if self.shadow then self.shadow:destroy() end
 		self.shadow=Shadow.new(self.root,practice)
@@ -98,6 +105,7 @@ function Scene:draw(run,delta,view,showGhost)
 	if self.blocks then
 		self.blocks:update(run.s.runTime,sample.z)
 	else
+		if self.basin then self.basin:draw(eye) end
 		self.ground:horizon(eye)
 		self.meadow:update(view.CFrame,run.s,run.t)
 		self.structures:update(point,run.s,eye,run.t)
@@ -110,7 +118,7 @@ function Scene:draw(run,delta,view,showGhost)
 	cape.drive.updraft=if run.course:updraftAt(sample.x,sample.y,sample.z) then 1 else 0
 	cape.drive.chargeLeft=run.s.glideCharge/(1.6+0.2*run.s.tier)
 	self.rider:update(sample,delta,run.snap)
-	self.shadow:update(run.course,self.rider,sample)
+	self.shadow:update(run.course,self.rider,sample,run.snap)
 	self.spray:update(run,view,delta)
 	if self.ghost then
 		local pose = showGhost and run:ghostPose()

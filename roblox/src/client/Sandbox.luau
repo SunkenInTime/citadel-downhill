@@ -1,3 +1,4 @@
+local Ride = require(game:GetService("ReplicatedStorage").Race.Ride)
 local E = game:GetService("ReplicatedStorage").Engine
 local yard = require(E.world.course.yard)
 local runs = require(E.world.course.park)
@@ -6,7 +7,7 @@ local Workbench = require(script.Parent.Workbench)
 local Sandbox = {}
 Sandbox.__index = Sandbox
 local options = {
-	approach={16,24,36}, speed={0,10,17,24}, extra={"none",unpack(yard.approachItems)}, size={0,1,2},
+	approach=Ride.runups, speed=Ride.speeds, extra={"none",unpack(yard.approachItems)}, size={0,1,2},
 }
 local function fieldLabel(f,v)
 	if f=="piece" then return yard.pieces[v] end

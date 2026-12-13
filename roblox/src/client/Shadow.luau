@@ -6,6 +6,7 @@ local texture
 local Shadow = {}
 Shadow.__index = Shadow
 
+local treadSteps=13
 local function softDisc()
 	if texture then return texture end
 	local n = 64
@@ -43,7 +44,8 @@ end
 function Shadow.new(parent,practice)
 	return setmetatable({
 		cast = decals(8,parent,if practice then Color3.fromHex("436399") else Color3.fromHex("101A28")),
-		base = decals(1,parent,if practice then Color3.fromHex("24355B") else Color3.fromHex("071A16")),
+		track = {},
+		base = decals(if practice then 1 else 1+treadSteps,parent,if practice then Color3.fromHex("24355B") else Color3.fromHex("071A16")),
 		practice = practice,
 	},Shadow)
 end
@@ -56,7 +58,32 @@ local function disc(batch,index,center,length,width)
 	m:SetPosition(v[4],center-length+width)
 end
 
-function Shadow:update(course,rider,s)
+-- As the grass is pressed down, expose the dark undergrowth along the
+-- actual trail of the tyres. Reuse the contact shadow mesh. The history
+-- is measured in metres so a slow turn stays as narrow as a fast one.
+local function track(self,course,s,ground,along,across)
+	local samples=self.track
+	local point=ground.Position+along*0.39
+	local last=samples[1]
+	if last and (point-last.center).Magnitude>4 then table.clear(samples);last=nil end
+	if not last or (point-last.center).Magnitude>0.42 then
+		local grass=s.air<0.5 and s.wallRoll<0.05 and math.abs(ground.Position.Y-s.y)<0.5
+			and course.hf:mapAt(s.x,s.z,0)>0.45 and course.hf:mapAt(s.x,s.z,3)<0.5
+		table.insert(samples,1,{center=point,across=across,along=along,grass=grass})
+		if #samples>treadSteps then table.remove(samples) end
+	end
+	for i=1,treadSteps do
+		local step=samples[i]
+		if step and step.grass then
+			local fade=1-(i/treadSteps)^3
+			disc(self.base,i+1,step.center-ground.Position-Vector3.yAxis*0.067,step.along*0.82,step.across*(0.73*fade))
+		else
+			disc(self.base,i+1,Vector3.zero,Vector3.zero,Vector3.zero)
+		end
+	end
+end
+
+function Shadow:update(course,rider,s,reset)
 	local x,z = s.x,s.z
 	local h = course:heightAt(x,z,s.y+0.35)
 	local height = math.clamp(s.y-h,0,12)
@@ -73,7 +100,12 @@ function Shadow:update(course,rider,s)
 	local ground = CFrame.new(origin+n*(if self.practice then 0.046 else 0.13))
 	cast.part.CFrame,base.part.CFrame = ground,ground
 	local sn,cs = math.sin(s.heading),math.cos(s.heading)
-	disc(base,1,Vector3.zero,(back*cs+right*sn)*1.06,(right*cs-back*sn)*0.28)
+	local along,across=back*cs+right*sn,right*cs-back*sn
+	disc(base,1,Vector3.zero,along*1.06,across*0.28)
+	if not self.practice then
+		if reset then table.clear(self.track) end
+		track(self,course,s,ground,along,across)
+	end
 	local light = sun/math.max(0.26,sun:Dot(n))
 	local function project(p)
 		local rel = p-origin

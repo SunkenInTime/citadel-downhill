@@ -12,6 +12,11 @@ const linear = c => (c < 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 
 
 export function shader(asset, look, sun, unoccluded) {
   const { RIDER: r, CITADEL: c } = look;
+  const paints = new Map();
+  const paint = hex => {
+    if (!paints.has(hex)) paints.set(hex, rgb(hex).map(v => v < 10.314 ? v / (12.92*255) : ((v/255+0.055)/1.055)**2.4));
+    return paints.get(hex);
+  };
   const rider = {
     Rider_Boots: [r.bootShade, r.bootLit], Rider_Skin: [r.skinShade, r.skinLit],
     Rider_SuitWhite: [r.suitShade, r.suitLit], Rider_Hair: [r.hairLit, r.hairTip],
@@ -58,35 +63,40 @@ export function shader(asset, look, sun, unoccluded) {
       const moss = smooth(0.48, 0.86, ny) * smooth(145, 12, y);
       return mix(mix(granite, rgb(0xebdcbd), sunK * 0.9), rgb(0x587444), moss);
     }
-    const lit = light > 0.03 && (!unoccluded || unoccluded(p.position, k));
     if (asset === 'city' || ['gate', 'aqueduct', 'ramp'].includes(asset)) {
-      if (m === 'Meridian') return mix(rgb(0xeb912b), rgb(0xfffcac), 0.65 + 0.5 * light);
+      if (m === 'Meridian') return mix(rgb(look.REGALIA.amber), tint(rgb(look.REGALIA.gold), 1.43),
+        smooth(-0.45, 0.58, light));
       const dome = m === 'Citadel_DomeCream', recess = m === 'Citadel_DarkRecess';
-      const crease = smooth(0.82, 0.32, ao);
-      const half = rgb(dome ? c.domeHalf : c.limestoneHalf);
-      let shadow = mix(rgb(c.shadowCore), rgb(c.shadowUp), clamp(0.11 + ny * 0.48));
-      shadow = tint(shadow, 0.8 + 0.2 * ao);
-      if (asset === 'city') {
-        const q = c.portal;
-        const radius = Math.hypot(x - q.x, Math.max(0, y - q.spring));
-        const throat = radius >= q.inner - 2 && radius <= q.outer + 2 &&
-          y > q.base - 1 && z >= q.z[0] - 1 && z <= q.z[1] + 1;
-        if (throat) {
-          const across = radius ? ((q.x - x) * nx - Math.max(0, y - q.spring) * ny) / radius : 0;
-          shadow = mix(shadow, half, Math.pow(clamp(across), 0.7) * q.bounce);
-        }
-        if (Math.abs(x - c.spire.x) < c.spire.half && Math.abs(z - c.spire.z) < 16 && y > c.spire.from)
-          shadow = mix(shadow, half, 0.44);
+      const spire = asset === 'city' && Math.abs(x - c.spire.x) < c.spire.half &&
+        Math.abs(z - c.spire.z) < c.spire.half && y > c.spire.from;
+      // StoneMaterial's band edges and portal bounce, evaluated in model
+      // space. Keep the blue fill separate from the moving aerial veil.
+      const crease = dome ? 0 : smooth(...c.creaseAo, ao);
+      const half = paint(dome ? c.domeHalf : c.limestoneHalf);
+      const cream = tint(paint(dome ? c.domeLit : c.limestoneLit),
+        dome ? c.domeLitGain : c.limestoneLitGain);
+      const top = tint(mix(cream, half, crease * c.creaseLit), 1 - (1 - ao) * c.litAoStrength);
+      const mid = tint(half, (1 + ao) * 0.5);
+      let shadow = mix(paint(c.shadowCore), paint(c.shadowUp), clamp(ny) * c.shadowUpMix);
+      shadow = mix(shadow, paint(c.recess), (1 - ao) * c.aoDeepen);
+      if (dome) shadow = mix(shadow, [1, 1, 1], 0.08);
+      shadow = tint(shadow, 1 - crease * c.creaseShade);
+      if (spire) shadow = mix(shadow, half, 0.42);
+      if (asset === 'city' && !dome && !recess) {
+        const q = c.portal, dy = Math.max(0, y - q.spring), dx = x - q.x;
+        const r = Math.hypot(dx, dy), inv = 1 / Math.max(1, r);
+        const throat = smooth(q.z[0]-1, q.z[0]+1, z) * smooth(q.z[1]+1, q.z[1]-1, z) *
+          smooth(q.inner-2, q.inner, r) * smooth(q.outer+2, q.outer, r) * smooth(q.base-1, q.base+2, y);
+        const across = clamp((-dx * nx - dy * ny) * inv);
+        const source = smooth(-0.15, 0.45, (dx * sun[0] + dy * sun[1]) * inv);
+        shadow = mix(shadow, half, throat * across ** 0.7 * source * q.bounce);
       }
-      const cream = mix(rgb(dome ? c.domeLit : c.limestoneLit), half, 0.31 * crease);
-      const key = mix(half, cream, smooth(0.02, 0.29, light));
-      let color = recess ? rgb(c.recess) : lit ? key : shadow;
-      if (asset === 'city') {
-        color = mix(color, rgb(0x7585ec), lit ? 0.015 : 0.16);
-        color = mix(color, rgb(c.mist), 0.92 * Math.exp(-Math.max(0, y - 6) / 53));
-      }
-      return color;
+      const lit = spire || (light > 0.05 && (!unoccluded || unoccluded(p.position, k)));
+      const colors = recess ? paint(c.recess) : lit ? mix(mix(shadow,mid,smooth(0.05,0.19,light)),
+        top,smooth(0.33,0.47,light)) : shadow;
+      return colors.map(linear);
     }
+    const lit = light > 0.03 && (!unoccluded || unoccluded(p.position, k));
     const moss = m === 'Fortress_Moss';
     const trim = m === 'Fortress_TrimLight';
     const shade = moss ? rgb(0x143431) : trim ? rgb(0x5669a9) : rgb(0x253476);

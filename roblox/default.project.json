@@ -42,7 +42,10 @@
         "$path": "../artifacts/roblox/generated/Manifest.txt"
       },
       "Race": {
-        "$path": "src/shared"
+        "$path": "src/shared",
+        "SoundBank": {
+          "$path": "../public/assets/audio/manifest.json"
+        }
       }
     },
     "ServerScriptService": {
@@ -61,6 +64,12 @@
         "Citadel": {
           "$path": "src/client"
         }
+      }
+    },
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "PreviewAudio": {
+        "$path": "src/studio/PreviewAudio.luau"
       }
     }
   }
