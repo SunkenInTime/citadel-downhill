@@ -1,11 +1,12 @@
+--!native
+--!optimize 2
 -- Solve the web cloth in a frame that follows the bike. The solver keeps
 -- world axes and air speed, even if a long frame skips some simulation time.
 local Assets = game:GetService("AssetService")
 local E = game:GetService("ReplicatedStorage").Engine
 local wind = require(E.config.tuning).CAPE_SIM
-local tickLength = 1/120
-local Cloth = require(E.sim.cape.ClothSim).ClothSim
-local new = require(E.lualib_bundle).__TS__New
+local tickLength = 1 / 120
+local CapeCloth = require(script.Parent.CapeCloth)
 local Mesh = require(script.Parent.Mesh)
 local Cape = {}
 Cape.__index = Cape
@@ -14,22 +15,22 @@ local embroidery
 local function fabric()
 	if embroidery then return embroidery end
 	local n = 384
-	local image = assert(Assets:CreateEditableImage({Size = Vector2.new(n,n)}))
-	local pixels = buffer.create(n*n*4)
+	local image = assert(Assets:CreateEditableImage({ Size = Vector2.new(n, n) }))
+	local pixels = buffer.create(n * n * 4)
 	for i = 0, n - 1 do
 		local v = (i + 0.5) / n
-		local width = 0.28 + 0.62 * v^0.75
+		local width = 0.28 + 0.62 * v ^ 0.75
 		local y = math.abs((v - 0.61) * 1.08)
 		for j = 0, n - 1 do
 			local x = math.abs((j + 0.5) / n - 0.5) * width
-			local r = math.sqrt(x*x+y*y)
-			local point = math.min(x + 0.215*y, y + 0.31*x)
-			local edge = math.min(width*0.5-x, (1-v)*1.08)
+			local r = math.sqrt(x * x + y * y)
+			local point = math.min(x + 0.215 * y, y + 0.31 * x)
+			local edge = math.min(width * 0.5 - x, (1 - v) * 1.08)
 			local gold = (point < 0.061 and r > 0.024) or math.abs(r - 0.155) < 0.007
 				or math.abs(edge - 0.035) < 0.011 or math.abs(edge - 0.06) < 0.0035
 			local k = (i * n + j) * 4
-			local cord = if (i+j)%4<2 then 3 else -2
-			local warm = math.floor(7 * v + math.noise(j*0.25,i*0.25) * 5 + cord)
+			local cord = if (i + j) % 4 < 2 then 3 else -2
+			local warm = math.floor(7 * v + math.noise(j * 0.25, i * 0.25) * 5 + cord)
 			buffer.writeu32(pixels, k, if gold then 0xff96e5ff else 0xff2630ee + warm * 257)
 		end
 	end
@@ -40,17 +41,8 @@ end
 
 local function panel(m, verts, uv, colors, a, b, c)
 	local face = m:AddTriangle(verts[a], verts[b], verts[c])
-	m:SetFaceUVs(face, {uv[a],uv[b],uv[c]})
-	m:SetFaceColors(face, {colors[a],colors[b],colors[c]})
-end
-
-local function xyz(v)
-	return {v.X, v.Y, v.Z}
-end
-
-local function capsule(list, k, a, b, r)
-	list[k], list[k+1], list[k+2] = a.X, a.Y, a.Z
-	list[k+3], list[k+4], list[k+5], list[k+6] = b.X, b.Y, b.Z, r
+	m:SetFaceUVs(face, { uv[a], uv[b], uv[c] })
+	m:SetFaceColors(face, { colors[a], colors[b], colors[c] })
 end
 
 local heights = {}
@@ -65,22 +57,46 @@ local function dorsalFields()
 	return fields
 end
 
+local shadeLUT = table.create(256)
+for idx = 0, 255 do
+	local intensity = 0.73 + 0.27 * (idx / 255)
+	shadeLUT[idx] = Color3.new(intensity, intensity ^ 1.7, intensity ^ 1.4)
+end
+
+local offsets = {}
+for name, node in Mesh.nodes do
+	offsets[name] = Vector3.new(unpack(node.offset))
+end
+local spacer = Vector3.new(0, wind.collarUp, wind.collarBack)
+local anchorOffL = offsets.CapeAnchorLeft + spacer
+local anchorOffC = offsets.CapeAnchorCenter + spacer
+local anchorOffR = offsets.CapeAnchorRight + spacer
+local headCapOff = offsets.Head + Vector3.new(0, 0.135, -0.026)
+local bikeCapA = Vector3.new(0, 0.95, 0.2)
+local bikeCapB = Vector3.new(0, 0.95, 0.54)
+local upVec = Vector3.yAxis
+local sun = Vector3.new(-0.57, 0.74, 0.35)
+local breezeX, breezeY, breezeZ = wind.breeze[1], wind.breeze[2], wind.breeze[3]
+local breezeSpX, breezeSpY, breezeSpZ = wind.breezePerSpeed[1], wind.breezePerSpeed[2], wind.breezePerSpeed[3]
+local skinHalf = wind.skin * 0.5
+
 function Cape.new(parent, simple, color)
-	local cloth = if simple then nil else new(Cloth)
+	local cloth = if simple then nil else CapeCloth.new()
 	local cols, rows = if cloth then cloth.cols else 7, if cloth then cloth.rows else 10
+	local total = cols * rows
 	local m = Mesh.editable()
-	local verts, uv, colors = {}, {}, {}
-	for j = 0, rows-1 do
-		local v = j / (rows-1)
-		for i = 0, cols-1 do
-			local u = i / (cols-1)
-			local k = j*cols+i+1
-			verts[k] = m:AddVertex(Vector3.new((u-0.5)*0.94, -v, v))
-			uv[k] = m:AddUV(Vector2.new(u,v))
-			colors[k] = m:AddColor(Color3.new(1,1,1), 1)
+	local verts, uv, colors = table.create(total), table.create(total), table.create(total)
+	for j = 0, rows - 1 do
+		local v = j / (rows - 1)
+		for i = 0, cols - 1 do
+			local u = i / (cols - 1)
+			local k = j * cols + i + 1
+			verts[k] = m:AddVertex(Vector3.new((u - 0.5) * 0.94, -v, v))
+			uv[k] = m:AddUV(Vector2.new(u, v))
+			colors[k] = m:AddColor(Color3.new(1, 1, 1), 1)
 			if i > 0 and j > 0 then
-				panel(m,verts,uv,colors,k-cols-1,k-1,k)
-				panel(m,verts,uv,colors,k-cols-1,k,k-cols)
+				panel(m, verts, uv, colors, k - cols - 1, k - 1, k)
+				panel(m, verts, uv, colors, k - cols - 1, k, k - cols)
 			end
 		end
 	end
@@ -88,124 +104,163 @@ function Cape.new(parent, simple, color)
 	part.TextureContent = fabric()
 	if color then part.Color = color end
 	part.Parent = parent
+
+	local stitchOff = table.create(cols)
+	for i = 1, cols do
+		local x = (2 * (i - 1) / (cols - 1) - 1) * 0.129
+		stitchOff[i] = offsets.CapeAnchorCenter + Vector3.new(x, 0, 0.006)
+	end
+
 	return setmetatable({
 		mesh = packed, part = part, cloth = cloth, verts = verts, colors = colors,
-		cols = cols, rows = rows, points = table.create(cols*rows), timer = 0,
+		cols = cols, rows = rows, points = table.create(total, Vector3.zero),
+		lastShade = table.create(total, -1), stitchOff = stitchOff, timer = 0,
 		drive = {
-			wind = {0, 0, 0}, frameVel = {0,0,0},
-			torsoR = 0.16, backs = if simple then {} else dorsalFields(), capsules = {}, capsuleCount = 4,
-			ellipsoids = {}, ellipsoidCount = 1, updraft = 0, still = 0,
-			chargeLeft = 1, glide = 0, time = 0,
+			wind = Vector3.zero, vel = Vector3.zero, frameVel = Vector3.zero,
+			al = Vector3.zero, ac = Vector3.zero, ar = Vector3.zero,
+			right = Vector3.xAxis, up = Vector3.yAxis, back = Vector3.zAxis,
+			torsoA = Vector3.zero, torsoB = Vector3.zero,
+			torsoR = 0.16, backs = if simple then {} else dorsalFields(),
+			capA = table.create(4, Vector3.zero), capB = table.create(4, Vector3.zero),
+			capR = { 0.15, 0.055, 0.055, 0.075 }, capsuleCount = 4,
+			elPos = Vector3.zero, elAx = Vector3.xAxis, elAy = Vector3.yAxis, elAz = Vector3.zAxis,
+			elRx = 0.07, elRy = 0.37, elRz = 0.37, ellipsoidCount = 1,
+			updraft = 0, still = 0, chargeLeft = 1, glide = 0, time = 0,
+			groundY = 0, speed = 0, tuck = 0, grind = 0,
 		},
 	}, Cape)
 end
 
-local sun = Vector3.new(-0.57, 0.74, 0.35)
 local function outside(f, cf, anchor)
 	local p = cf:PointToObjectSpace(anchor)
-	local x, y = (p.X-f.x0)/f.cell, (p.Y-f.y0)/f.cell
+	local invCell = 1 / f.cell
+	local x, y = (p.X - f.x0) * invCell, (p.Y - f.y0) * invCell
 	if x < -1 or x > f.nx or y < -1 or y > f.ny then return anchor end
-	local i = math.clamp(math.round(y),0,f.ny-1)*f.nx + math.clamp(math.round(x),0,f.nx-1)
-	return anchor + cf.ZVector * math.max(0, f.z[i]+wind.skin*0.5-p.Z)
+	local i = math.clamp(math.round(y), 0, f.ny - 1) * f.nx + math.clamp(math.round(x), 0, f.nx - 1)
+	local push = f.z[i] + skinHalf - p.Z
+	if push > 0 then
+		return anchor + cf.ZVector * push
+	end
+	return anchor
 end
 
-local offsets = {}
-for name, node in Mesh.nodes do offsets[name] = Vector3.new(unpack(node.offset)) end
-
 function Cape:update(s, root, rig, dt, reset)
-	local world = Vector3.new(s.x,s.y,s.z)
+	local world = Vector3.new(s.x, s.y, s.z)
 	root -= world
-	local body = root*rig.Torso
-	local spacer = Vector3.new(0,wind.collarUp,wind.collarBack)
-	local al, ac, ar = body*(offsets.CapeAnchorLeft+spacer), body*(offsets.CapeAnchorCenter+spacer), body*(offsets.CapeAnchorRight+spacer)
+	local body = root * rig.Torso
+	local al, ac, ar = body * anchorOffL, body * anchorOffC, body * anchorOffR
 	local d = self.drive
-	for _, f in d.backs do
-		local cf = root*rig[f.name]
-		f.o, f.ax, f.ay, f.az = xyz(cf.Position), xyz(cf.XVector), xyz(cf.YVector), xyz(cf.ZVector)
-		al, ac, ar = outside(f,cf,al), outside(f,cf,ac), outside(f,cf,ar)
+	local backs = d.backs
+	for i = 1, #backs do
+		local f = backs[i]
+		local cf = root * rig[f.name]
+		f.o, f.ax, f.ay, f.az = cf.Position, cf.XVector, cf.YVector, cf.ZVector
+		al = outside(f, cf, al)
+		ac = outside(f, cf, ac)
+		ar = outside(f, cf, ar)
 	end
-	self.part.CFrame = CFrame.new(ac+world)
+	self.part.CFrame = CFrame.new(ac + world)
 	local elapsed = math.min(dt, 0.05)
 	if reset then self.timer, d.time = 0, 0 end
-	self.timer = math.min(self.timer+elapsed,2*tickLength)
+	self.timer = math.min(self.timer + elapsed, 2 * tickLength)
 	d.time += elapsed
 	if not reset and self.timer < tickLength then return end
-	local right, up, back = root.RightVector, root.UpVector, -root.LookVector
 	local cloth = self.cloth
 	local cols, rows, points = self.cols, self.rows, self.points
+	local total = cols * rows
 	if cloth then
-		d.al, d.ac, d.ar = xyz(al), xyz(ac), xyz(ar)
-		local sh,ch = math.sin(s.heading),math.cos(s.heading)
-		d.right,d.up,d.back = {ch,0,-sh},{0,1,0},{sh,0,ch}
-		local gust = (1+0.22*math.sin(d.time*0.7)+0.12*math.sin(d.time*1.9+1.3))*(if d.still>0 then wind.breezeStill else 1)
-		for j = 1,3 do d.wind[j] = (wind.breeze[j]+wind.breezePerSpeed[j]*s.speed)*gust end
-		d.vel = {s.vx,s.vy,s.vz}
-		d.frameVel = d.vel
-		d.torsoA = xyz(root * rig.Pelvis * offsets.Pelvis)
-		d.torsoB = xyz(root*rig.Head*offsets.Head)
-		d.groundY, d.speed, d.tuck, d.grind = (self.surface or s.y)-s.y, s.speed, s.tuck, s.grind
-		local head = root*rig.Head*(offsets.Head+Vector3.new(0,0.135,-0.026))
-		capsule(d.capsules,0,head,head,0.15)
-		capsule(d.capsules,7,body*offsets.UpperArmL,root*rig.ForearmL*offsets.ForearmL,0.055)
-		capsule(d.capsules,14,body*offsets.UpperArmR,root*rig.ForearmR*offsets.ForearmR,0.055)
-		local bike = root*rig.FrameGroup
-		capsule(d.capsules,21,bike*Vector3.new(0,0.95,0.2),bike*Vector3.new(0,0.95,0.54),0.075)
-		local hub = root*rig.RearWheel*offsets.RearWheel
-		local e = d.ellipsoids
-		e[0], e[1], e[2] = hub.X,hub.Y,hub.Z
-		e[3], e[4], e[5] = bike.XVector.X,bike.XVector.Y,bike.XVector.Z
-		e[6], e[7], e[8] = bike.YVector.X,bike.YVector.Y,bike.YVector.Z
-		e[9], e[10], e[11] = bike.ZVector.X,bike.ZVector.Y,bike.ZVector.Z
-		e[12], e[13], e[14] = 0.07,0.37,0.37
+		d.al, d.ac, d.ar = al, ac, ar
+		local sh, ch = math.sin(s.heading), math.cos(s.heading)
+		d.right = Vector3.new(ch, 0, -sh)
+		d.up = upVec
+		d.back = Vector3.new(sh, 0, ch)
+		local gust = (1 + 0.22 * math.sin(d.time * 0.7) + 0.12 * math.sin(d.time * 1.9 + 1.3))
+			* (if d.still > 0 then wind.breezeStill else 1)
+		local sp = s.speed
+		d.wind = Vector3.new((breezeX + breezeSpX * sp) * gust, (breezeY + breezeSpY * sp) * gust, (breezeZ + breezeSpZ * sp) * gust)
+		local vel = Vector3.new(s.vx, s.vy, s.vz)
+		d.vel, d.frameVel = vel, vel
+		local headCF = root * rig.Head
+		d.torsoA = root * rig.Pelvis * offsets.Pelvis
+		d.torsoB = headCF * offsets.Head
+		d.groundY, d.speed, d.tuck, d.grind = (self.surface or s.y) - s.y, sp, s.tuck, s.grind
+		local head = headCF * headCapOff
+		local capA, capB = d.capA, d.capB
+		capA[1], capB[1] = head, head
+		capA[2], capB[2] = body * offsets.UpperArmL, root * rig.ForearmL * offsets.ForearmL
+		capA[3], capB[3] = body * offsets.UpperArmR, root * rig.ForearmR * offsets.ForearmR
+		local bike = root * rig.FrameGroup
+		capA[4], capB[4] = bike * bikeCapA, bike * bikeCapB
+		d.elPos = root * rig.RearWheel * offsets.RearWheel
+		d.elAx, d.elAy, d.elAz = bike.XVector, bike.YVector, bike.ZVector
 		if reset then cloth:reset(d) end
-		while self.timer>=tickLength do
-			cloth:step(d,tickLength)
+		while self.timer >= tickLength do
+			cloth:step(d, tickLength)
 			self.timer -= tickLength
 		end
 		-- Measure from the actual pinned collar of the last fixed step.
-		-- The current pose may have travelled another half wheel by now.
-		local anchor = cloth.anchorPrev
-		local origin = Vector3.new(anchor[3],anchor[4],anchor[5])
+		local origin = cloth.anchorPrev[2]
 		local pos = cloth.pos
-		for i = 1, #self.verts do
-			local k = (i-1)*3
-			points[i] = Vector3.new(pos[k],pos[k+1],pos[k+2])-origin
+		for i = 1, total do
+			points[i] = pos[i] - origin
 		end
 	else
 		self.timer = 0
-		-- Remote riders' cloth follows their interpolated bike and speed
-		-- without running an additional constraint solver per spectator.
-		local stretch = math.clamp(s.speed/18,0,1)
-		for j = 0, rows-1 do
-			local v = j/(rows-1)
-			local sway = 0.095 * math.sin(d.time*7 - v*5) * v
-			local wave = 0.07 * math.sin(d.time*11 - v*8) * v
-			for i = 0, cols-1 do
-				local x = (i/(cols-1)-0.5) * (0.26 + 0.59*v^0.75)
-				points[j*cols+i+1] = body.RightVector*(x+sway-0.14*v) + back*(v*(0.6+0.42*stretch))
-					+ up*(v*(-0.74+0.43*stretch) + wave + 0.024*math.sin(17*x))
+		local up, back = root.UpVector, -root.LookVector
+		local bodyRight = body.RightVector
+		local stretch = math.clamp(s.speed / 18, 0, 1)
+		local invRows = 1 / (rows - 1)
+		local invCols = 1 / (cols - 1)
+		local t = d.time
+		for j = 0, rows - 1 do
+			local v = j * invRows
+			local sway = 0.095 * math.sin(t * 7 - v * 5) * v
+			local wave = 0.07 * math.sin(t * 11 - v * 8) * v
+			local w = 0.26 + 0.59 * v ^ 0.75
+			local baseBack = back * (v * (0.6 + 0.42 * stretch))
+			local baseUp = v * (-0.74 + 0.43 * stretch) + wave
+			local rowBase = j * cols
+			for i = 0, cols - 1 do
+				local x = (i * invCols - 0.5) * w
+				points[rowBase + i + 1] = bodyRight * (x + sway - 0.14 * v) + baseBack
+					+ up * (baseUp + 0.024 * math.sin(17 * x))
 			end
 		end
 	end
 	-- The physical constraints have skin clearance. Sew the visible top
 	-- edge directly to the jersey, including when the rider folds forward.
-	for i = 1,cols do
-		local x = (2*(i-1)/(cols-1)-1)*0.129
-		local stitch = body*(offsets.CapeAnchorCenter+Vector3.new(x, 0, 0.006))-ac
-		local delta = stitch-points[i]
+	local stitchOff = self.stitchOff
+	for i = 1, cols do
+		local stitch = body * stitchOff[i] - ac
+		local delta = stitch - points[i]
 		points[i] = stitch
-		points[i+cols] += delta*0.48
+		points[i + cols] += delta * 0.48
 	end
 	local m = self.mesh
-	for i, id in self.verts do
-		m:SetPosition(id,points[i])
-		local u = (i-1)%cols
-		local a = points[if u < cols-1 then i+1 else i] - points[if u > 0 then i-1 else i]
-		local b = points[if i <= cols*(rows-1) then i+cols else i] - points[if i > cols then i-cols else i]
-		local n = b:Cross(a)
-		local intensity = 0.73 + 0.27*math.abs(n:Dot(sun))/math.max(n.Magnitude,0.0001)
-		m:SetColor(self.colors[i], Color3.new(intensity,intensity^1.7,intensity^1.4))
+	local verts, colors, lastShade = self.verts, self.colors, self.lastShade
+	local lastRowStart = cols * (rows - 1)
+	for r = 0, rows - 1 do
+		local base = r * cols
+		local hasUp = r > 0
+		local hasDn = r < rows - 1
+		for c = 1, cols do
+			local i = base + c
+			local p = points[i]
+			m:SetPosition(verts[i], p)
+			local a = (if c < cols then points[i + 1] else p) - (if c > 1 then points[i - 1] else p)
+			local b = (if hasDn then points[i + cols] else p) - (if hasUp then points[i - cols] else p)
+			local n = vector.cross(b, a)
+			local mag = vector.magnitude(n)
+			local nd = math.abs(vector.dot(n, sun)) / (if mag > 0.0001 then mag else 0.0001)
+			local idx = math.floor(nd * 255 + 0.5)
+			if idx > 255 then idx = 255 end
+			if idx ~= lastShade[i] then
+				lastShade[i] = idx
+				m:SetColor(colors[i], shadeLUT[idx])
+			end
+		end
 	end
+	local _ = lastRowStart
 end
 
 function Cape:destroy()
