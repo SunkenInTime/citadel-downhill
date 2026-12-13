@@ -103,3 +103,25 @@ for _, case in expected.cases do
 end
 print(string.format("%d of %d trajectories match", #expected.cases - failed, #expected.cases))
 assert(failed == 0, "Luau diverged from web game")
+
+if #expected.stream > 0 then
+	local imul = require("./generated/Engine/Compat").imul
+	local hf = endless.hf
+	local names = {"height", "flowers", "sun"}
+	for _, check in expected.stream do
+		endless:stream(check.z)
+		assert(hf.rowLo == check.startRow, "Endless retired live terrain")
+		for i, field in {hf.h, hf.map, hf.ceil} do
+			local hash = 2166136261
+			for row = check.endRow - 4, check.endRow - 1 do
+				local base = hf:idx(0, row)
+				for col = 0, hf.nx - 1 do
+					hash = imul(bit32.bxor(hash, buffer.readu32(field.data, (base + col) * 4)), 16777619)
+				end
+			end
+			assert(check.hashes[i] == hash, "Endless " .. names[i] .. " diverged at " .. check.endRow)
+		end
+	end
+	assert(hf.rowLo > 0, "Endless never recycled a row")
+	print("Matched web height, flower and sun data through", #expected.stream, "Endless updates")
+end

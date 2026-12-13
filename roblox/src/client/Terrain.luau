@@ -200,29 +200,49 @@ end
 
 function Terrain.meadowTexture() return texture("Meadow") end
 
-local function tilePart(self, tx, tz, stride, distant)
+-- Past the playable ring, sample the same terrain profile the web
+-- generator uses to close its last wall. Gradually widen row spacing as
+-- the hills disappear into the blue of the mountains.
+local beyond = { 16, 32, 48, 64, 80, 96, 128, 160, 192, 224, 256, 304, 368, 448, 576 }
+
+local function skyline(profile, hf, x, z, wall, depth)
+	local h = profile:height(math.max(hf.x0, x), z) + math.min(x - hf.x0, 0) * 0.035
+	local _, value = surface(x, z, wall, 0.31, 0, Terrain.cloud(x, z, 0), 0)
+	local tint = cool:Lerp(hot, value):Lerp(Color3.new(0.79, 0.78, 0.95), smooth(0, 576, depth) * 0.95)
+	return h - 0.54, tint.R, tint.G, tint.B
+end
+
+local function tilePart(self, tx, tz, stride, distant, ridge)
 	local c, hf, yard = self.course, self.course.hf, self.yard
 	local hData, ceilData, mapData = hf.h.data, hf.ceil.data, hf.map.data
 	local span = if distant then 192 else tile
 	local x0, z0 = tx * span, tz * span
 	local count = span / stride
+	-- Endless has one moving lip across the entire width of the valley.
+	-- Overlap the last complete row, then carry its far edge into the haze.
+	local endX = if ridge then 192 else x0 + span
+	local centerX = (x0 + endX) * 0.5
 	-- Even the coarse rings must keep the vertical step inside the wall.
 	-- Otherwise an 8 m triangle covers the rampart and its hanging flags.
 	local columns = {}
 	local wallMid = c:wallX(z0 + span / 2)
-	for i = 0, span - 1, stride do
+	for i = 0, endX - x0 - 1, stride do
 		local step = if not yard and not distant and math.abs(x0 + i - wallMid) <= 14 then 1 else stride
 		for j = 0, stride - 1, step do
 			table.insert(columns, x0 + i + j)
 		end
 	end
-	table.insert(columns, x0 + span)
+	table.insert(columns, endX)
 	local width = #columns
 	local mesh = Mesh.editable()
 	local started = os.clock()
-	local ox, oy, oz = x0 + span * 0.5, hf:heightAt(x0 + span * 0.5, z0 + span * 0.5), z0 + span * 0.5
+	local ox, oy, oz = centerX, hf:heightAt(centerX, z0 + span * 0.5), z0 + span * 0.5
 	local origin = Vector3.new(ox, oy, oz)
-	local estVerts = width * (count + 1) + (if not yard and not distant then 2 * (width + count + 1) else 0)
+	local join = math.ceil(z0 / span) * span
+	local profile = if ridge then hf.horizon else nil
+	local extra = if ridge then #beyond else 0
+	local estVerts = width * (count + extra + 1)
+		+ (if not yard and not distant then 2 * (width + count + 1) else 0)
 	local verts = table.create(estVerts)
 	local colors = table.create(estVerts)
 	local uv = table.create(estVerts)
@@ -274,10 +294,15 @@ local function tilePart(self, tx, tz, stride, distant)
 		mesh:SetFaceUVs(f, coords)
 	end
 
-	for j = 0, count do
-		local z = z0 + span - j * stride
+	for j = 0, count + extra do
+		local depth = beyond[j - count]
+		local z = if depth then z0 - depth else z0 + span - j * stride
 		local wall = c:wallX(z)
-		local cover = if not yard and x0 + span > wall + 8 then fieldSample(hf, ceilData, wall - 0.6, z) else 0
+		local cover = if not yard
+				and not depth
+				and endX > wall + 8
+			then fieldSample(hf, ceilData, wall - 0.6, z)
+			else 0
 		local base = if distant then c:wallBase(z) else 0
 		if self.streaming and os.clock() - started > 0.0012 then
 			task.wait()
@@ -289,14 +314,18 @@ local function tilePart(self, tx, tz, stride, distant)
 		end
 		for column = 1, width do
 			local x = columns[column]
-			local h, dx, dz, offset = sample(hf, hData, x, z)
-			if distant then
+			local h, r, g, b, dx, dz, offset
+			if depth then
+				h, r, g, b = skyline(profile, hf, x, z, wall, depth)
+			else
+				h, dx, dz, offset = sample(hf, hData, x, z)
+			end
+			if distant and not depth then
 				-- Recess only the bedding under the wall. The hill behind
 				-- its walkway rises another fifty metres in the heightfield.
 				h -= 0.54
 				if x > wall - 8 and x < wall + 12 then h = math.min(h, base + math.max(x - wall - 2, 0) * 0.86) end
 			end
-			local r, g, b
 			if yard then
 				local slope = clamp((math.abs(dx) + math.abs(dz) - 0.11) * 2.8)
 				local shadow = clamp(0.31 * dx + 0.22 * dz)
@@ -306,8 +335,13 @@ local function tilePart(self, tx, tz, stride, distant)
 				r += (yshR - r) * shadow
 				g += (yshG - g) * shadow
 				b += (yshB - b) * shadow
-			else
+			elseif not depth then
 				r, g, b = groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover)
+			end
+			-- Weld the leading edge at full height. Sink just the part
+			-- under the last complete tile to avoid depth fighting.
+			if ridge and z > join then
+				h -= 0.12
 			end
 			local v = vertexRGB(x, h, z, r, g, b)
 			if column > 1 and j > 0 then
@@ -350,6 +384,10 @@ local function tilePart(self, tx, tz, stride, distant)
 	local part = Mesh.part(mesh, if distant then "Valley" else "Ground", true)
 	part.CFrame = CFrame.new(origin * Units.studs)
 	part.TextureContent = texture(if yard then "Grid" else "Meadow")
+	if ridge then
+		part.Name = "Horizon meadow"
+		return part
+	end
 	if distant then
 		local folder = Instance.new("Folder")
 		folder.Name = "Valley"
@@ -413,8 +451,13 @@ end
 
 function Terrain:plan(point)
 	local px, pz = math.floor(point.X / 16), math.floor(point.Z / 16)
-	if px == self.x and pz == self.z then return end
-	self.x, self.z = px, pz
+	local field = self.course.hf
+	-- Keep both samples of the terrain normal on complete rows.
+	local front = if self.course.kind == "endless"
+		then math.ceil((field.z0 - field.complete + 2) / tile) * tile
+		else nil
+	if px == self.x and pz == self.z and self.front == front then return end
+	self.x, self.z, self.front = px, pz, front
 	local want, pending = {}, {}
 	local function request(x, z, level, distance, distant)
 		-- The fixed title camera never sees behind the rider. Its
@@ -422,10 +465,13 @@ function Terrain:plan(point)
 		if self.titleOnly and z * (if distant then 192 else tile) > point.Z + 35 then return end
 		local key = (if distant then "valley " else "") .. x .. ":" .. z
 		local old = self.tiles[key]
-		local force = old
-			and self.course.kind == "endless"
-			and old.provisional
-			and old.provisional < self.course.hf.rowHi - 24
+		if front and distant then
+			-- A provisional tile would freeze a different clamped height
+			-- at each load. Never rebuild the recycled rear rows either.
+			if z * 192 < front or (not old and field.rowLo > 0 and (z + 1) * 192 > field.z0 - field.rowLo) then
+				return
+			end
+		end
 		want[key] = true
 		if self.pending[key] then
 			if level < self.pending[key].level then
@@ -435,7 +481,7 @@ function Terrain:plan(point)
 		end
 		-- A better mesh is valid at every coarser level. Keep it until
 		-- eviction instead of rebuilding the same strip behind the bike.
-		if not old or force or old.level > level then
+		if not old or old.level > level then
 			table.insert(
 				pending,
 				{ x = x, z = z, level = level, key = key, distance = distance, distant = distant }
@@ -467,6 +513,21 @@ function Terrain:plan(point)
 			end
 		end
 	end
+	if front then
+		local key = "ridge"
+		local edge = self.tiles[key]
+		want[key] = true
+		if not edge or edge.front ~= front then
+			local job =
+				{ x = -5, z = front / 192, level = 8, key = key, distance = 1300, distant = true, ridge = true }
+			local building = self.pending[key]
+			if not building then
+				table.insert(pending, job)
+			elseif building.z ~= job.z then
+				want[key] = job
+			end
+		end
+	end
 	for key, old in self.tiles do
 		if not want[key] then
 			old.part:Destroy()
@@ -479,17 +540,14 @@ function Terrain:plan(point)
 end
 
 local function assemble(self, job)
-	local field = self.course.hf
-	local row = field.z0 - job.z * (if job.distant then 192 else tile)
-	local provisional = if row >= field.rowHi - 24 then row else nil
-	local part = tilePart(self, job.x, job.z, job.level, job.distant)
+	local part = tilePart(self, job.x, job.z, job.level, job.distant, job.ridge)
 	if not part then return end
 	if not self.parent.Parent or not self.want[job.key] then
 		part:Destroy()
 		return
 	end
 	local old = self.tiles[job.key]
-	local item = { part = part, level = job.level, provisional = provisional }
+	local item = { part = part, level = job.level, front = job.z * (if job.distant then 192 else tile) }
 	if job.distant then self.distant[job.key] = item end
 	part.Parent = self.parent
 	if old then old.part:Destroy() end

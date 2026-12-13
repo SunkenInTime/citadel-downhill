@@ -70,6 +70,24 @@ function J.slice()
 	end
 end
 
+-- The forward guard rows are all grass with no flowers or shadow.
+-- Copy one RGBA row instead of calling __newindex on every channel.
+-- Publish the boundary only after the height, paint and sun passes.
+local grassRow
+function J.finishHorizon(hf, first, after, profile)
+	local width = hf.nx * 4
+	if not grassRow or buffer.len(grassRow) ~= width then
+		grassRow = buffer.create(width)
+		for offset = 0, width - 1, 4 do buffer.writeu8(grassRow, offset, 255) end
+	end
+	for row = first, after - 1 do
+		local offset = (row % hf.nz) * width
+		buffer.copy(hf.map.data, offset, grassRow)
+		buffer.fill(hf.ceil.data, offset, 0, width)
+	end
+	hf.complete, hf.horizon = first, profile
+end
+
 function J.dailySeed()
 	local d = os.date("!*t")
 	return d.year * 10000 + d.month * 100 + d.day

@@ -23,6 +23,7 @@ declare namespace PlatformJS {
   function numberOr(this: void, x: number | undefined | null, y: number): number;
   function hypot(this: void, x: number, y: number, z?: number): number;
   function slice(this: void): void;
+  function finishHorizon(this: void, hf: object, first: number, after: number, profile: object): void;
   function corners(this: void, x: number, y: number, seed: number, hash: (x: number,y: number,seed: number) => number): {a:number;b:number;c:number;d:number};
   function imul(this: void, x: number, y: number): number;
   function log1p(this: void, x: number): number;
@@ -128,7 +129,14 @@ function adapt(file, s) {
     case 'world/sunCeiling.ts':
       return change(s, 'for (let r = rowLo; r < rowHi; r++) {', 'for (let r = rowLo; r < rowHi; r++) { PlatformJS.slice();');
     case 'world/course/endless.ts':
-      return change(s, /for \(let r = r1; r < r2; r\+\+\) \{/g, 'for (let r = r1; r < r2; r++) { PlatformJS.slice();');
+      // Studio draws a continuous mesh beyond the last finished row.
+      // Keep the three-row lookahead read by paintMap and one sample
+      // for interpolation. Preserve the web game's rear eviction point.
+      s = change(s, 'const r2 = r1 + HORIZON_ROWS;', 'const r2 = r1 + 4;');
+      s = change(s, 'r2 - hf.nz + 2', 'r1 + HORIZON_ROWS - hf.nz + 2');
+      s = change(s, section(s, '    const map = hf.map, ceil = hf.ceil', '    this.rowGen = r1;'),
+        '    PlatformJS.finishHorizon(hf, r1, r2, hProf);\n');
+      return change(s, 'for (let r = r1; r < r2; r++) {', 'for (let r = r1; r < r2; r++) { PlatformJS.slice();');
     case 'core/rng.ts':
       s = change(s, /const a = hash2\(xi, yi, seed\).*?;/, 'const {a,b,c,d} = PlatformJS.corners(xi,yi,seed,hash2);');
       return change(s, /export const dailySeed = [^;]+;/, 'export const dailySeed = () => PlatformJS.dailySeed();');

@@ -17,6 +17,41 @@ task.delay(305,function() test:EndTest("timeout") end)
 server.Parent=game:GetService("ServerScriptService")
 root.Source=hook..[==[
 
+-- Read back the actual vertex positions after the ring has wrapped.
+-- A nonempty queue and plenty of generated rows can still leave sky
+-- visible between two tiles frozen at different provisional heights.
+local function checkFront(ground)
+	local assets=game:GetService("AssetService")
+	local scale=require(script.Units).studs
+	local ridge=assert(ground.distant.ridge,"Missing Endless horizon")
+	local row=math.ceil(ridge.front/192)
+	local function edge(part,z)
+		local mesh=assets:CreateEditableMeshAsync(part.MeshContent,{FixedSize=true})
+		local heights={}
+		for _,id in mesh:GetVertices() do
+			local pos=part.CFrame * (mesh:GetPosition(id)*scale) / scale
+			if math.abs(pos.Z-z)<0.01 then heights[math.round(pos.X)]=pos.Y end
+		end
+		mesh:Destroy()
+		return heights
+	end
+	local maxGap,count=0,0
+	local far=edge(ridge.part,row*192)
+	for i=row,row+2 do
+		local tile=assert(ground.distant["valley -1:"..i],"Gap in front of the rider")
+		local surface=tile.part.Valley
+		local near=edge(surface,i*192)
+		for x=-192,0,8 do
+			assert(far[x] and near[x],"Missing vertex on a shared valley edge")
+			maxGap=math.max(maxGap,math.abs(far[x]-near[x]))
+			count+=1
+		end
+		if i<row+2 then far=edge(surface,(i+1)*192) end
+	end
+	assert(maxGap<0.002,"Split in the valley of "..maxGap.." metres")
+	return count,maxGap
+end
+
 local function trial()
 	local rs=game:GetService("RunService")
 	local stats=game:GetService("Stats")
@@ -93,9 +128,14 @@ local function trial()
 	print("CitadelBench ride end",trialName)
 	local time,state,oldest=run.s.runTime,app.state,run.course.hf.rowLo
 	local endQueue=#scene.ground.queue
+	local joins,gap
 	assert(empty==0,"Valley disappeared during the run")
 	if endless then
 		assert(z<=-2175 and minLead>0 and oldest>0,"Endless failed to stream beyond the original rows")
+		app.state="boot"
+		while scene.ground.busy do task.wait() end
+		joins,gap=checkFront(scene.ground)
+		app.state=state
 		local original=run.course.hf
 		app:command("restart","key")
 		ready("ride")
@@ -114,7 +154,7 @@ local function trial()
 		frames=n,slow=slow,fps=n/elapsed,oldest=oldest,minLead=if endless then minLead else nil,
 		p50ms=frames[math.ceil(n*0.5)]*1000,p95ms=frames[math.ceil(n*0.95)]*1000,meanMS=sums,
 		p99ms=frames[math.ceil(n*0.99)]*1000,maxMS=frames[n]*1000,
-		peakQueue=backlog,endQueue=endQueue,noValleyFrames=empty,
+		peakQueue=backlog,endQueue=endQueue,noValleyFrames=empty,joinedVertices=joins,maxGap=gap,
 	})
 end
 print("CitadelBench client")

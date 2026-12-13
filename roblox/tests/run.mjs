@@ -18,7 +18,7 @@ const dump = x => {
 
 const keys = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'speed', 'heading', 'flow', 'score', 'skidX',
   'mode', 'manual', 'gliding', 'drifting', 'reversing', 'shadowed', 'tier', 'finished'];
-const cases = [];
+const cases = [], stream = [];
 await web(async load => {
   const state = await load('sim/RiderState');
   const sim = await load('sim/step');
@@ -96,14 +96,32 @@ await web(async load => {
     replay(i % 2 ? 'flowScore' : 'timeAttack', course, start, i, 'descent ' + z, i ? 24 : 0, pedal);
   }
   const { EndlessGenerator } = await load('world/course/endless');
-  const endless = new EndlessGenerator(276).course;
+  const generator = new EndlessGenerator(276);
+  const endless = generator.course;
   replay('endless', endless, endless.start, 0, 'seed 276', 14, pedal);
+  // Exercise the last fully painted rows (where the flower stencil
+  // crosses the horizon) and keep going past the first ring wrap.
+  const { hf } = endless;
+  const fields = [hf.h, hf.map, hf.ceil].map(array => new Uint32Array(array.buffer));
+  for (let z = -44; z >= -560; z -= 4) {
+    endless.stream(z);
+    const end = generator.rowGen;
+    const hashes = fields.map(words => {
+      let hash = 2166136261;
+      for (let r = end - 4; r < end; r++) {
+        const base = hf.idx(0, r);
+        for (let col = 0; col < hf.nx; col++) hash = Math.imul(hash ^ words[base + col], 16777619);
+      }
+      return hash >>> 0;
+    });
+    stream.push({ z, endRow: end, startRow: hf.rowLo, hashes });
+  }
 });
 
 const luau = process.env.LUAU || (process.platform === 'win32' && fs.existsSync(path.join(output, 'tools/luau/luau.exe'))
   ? path.join(output, 'tools/luau/luau.exe') : 'luau');
 const test = path.join(output, 'parity.luau');
-fs.writeFileSync(path.join(output, 'fixtures.luau'), 'return ' + dump({ keys, cases }) + '\n');
+fs.writeFileSync(path.join(output, 'fixtures.luau'), 'return ' + dump({ keys, cases, stream }) + '\n');
 fs.copyFileSync(new URL('./parity.luau', import.meta.url), test);
 // The cape renderer's inner loop uses native Luau vectors. Feed it the
 // same compiled constants as the reference cape on the command line.

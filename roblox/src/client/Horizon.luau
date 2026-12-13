@@ -99,9 +99,12 @@ local function addSky(self, yard)
 		{ -48, 0x598129 },
 		{ -38, 0x598129 },
 		{ -20, 0x598129 },
-		{ -5, 0x6f9538 },
-		{ -3.3, 0x97ad77 },
-		{ -3.2, 0xcdc6fa },
+		-- Behind a low Endless crest the far meadow dissolves into
+		-- the same haze as the base of the Citadel.
+		{ -10, 0x6f9538 },
+		{ -7, 0x90a677 },
+		{ -5.6, 0xb6b8ce },
+		{ -3.3, 0xcdc6fa },
 		{ 0, 0xcdc6fa },
 	}
 	for _, row in look.SKY_STOPS do
