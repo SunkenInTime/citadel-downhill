@@ -16,7 +16,7 @@ local icons = {"cube","map","edit","retry","close","lines","link","camera"}
 for _, name in yard.palette do table.insert(icons,name) end
 table.insert(icons,"star")
 local images = {}
-local dimensions = {Logo=Vector2.new(910,392),Icons=Vector2.new(512,320),Wash=Vector2.new(256,144)}
+local dimensions = {Controller=Vector2.new(684,768),Logo=Vector2.new(910,392),Icons=Vector2.new(512,320),Wash=Vector2.new(256,144)}
 local function imageContent(name)
 	if not images[name] then
 		local size = dimensions[name]
@@ -25,6 +25,12 @@ local function imageContent(name)
 		images[name] = Mesh.freeze(image)
 	end
 	return images[name]
+end
+
+-- Conversion to local image content yields. Finish it before binding
+-- the render loop so a first controller input cannot suspend a HUD swap.
+function UI.prepare()
+	for name in dimensions do imageContent(name) end
 end
 
 function UI.screen()

@@ -9,13 +9,16 @@ HUD.__index = HUD
 local function descent(hud,app)
 	local run,w,h = app.run,hud.w,hud.h
 	local touch = app.controls.source=="touch"
-	local y = if touch then hud.safe+22 else h-82
-	local clock = UI.softText(UI.label(hud.root,"",34,y,230,37,24,UI.white,true,"left"))
-	local flow = UI.frame(hud.root,34,y+40,118,3,UI.white,0.66)
-	local meter = UI.frame(flow,0,0,0,3,UI.gold)
-	local score = UI.softText(UI.label(hud.root,"",34,y-32,245,31,18,UI.white,true,"left"))
-	local line = UI.softText(UI.label(hud.root,"",w-308,hud.safe+6,272,38,24,UI.ivory,true,"right"))
-	local split = UI.softText(UI.label(hud.root,"",w/2-180,hud.safe,360,28,17,UI.ivory,true))
+	local y = if touch then hud.safe+10 else h-78
+	local clock = UI.softText(UI.label(hud.root,"",40,y,218,37,24,UI.white,true,"left"))
+	local flow = UI.frame(hud.root,40,y+42,120,2,UI.white,0.66)
+	local meter = UI.frame(flow,0,0,0,2,UI.gold)
+	for n=1,3 do UI.frame(flow,30*n,-3,1,8,UI.white,0.4) end
+	local score = UI.softText(UI.label(hud.root,"",40,if touch then y+52 else y-32,216,31,18,UI.white,true,"left"))
+	local lineY = if touch then y else h-92
+	local line = UI.softText(UI.label(hud.root,"",w-244,lineY,204,34,26,UI.white,true,"right"))
+	local multiplier = UI.softText(UI.label(hud.root,"",w-244,lineY+33,204,18,12,UI.white,true,"right"))
+	local split = UI.softText(UI.label(hud.root,"",if touch then w/2-100 else 172,y,200,37,15,Color3.fromHex("DDD8FF"),true,if touch then nil else "left"))
 	if touch then
 		for i,cmd in {"pause","camera","restart"} do
 			local key = if cmd=="camera" then "camera" elseif cmd=="restart" then "retry" else "close"
@@ -24,13 +27,22 @@ local function descent(hud,app)
 			UI.icon(b,key,12,10,21,UI.white)
 		end
 	end
+	local lastOpen = -math.huge
 	return function()
 		local s = run.s
-		clock.Text = if run.mode=="endless" then math.floor(s.distance).." m" else UI.clock(s.runTime)
+		clock.Text = if run.mode=="endless" then math.round(s.distance).." m" else UI.clock(s.runTime)
 		meter.Size = UDim2.fromScale(math.clamp(s.flow/100,0,1),1)
-		meter.BackgroundColor3 = if s.tier>=3 then UI.green else UI.gold
 		score.Text = if run.mode=="flowScore" then math.round(s.score).."  pts" else ""
-		line.Text = if s.line.open then string.format("%d   line ×%.1f",math.round(s.line.total),s.line.mult) else ""
+		if s.line.open then
+			lastOpen = s.runTime
+			line.Text = tostring(math.round(s.line.total))
+			multiplier.Text = string.format("L I N E  ×%.1f",s.line.mult)
+		end
+		local age = s.runTime-lastOpen
+		line.Visible = age>=0 and age<1.5
+		multiplier.Visible = line.Visible
+		line.TextTransparency=math.clamp((age-1.1)/0.4,0,1)
+		multiplier.TextTransparency=math.max(line.TextTransparency,0.15)
 		local ghost = run.pb
 		local frame = ghost and ghost[math.floor(s.runTime*30)+1]
 		split.Text = if frame and app.showGhost and s.runTime>1 then string.format("%+.1f m  vs best",frame.z-s.z) else ""
@@ -63,16 +75,31 @@ local function ride(hud,app)
 	local w,h,run = hud.w,hud.h,app.run
 	local touch = app.controls.source=="touch"
 	local practice = run.mode=="park"
+	if not practice then
+		local depth = math.min(h*0.19,155)
+		local shade = UI.frame(hud.root,0,h-depth,w,depth,Color3.fromHex("081435"))
+		local fade = Instance.new("UIGradient")
+		fade.Transparency=NumberSequence.new(1,0.63)
+		fade.Rotation=90
+		fade.Parent=shade
+	end
 	local controls = if touch then InputDisplay.mobile(hud,app) else InputDisplay.desktop(hud,app)
 	local status = if practice then PracticeDisplay.new(hud,app) else descent(hud,app)
-	local bottom = if practice then (if touch and w<818 then 377 else 121) elseif touch then 207 else 72
-	local chips = UI.frame(hud.root,w/2-158,h-bottom,316,36,UI.navy,0.18,18)
-	local text = UI.label(chips,"",11,1,294,32,14,UI.ivory,true)
+	local bottom = if practice then (if touch and w<818 then 377 else 121) elseif touch then 207 else 115
+	local chips = UI.frame(hud.root,w/2-158,h-bottom,316,36,if practice then UI.navy else nil,0.18,18)
+	local text = UI.label(chips,"",11,1,294,32,16,UI.white,true)
+	if not practice then UI.softText(text) end
 	text.TextScaled = true
-	Instance.new("UITextSizeConstraint",text).MaxTextSize=15
-	local charge = UI.frame(chips,58,31,200,2,UI.green)
-	local p = UI.frame(hud.root,w/2-206,math.max(hud.safe+20,math.round(h*0.26)),412,41,UI.navy,0.09,9)
+	Instance.new("UITextSizeConstraint",text).MaxTextSize=if practice then 15 else 16
+	local track = UI.frame(chips,94,33,128,2,UI.white,0.68)
+	local charge = UI.frame(track,0,0,0,2,UI.green)
+	local toastY = if practice then math.max(hud.safe+20,h*0.24) else h-bottom-42
+	local p = UI.frame(hud.root,w/2-206,toastY,412,41,if practice then UI.navy else nil,0.09,9)
 	local notice = UI.label(p,"",14,0,384,41,16,UI.white,true)
+	if not practice then
+		UI.softText(notice)
+		UI.feather(UI.frame(p,0,36,1,1,UI.white,0.4)).Size = UDim2.new(1,0,0,1)
+	end
 	notice.TextScaled=true
 	Instance.new("UITextSizeConstraint",notice).MaxTextSize=16
 	local feedback = app.feedback
@@ -84,8 +111,11 @@ local function ride(hud,app)
 		chips.Visible=label~=nil
 		if label then
 			text.Text=label
-			charge.Visible=value~=nil
-			if value then charge.Size=UDim2.fromOffset(math.clamp(value,0,1)*200,2) end
+			track.Visible=value~=nil or (not practice and (label=="MANUAL" or label=="WALL RIDE"))
+			if track.Visible then
+				charge.Size=UDim2.fromScale(math.clamp(value or 0,0,1),1)
+				charge.BackgroundColor3=if (value or 0)>=1 then UI.gold else UI.green
+			end
 		end
 		local visible = run.t<feedback.deadline and feedback.message~=""
 		p.Visible=visible
@@ -94,9 +124,9 @@ local function ride(hud,app)
 				previous = feedback.message
 				local width = math.min(w-23,math.clamp(utf8.len(previous)*9.5+45,135,512))
 				p.Size = UDim2.fromOffset(width,41)
-				p.Position = UDim2.fromOffset((w-width)/2,math.max(hud.safe+20,h*0.24))
+				p.Position = UDim2.fromOffset((w-width)/2,toastY)
 				notice.Size=UDim2.fromOffset(width-28,41)
-				notice.Text=previous
+				notice.Text=if practice then previous else string.upper(previous)
 			end
 			notice.TextColor3=if feedback.miss then UI.red else UI.ivory
 		end

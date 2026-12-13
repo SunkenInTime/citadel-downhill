@@ -206,6 +206,7 @@ function App:frame(elapsed)
 end
 
 function App:launch()
+	UI.prepare()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList,false)
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack,false)
 	local players=game:GetService("Players")

@@ -86,37 +86,7 @@ local function getSpruceGeometry()
 	return spruceGeom
 end
 
--- Direct buffer read matching Heightfield:heightAt without metatable overhead.
-local function fastHeightAt(hf, hData, x, z)
-	local nx, nz, cell = hf.nx, hf.nz, hf.cell
-	local fc = (x - hf.x0) / cell
-	local fr = (hf.z0 - z) / cell
-	local rowLo, rowHi = hf.rowLo, hf.rowHi - 1.001
-	if fr < rowLo then fr = rowLo elseif fr > rowHi then fr = rowHi end
-	local extra = 0
-	local maxC = nx - 1.001
-	if fc < 0 then
-		extra = fc * cell * 0.035
-		fc = 0
-	elseif fc > maxC then
-		fc = maxC
-	end
-	local c = math.floor(fc)
-	local r = math.floor(fr)
-	local u = fc - c
-	local v = fr - r
-	local pr0 = (r % nz + nz) % nz
-	local pr1 = ((r + 1) % nz + nz) % nz
-	local c0 = if c < 0 then 0 elseif c >= nx then nx - 1 else c
-	local c1 = if c + 1 < 0 then 0 elseif c + 1 >= nx then nx - 1 else c + 1
-	local h00 = buffer.readf32(hData, (pr0 * nx + c0) * 4)
-	local h10 = buffer.readf32(hData, (pr0 * nx + c1) * 4)
-	local h01 = buffer.readf32(hData, (pr1 * nx + c0) * 4)
-	local h11 = buffer.readf32(hData, (pr1 * nx + c1) * 4)
-	local hh = if u >= v then h00 + u * (h10 - h00) + v * (h11 - h10) else h00 + v * (h01 - h00) + u * (h11 - h01)
-	return hh + extra
-end
-
+local fastHeightAt = require(script.Parent.Field).height
 local MAX_SPRUCES_PER_CHUNK = 48 -- 48 * 348 = 16,704 tris (< 20,000 EditableMesh cap)
 
 local function buildSpruceBatch(parent, batch, first, last, items)
@@ -199,7 +169,6 @@ function Forest.add(course, parent, x0, z0, span, items, streaming, checkAlive)
 	if x0 >= -170 then return true end
 	local hf = course.hf
 	local hData = hf.h.data
-	local xLo = hf.x0
 	local step = Forest.step
 	local x1, z1 = x0 + span, z0 + span
 	local spruces = {}
@@ -214,7 +183,7 @@ function Forest.add(course, parent, x0, z0, span, items, streaming, checkAlive)
 			local z = sectorZ + site.z
 			if z < z0 or z >= z1 or site.x < x0 or site.x >= x1 then continue end
 			local yaw = site.theta + (sectorTurn - site.turn) * 2.39996
-			local h = fastHeightAt(hf, hData, site.x, z) + math.min(0, site.x - xLo) * 0.035
+			local h = fastHeightAt(hf, hData, site.x, z)
 			local y = h - site.bury - 1.7
 			if site.rim then
 				table.insert(spruces, { x = site.x, y = y, z = z, yaw = yaw, sx = site.sx, sy = site.sy, sz = site.sz })

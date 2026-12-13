@@ -337,7 +337,10 @@ end
 -- occlusion, parallax and shared tile boundaries intact at low draw distances.
 local function compress(tileData, eye, useBulk)
 	local dist = (tileData.center - eye).Magnitude
-	local scale = math.min(1, math.floor(22 * 320 / (dist + 58) + 0.5) / 22)
+	-- At 192 m per side a tile reaches 136 m towards the rider. Keep
+	-- even its closest corner outside the 365 m of full-size gates.
+	local nearest = math.max(1, dist - 136)
+	local scale = math.min(1, math.ceil(32 * 378 / nearest) / 32)
 	if scale == tileData.scale and tileData.parented then
 		return
 	end
@@ -416,7 +419,7 @@ end
 function Terrain.new(parent, course, yard)
 	local self = setmetatable({
 		course = course, parent = parent, yard = yard,
-		tiles = {}, distant = {}, queue = {},
+		tiles = {}, distant = {}, queue = {}, pending = {},
 		moveParts = {}, moveCFrames = {}, prevMoveCount = 0,
 	}, Terrain)
 	return self
@@ -445,10 +448,16 @@ function Terrain:plan(point)
 		local old = self.tiles[key]
 		local force = old and self.course.kind == "endless" and old.provisional and old.provisional < self.course.hf.rowHi - 24
 		want[key] = true
+		if self.pending[key] then
+			if level < self.pending[key].level then
+				want[key] = {x=x,z=z,level=level,key=key,distance=distance,distant=distant}
+			end
+			return
+		end
 		-- Hysteresis on downgrades keeps a wandering front wheel from
 		-- alternately remeshing both sides of a patch boundary.
 		if not old or force or old.level > level or old.level < level and distance > 125 then
-			table.insert(pending, { x = x, z = z, level = level, key = key, distance = distance, distant = distant })
+			table.insert(pending,{x=x,z=z,level=level,key=key,distance=distance,distant=distant})
 		end
 	end
 	local tx, tz = math.floor(point.X / tile), math.floor(point.Z / tile)
@@ -489,37 +498,65 @@ function Terrain:plan(point)
 	self.queue, self.want = pending, want
 end
 
-function Terrain:fill(streaming)
-	if self.busy then return end
-	self.busy, self.streaming = true, streaming
-	while #self.queue > 0 and self.parent.Parent do
-		local job = table.remove(self.queue, 1)
-		local field = self.course.hf
-		local row = field.z0 - job.z * (if job.distant then 192 else tile)
-		local provisional = if row >= field.rowHi - 24 then row else nil
-		local part, items, origin = tilePart(self, job.x, job.z, job.level, job.distant)
-		if not part then break end
-		if not self.parent.Parent or not self.want[job.key] then part:Destroy(); continue end
-		local old = self.tiles[job.key]
-		local item = { part = part, level = job.level, provisional = provisional }
-		if job.distant then
-			item.center = origin
-			item.items = items
-			item.parented = false
-			compress(item, self.eye, false)
-		end
-		part.Parent = self.parent
-		if job.distant then
-			item.parented = true
-			self.distant[job.key] = item
-		end
-		if old then old.part:Destroy() end
-		self.tiles[job.key] = item
+local function assemble(self,job)
+	local field = self.course.hf
+	local row = field.z0 - job.z * (if job.distant then 192 else tile)
+	local provisional = if row >= field.rowHi - 24 then row else nil
+	local part, items, origin = tilePart(self, job.x, job.z, job.level, job.distant)
+	if not part then return end
+	if not self.parent.Parent or not self.want[job.key] then part:Destroy(); return end
+	local old = self.tiles[job.key]
+	local item = {part=part, level=job.level, provisional=provisional}
+	if job.distant then
+		item.center = origin
+		item.items = items
+		compress(item, self.eye, false)
+		self.distant[job.key] = item
 	end
-	self.busy, self.streaming = false, false
+	part.Parent = self.parent
+	item.parented = true
+	if old then old.part:Destroy() end
+	self.tiles[job.key] = item
+end
+
+-- Conversion to a MeshPart yields several times. Let other tiles make
+-- progress during those waits. Jobs share a queue so a turn or a retry can
+-- change the priorities between any two conversions.
+function Terrain:fill(streaming)
+	if self.busy or #self.queue==0 then return end
+	self.busy,self.streaming=true,streaming
+	local remaining = math.min(#self.queue, if streaming then 3 else 4)
+	local failed
+	local function worker()
+		while self.parent.Parent and not failed do
+			local job = table.remove(self.queue,1)
+			if not job then return end
+			local key = job.key
+			if self.pending[key] then continue end
+			self.pending[key] = job
+			assemble(self,job)
+			self.pending[key] = nil
+			local wanted = self.want[key]
+			if type(wanted)=="table" then
+				table.insert(self.queue,1,wanted)
+			end
+		end
+	end
+	texture(if self.yard then "Grid" else "Meadow")
+	for _=1,remaining do
+		task.defer(function()
+			local ok,err = xpcall(worker,debug.traceback)
+			if not ok then failed=err end
+			remaining -= 1
+		end)
+	end
+	repeat task.wait() until remaining==0
+	self.busy,self.streaming=false,false
+	if failed then self.failure=failed;error(failed) end
 end
 
 function Terrain:update(point)
+	if self.failure then error(self.failure) end
 	self:plan(point)
 	if not self.busy and #self.queue > 0 then task.defer(self.fill, self, true) end
 end

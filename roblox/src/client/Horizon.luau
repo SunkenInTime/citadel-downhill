@@ -24,6 +24,7 @@ local function direction(angle, elevation)
 end
 
 -- A curved textured cloud strip viewed from the inside. Faces point into the dome.
+local skySize = Vector2.new(792,920) -- 768 × 896 plus 12 texels on each side
 local function cloudStrip(width, rows)
 	local radius = 576
 	local mesh = Mesh.editable()
@@ -35,7 +36,8 @@ local function cloudStrip(width, rows)
 			local elevation = row[1] + (if j == 1 then -0.018 elseif j == #rows then 0.018 else 0)
 			local dir = direction((width + 0.03) * (i / 16 - 0.5), elevation)
 			local v = mesh:AddVertex(dir * radius - middle)
-			local attr = mesh:AddUV(Vector2.new(0.001 + i / 16 * 0.998, 0.999 - row[1] / top * 0.998))
+			local u = 0.5+(i/16-0.5)*(width+0.03)/width
+			local attr = mesh:AddUV(Vector2.new((12+u*768)/skySize.X,(12+(1-elevation/top)*896)/skySize.Y))
 			verts[i], attributes[i] = v, attr
 			if prev and i > 0 then
 				local a = mesh:AddTriangle(prev[i - 1], prev[i], v)
@@ -104,7 +106,7 @@ local function addSky(self, yard)
 				for i = 1, 6 do
 					local center = baseAz + width * (i - 0.5)
 					local part = template:Clone()
-					local image = assert(assets:CreateEditableImage({ Size = Vector2.new(768, 896) }))
+					local image = assert(assets:CreateEditableImage({ Size = skySize }))
 					image:WritePixelsBuffer(Vector2.zero, image.Size, Data.read("Cloud" .. i))
 					part.TextureContent = Mesh.freeze(image)
 					local cf = CFrame.Angles(0, math.rad(-center), 0) * origin

@@ -73,31 +73,37 @@ end
 
 function InputDisplay.desktop(hud,app)
 	local controls = app.controls
+	if controls.source=="pad" then return require(script.Parent.Controller)(hud,app) end
 	local w,h = hud.w,hud.h
 	local practice = app.run.mode=="park"
-	local pad = controls.source=="pad"
 	local dark = if practice then UI.ink else UI.white
-	local group = UI.frame(hud.root,w-328,h-106,309,92)
+	local group = UI.frame(hud.root,w-353,h-(if practice then 107 else 202),324,92)
 	local list = {}
 	local function hint(str,x,y,width)
 		local l = UI.label(group,str,x,y,width,16,10,dark,true)
 		if not practice then UI.softText(l) end
 	end
+	local border = if practice then UI.dim else UI.white
+	local idle = if practice then UI.paper else Color3.fromHex("091642")
+	local onColor = if practice then UI.blue else Color3.fromHex("FFD98A")
+	local transparency = if practice then 0.14 else 0.7
 	for _,v in {
-		{"heavy","SHIFT","LB",1,43,49},{"left","A","‹",62,43,23},{"down","S","LT",89,43,23},
-		{"right","D","›",116,43,23},{"up","W","RT",89,17,23},{"light","SPACE","A",153,43,77},
-		{"trick","J","X",250,33,24},{"style","K","Y",277,33,24},
+		{"heavy","SHIFT",0,47,52},{"left","A",74,47,25},{"down","S",103,47,25},
+		{"right","D",132,47,25},{"up","W",103,18,25},{"light","SPACE",180,47,79},
+		{"trick",if practice then "J" else "L",272,47,23},{"style",if practice then "K" else "R",298,47,23},
 	} do
-		local o = UI.frame(group,v[4],v[5],v[6],22,if practice then UI.white else UI.navy,if practice then 0.08 else 0.52,4)
-		UI.stroke(o,dark,0.56)
-		local label = UI.label(o,if pad then v[3] else v[2],0,0,v[6],22,11,dark,true)
-		list[v[1]] = {button=o,label=label}
+		local mouse = v[3]>=272 and not practice
+		local o = UI.frame(group,v[3],if mouse then 33 else v[4],v[5],if mouse then 27 else 25,idle,transparency,if mouse then 7 else 4)
+		local outline = UI.stroke(o,border,0.28)
+		local label = UI.label(o,v[2],0,0,v[5],25,11,dark,true)
+		list[v[1]] = {button=o,label=label,outline=outline}
 	end
-	hint("pump",0,68,51)
-	hint("pedal",74,0,53)
-	hint("steer  /  brake",52,68,96)
-	hint("hop",153,68,77)
-	hint("trick    spin",235,62,79)
+	if not practice then UI.stroke(UI.frame(group,272,63,49,9,idle,transparency,6),border,0.48) end
+	hint("pump",0,76,52)
+	hint("pedal",89,-1,53)
+	hint(if practice then "steer · S brake / reverse" else "steer · S brake",52,76,128)
+	hint("hop",180,76,79)
+	hint("trick · spin",262,76,68)
 	group.Visible = w>938 and h>452
 	return function()
 		local i = app.run.input
@@ -106,9 +112,14 @@ function InputDisplay.desktop(hud,app)
 				or (key=="left" and i.steer<0) or (key=="right" and i.steer>0) or (key=="heavy" and i.heavy>0)
 			local prompt = not practice and ((key=="up" and not app.run.usedPedal) or
 				(key=="heavy" and app.run.usedPedal and not app.run.usedPump and app.run.s.runTime>4))
-			v.button.BackgroundTransparency = if on or prompt then 0 else (if practice then 0.08 else 0.52)
-			v.button.BackgroundColor3 = if on then UI.blue elseif prompt then UI.gold elseif practice then UI.white else UI.navy
-			v.label.TextColor3 = if on then UI.white elseif prompt then UI.navy else dark
+			local state = if on then 2 elseif prompt then 1 else 0
+			if v.state==state then continue end
+			v.state = state
+			v.button.BackgroundTransparency = if on then 0 else transparency
+			v.button.BackgroundColor3 = if on then onColor else idle
+			v.outline.Color = if on or prompt then onColor else border
+			v.outline.Thickness = if prompt then 2 else 1
+			v.label.TextColor3 = if on then (if practice then UI.white else UI.navy) elseif prompt then UI.gold else dark
 		end
 	end
 end

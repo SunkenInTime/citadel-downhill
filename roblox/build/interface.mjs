@@ -31,6 +31,7 @@ export async function ui() {
   const sheet = await sharp({ create: { width: 512, height: 320, channels: 4, background: '#00000000' } })
     .composite(icons).raw().toBuffer();
   pack('Icons', sheet);
+  await controller();
 
   // The three overlapping gradients behind the logo in hud.css.
   const wash = Buffer.alloc(256 * 144 * 4);
@@ -45,4 +46,54 @@ export async function ui() {
     wash[k+3] = Math.round(255*(1-(1-a)*(1-b)*(1-c)));
   }
   pack('Wash', wash);
+}
+
+// Use the original per-control CC0 paths. Crop the moving parts into a single
+// atlas so pressure and stick travel only change UI rectangles at ride time.
+async function controller() {
+  const { XBOX_PARTS: parts, XBOX_REGIONS: regions, XBOX_VIEWBOX: box } =
+    await web(load => load('ui/xboxSeriesDiagram'));
+  const [,, width, height] = box;
+  const gold = '#ffd98a', ink = '#101f4d';
+  const paths = (key, pressed = false) => {
+    const { s, f } = parts[key];
+    const band = pressed && regions[key];
+    const color = band ? gold : pressed ? ink : 'white';
+    const prefix = band ? `<path d="${band}" fill="${gold}" opacity=".55"/>` : '';
+    return prefix + s.map(([[w, cap, join], d], i) => {
+      const ring = pressed && !band && i === 0;
+      return `<path d="${d}" stroke-width="${(w * 1.6).toFixed(2)}" stroke-linecap="${cap}" stroke-linejoin="${join}" fill="${ring ? gold : 'none'}" stroke="${ring ? gold : color}"/>`;
+    }).join('') + (f ? `<path d="${f}" fill="${color}"/>` : '');
+  };
+  const sprite = async (svg) => sharp(Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}" width="${width}" height="${height}">${svg}</svg>`
+  )).ensureAlpha().raw().toBuffer();
+  const buttons = ['view','menu','share','dUp','dDown','dLeft','dRight','a','b','x','y','lb','rb'];
+  const body = ['body','guide','dpadRing','lt','rt',...buttons].map(k => paths(k)).join('');
+  const pixels = Buffer.alloc(width * 768 * 4);
+  (await sprite(body)).copy(pixels);
+  const rects = { body: [0, 0, width, height, 0, 0] };
+  let left = 1, top = height + 2, row = 0;
+  for (const key of [...buttons, 'lt','rt','ls','rs']) {
+    const src = await sprite(key === 'lt' || key === 'rt'
+      ? `<path fill="#e4dfff" d="${regions[key]}"/>` : paths(key, buttons.includes(key)));
+    let x0 = width, y0 = height, x1 = 0, y1 = 0;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (!src[(y * width + x) * 4 + 3]) continue;
+      x0 = Math.min(x, x0); y0 = Math.min(y, y0);
+      x1 = Math.max(x + 1, x1); y1 = Math.max(y + 1, y1);
+    }
+    const w = x1 - x0, h = y1 - y0;
+    if (left + w >= width) { top += row + 2; row = 0; left = 1; }
+    if (w <= 0 || h <= 0 || top + h >= 768) throw Error('Cannot pack controller part ' + key);
+    rects[key] = [left, top, w, h, x0, y0];
+    for (let y = 0; y < h; y++) {
+      const a = (x0 + (y0 + y) * width) * 4;
+      src.copy(pixels, (left + (top + y) * width) * 4, a, a + w * 4);
+    }
+    left += w + 2;
+    row = Math.max(h, row);
+  }
+  pack('Controller', pixels);
+  pack('PadRects', Buffer.from(JSON.stringify(rects)));
 }

@@ -78,6 +78,8 @@ local function trial()
 		if now<start and run.s.runTime>0 then error("False start") end
 		for _,slot in crew.rivals.pool do
 			if slot.bike.model.Parent and slot.current then
+				assert((slot.anchor.WorldPosition-slot.bike.root.Position).Magnitude<0.03,"Rider label detached")
+				assert(slot.label.Text==slot.current.player.DisplayName,"Rider name mismatch")
 				appeared=true
 				viewed+=1
 				furthest=math.max(furthest,slot.current.distance)

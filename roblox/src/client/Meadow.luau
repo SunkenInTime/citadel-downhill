@@ -1,7 +1,7 @@
 --!native
 --!optimize 2
+local Light = require(script.Parent.MeadowLight)
 local Blades = require(script.Parent.Blades)
-local MeadowMesh = require(script.Parent.MeadowMesh)
 local Terrain = require(script.Parent.Terrain)
 local Meadow = {}
 Meadow.__index = Meadow
@@ -9,56 +9,15 @@ Meadow.__index = Meadow
 local white = Color3.new(1, 1, 1)
 local coolShade = Color3.fromRGB(72, 159, 235)
 local flowerShade = Color3.fromRGB(142, 158, 255)
-local flowerBase = Color3.fromRGB(190, 201, 219)
-local under = Color3.fromRGB(64, 102, 124)
-local nearTint = Color3.fromRGB(96, 136, 142)
+local flowerBase = Color3.fromRGB(156, 167, 187)
+local under = Color3.fromRGB(107, 132, 151)
+local nearTint = Color3.fromRGB(114, 154, 187)
 local KINDS = { "near", "middle", "flower", "buttercup", "far" }
-local INV255 = 1 / 255
+local Field = require(script.Parent.Field)
+local fastHeightAt,fastMapAt = Field.height,Field.map
 
 local function hash(x, z)
 	return math.floor(x) * 1048576 + math.floor(z)
-end
-
--- Direct buffer reads matching Heightfield:heightAt / mapAt without metatable __index.
-local function fastHeightAt(hf, hData, x, z)
-	local nx, nz, cell = hf.nx, hf.nz, hf.cell
-	local fc = (x - hf.x0) / cell
-	local fr = (hf.z0 - z) / cell
-	local rowLo, rowHi = hf.rowLo, hf.rowHi - 1.001
-	if fr < rowLo then fr = rowLo elseif fr > rowHi then fr = rowHi end
-	local extra = 0
-	local maxC = nx - 1.001
-	if fc < 0 then
-		extra = fc * cell * 0.035
-		fc = 0
-	elseif fc > maxC then
-		fc = maxC
-	end
-	local c = math.floor(fc)
-	local r = math.floor(fr)
-	local u, v = fc - c, fr - r
-	local pr0 = (r % nz + nz) % nz
-	local pr1 = ((r + 1) % nz + nz) % nz
-	local c0 = if c < 0 then 0 elseif c >= nx then nx - 1 else c
-	local c1 = if c + 1 < 0 then 0 elseif c + 1 >= nx then nx - 1 else c + 1
-	local h00 = buffer.readf32(hData, (pr0 * nx + c0) * 4)
-	local h10 = buffer.readf32(hData, (pr0 * nx + c1) * 4)
-	local h01 = buffer.readf32(hData, (pr1 * nx + c0) * 4)
-	local h11 = buffer.readf32(hData, (pr1 * nx + c1) * 4)
-	local hh = if u >= v then h00 + u * (h10 - h00) + v * (h11 - h10) else h00 + v * (h01 - h00) + u * (h11 - h01)
-	return hh + extra
-end
-
-local function fastMapAt(hf, mapData, x, z, ch)
-	local nx, nz, cell = hf.nx, hf.nz, hf.cell
-	local c = math.floor((x - hf.x0) / cell + 0.5)
-	local fr = (hf.z0 - z) / cell
-	local rowLo, rowHi = hf.rowLo, hf.rowHi - 1.001
-	if fr < rowLo then fr = rowLo elseif fr > rowHi then fr = rowHi end
-	local r = math.floor(fr + 0.5)
-	local pr = (r % nz + nz) % nz
-	local cc = if c < 0 then 0 elseif c >= nx then nx - 1 else c
-	return buffer.readu8(mapData, (pr * nx + cc) * 4 + ch) * INV255
 end
 
 local function blooms(x, z)
@@ -89,14 +48,7 @@ function Meadow.new(parent, course)
 	-- worst-case demand across all headings and aspect ratios up to 32:9.
 	local counts = { near = 31, middle = 30, flower = 16, other = 16, buttercup = 10, far = 25 }
 	for pool, count in counts do
-		local template
-		if pool == "near" or pool == "middle" then
-			template = Blades.template(pool, 1)
-		elseif pool == "other" then
-			template = MeadowMesh.template("flower", 2)
-		else
-			template = MeadowMesh.template(pool, 1)
-		end
+		local template = if pool == "other" then Blades.template("flower",2) else Blades.template(pool,1)
 		local list = table.create(count)
 		self.pools[pool] = list
 		local animated = pool ~= "far"
@@ -136,6 +88,12 @@ function Meadow.new(parent, course)
 	return self
 end
 
+local function grassTint(x,z,t,value,shade)
+	local lawn,crest = Light.tone(x,z,t)
+	local light = math.clamp(value+0.06+0.063*(lawn-0.5)+0.092*(crest-0.45),0,1)
+	return under:Lerp(white,light):Lerp(coolShade,shade)
+end
+
 local function place(self, kind, x, z)
 	local field = self.course.hf
 	local hData, mapData = field.h.data, field.map.data
@@ -166,8 +124,8 @@ local function place(self, kind, x, z)
 
 	local flipped = (not flower) and (math.floor(random * 50) % 2 == 1)
 	local shade, value = Terrain.light(field, x, z, self.course:wallX(z))
-	local tint = if flower then flowerBase:Lerp(white, value):Lerp(flowerShade, shade)
-		else under:Lerp(white, value):Lerp(coolShade, shade)
+	local tint = if flower then flowerBase:Lerp(white, value * 0.84):Lerp(flowerShade, shade)
+		else grassTint(x,z,self.t,value,shade)
 
 	local isFar = kind == "far"
 	local isMiddle = kind == "middle"
@@ -189,7 +147,7 @@ local function place(self, kind, x, z)
 			drop += 0.05 + scatter * 0.1
 		elseif flower then
 			local mass = fastMapAt(field, mapData, px, pz, flowerCh)
-			drop += (1 - math.max(blooms(px, pz), math.min(1, mass * 1.75))) * 0.61 + math.max(0, scatter * 0.48)
+			drop += (1 - math.max(Light.bloom(px, pz, mass), mass*0.51)) * 0.222 + math.max(0, scatter * 0.30)
 		elseif isMiddle then
 			drop -= 0.018
 		end
@@ -212,6 +170,8 @@ local function place(self, kind, x, z)
 	end
 
 	entry.part.Color = tint
+	entry.value,entry.shadow = value,shade
+	entry.nextLight = self.t+math.abs(random)*0.36
 	entry.kind = kind
 	entry.pool = pool
 	entry.flipped = flipped
@@ -405,6 +365,7 @@ function Meadow:land(s, t, force)
 end
 
 function Meadow:update(view, rider, t)
+	self.t=t
 	self:plan(view)
 	local track = self.track
 	if rider.mode == "ground" and rider.speed > 1 then
@@ -413,7 +374,7 @@ function Meadow:update(view, rider, t)
 			local dx2 = (rider.x - x) ^ 2
 			for z = z0, z0 + 1 do
 				local d2 = dx2 + (rider.z - z) ^ 2
-				if d2 < 0.7225 then -- 0.85^2
+				if d2 < 0.49 then -- 0.70^2
 					local d = math.sqrt(d2)
 					local key = hash(x, z)
 					local stamp = t + 2.4 * (1 - d)
@@ -485,10 +446,15 @@ function Meadow:update(view, rider, t)
 
 		local dist = math.sqrt(d2)
 		if isNear or kind == "middle" then
+			if t>patch.nextLight then
+				patch.nextLight=t+0.16
+				patch.tint=grassTint(patch.x,patch.z,t,patch.value,patch.shadow)
+				patch.lastShade=-1
+			end
 			local shade = math.clamp((9 - dist) * 0.2, 0, 1)
 			if math.abs(shade - patch.lastShade) > 0.002 then
 				patch.lastShade = shade
-				patch.part.Color = if shade == 0 then patch.tint else patch.tint:Lerp(nearTint, shade * 0.56)
+				patch.part.Color = if shade == 0 then patch.tint else patch.tint:Lerp(nearTint, shade * 0.51)
 			end
 		end
 
@@ -515,7 +481,7 @@ function Meadow:update(view, rider, t)
 				local rx = 0.075 * flutter
 				local cx, sx = math.cos(rx), math.sin(rx)
 				local cz, sz = math.cos(rz), math.sin(rz)
-				local dy = -0.21 * pushed - fadeArr[i] * fade
+				local dy = -0.134 * pushed - fadeArr[i] * fade
 				bones[i].Transform = CFrame.new(
 					axArr[i], ayArr[i] + dy, azArr[i],
 					-cz, sz, 0,
@@ -538,7 +504,7 @@ function Meadow:update(view, rider, t)
 				local rx = 0.075 * flutter
 				local cx, sx = math.cos(rx), math.sin(rx)
 				local cz, sz = math.cos(rz), math.sin(rz)
-				local dy = -0.21 * pushed - fadeArr[i] * fade
+				local dy = -0.134 * pushed - fadeArr[i] * fade
 				bones[i].Transform = CFrame.new(
 					axArr[i], ayArr[i] + dy, azArr[i],
 					cz, -sz, 0,

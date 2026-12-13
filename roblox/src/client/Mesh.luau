@@ -9,6 +9,7 @@ local Mesh = { nodes = catalogue.nodes, bones = catalogue.bones, backs = catalog
 local white = Color3.new(1, 1, 1)
 local cache = {}
 local maps = {}
+local loading = {}
 
 local function pigment(map)
 	if maps[map.id] then return maps[map.id] end
@@ -19,9 +20,14 @@ local function pigment(map)
 end
 
 function Mesh.editable()
-	local mesh = assets:CreateEditableMesh()
-	assert(mesh, "Studio could not allocate mesh memory. Close other playtests and retry.")
-	return mesh
+	-- A terrain conversion and an arriving player can briefly compete for
+	-- the last editable slot. Conversions release it as soon as they finish.
+	for _=1,15 do
+		local mesh = assets:CreateEditableMesh()
+		if mesh then return mesh end
+		task.wait()
+	end
+	error("Studio could not allocate mesh memory. Close other playtests and retry.")
 end
 
 function Mesh.decorate(part)
@@ -39,8 +45,8 @@ end
 -- of the whole city would exhaust the client's editable memory budget.
 function Mesh.freeze(object)
 	local result, content = assets:CreateDataModelContentAsync(Content.fromObject(object))
-	assert(result == Enum.CreateContentResult.Success, "Local geometry conversion: " .. result.Name)
 	object:Destroy()
+	assert(result == Enum.CreateContentResult.Success, "Local geometry conversion: " .. result.Name)
 	return content
 end
 
@@ -145,7 +151,7 @@ local function decode(chunk, rigged)
 	end
 	assert(k == buffer.len(bytes), "Unexpected mesh length")
 	local part = Mesh.part(m, chunk.id, rigged or string.match(chunk.id, "^pine") ~= nil or string.match(chunk.id, "^ship") ~= nil or string.match(chunk.id, "^alpine") ~= nil
-		or string.match(chunk.id,"^lamp") or string.match(chunk.id,"^grille") or string.match(chunk.id,"^spruce")~=nil or string.match(chunk.id,"^shelf")~=nil)
+		or string.match(chunk.id,"^lamp")~=nil or string.match(chunk.id,"^grille")~=nil or string.match(chunk.id,"^spruce")~=nil or string.match(chunk.id,"^shelf")~=nil)
 	if chunk.texture then part.TextureContent=pigment(chunk.texture) end
 	if city then part.TextureContent=Aerial.texture() end
 	if shear then
@@ -168,14 +174,24 @@ local function decode(chunk, rigged)
 end
 
 function Mesh.prepare(name)
-	if not cache[name] then
-		local result = {}
+	-- Several ground tiles may ask for the same tree during its first
+	-- conversion. Share the resulting geometry across the entire valley.
+	while loading[name] do task.wait() end
+	if cache[name] then return cache[name] end
+	loading[name]=true
+	local result = {}
+	local ok,err = xpcall(function()
 		for _, chunk in catalogue.meshes[name] do
-			table.insert(result, decode(chunk, name == "rider"))
+			table.insert(result,decode(chunk,name=="rider"))
 		end
-		cache[name] = result
+	end,debug.traceback)
+	loading[name]=nil
+	if not ok then
+		for _,chunk in result do chunk.part:Destroy() end
+		error(err)
 	end
-	return cache[name]
+	cache[name] = result
+	return result
 end
 
 function Mesh.place(name, parent, transform, scale, tint)

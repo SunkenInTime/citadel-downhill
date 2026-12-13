@@ -26,9 +26,14 @@ function Scene.new()
 	grade.Parent=Lighting
 	local bloom=Instance.new("BloomEffect")
 	bloom.Name="Sun bloom"
-	bloom.Intensity,bloom.Size,bloom.Threshold=0.23,19,0.63
+	bloom.Intensity,bloom.Size,bloom.Threshold=0.18,16,0.82
 	bloom.Parent=Lighting
-	return setmetatable({bloom=bloom,root=folder("Citadel Downhill",workspace),skies={}},Scene)
+	local lens=Instance.new("DepthOfFieldEffect")
+	lens.Name="Chase focus"
+	lens.FarIntensity=0.012
+	lens.Enabled=false
+	lens.Parent=Lighting
+	return setmetatable({bloom=bloom,lens=lens,root=folder("Citadel Downhill",workspace),skies={}},Scene)
 end
 
 local function setSky(self,practice)
@@ -41,6 +46,7 @@ local function setSky(self,practice)
 	layer.parent.Parent=self.root
 	self.sky=layer
 	self.bloom.Enabled=not practice
+	Lighting.ExposureCompensation=if practice then -0.04 else -0.05
 	Lighting.FogColor=Color3.fromHex("DDEAFA")
 	Lighting.FogStart=if practice then 43 else 5000
 	Lighting.FogEnd=if practice then 145 else 100000
@@ -101,6 +107,16 @@ function Scene:draw(run,delta,view,showGhost)
 	local point=Vector3.new(sample.x,sample.y,sample.z)
 	local eye=view.CFrame.Position
 	self.sky:update(eye,if run.mode=="title" then run.t else run.s.runTime,run.course,run.citadel)
+	-- Keep the rider, landing and horizon sharp. Only the grass crossing
+	-- the bottom of the frame softens at speed.
+	local lens = self.lens
+	lens.Enabled = not self.blocks and run.mode~="title"
+	if lens.Enabled then
+		local distance=(eye-point).Magnitude
+		lens.FocusDistance=distance
+		lens.InFocusRadius=math.max(1.08,distance*0.18)
+		lens.NearIntensity=math.clamp((sample.speed-3)/50,0,0.46)
+	end
 	self.ground:update(point)
 	if self.blocks then
 		self.blocks:update(run.s.runTime,sample.z)

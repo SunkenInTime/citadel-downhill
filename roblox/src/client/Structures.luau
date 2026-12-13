@@ -1,3 +1,5 @@
+--!native
+--!optimize 2
 -- Kit placements are the same records the simulator indexes. Even in Endless
 -- a new chunk gets its geometry from the live generator, never a second layout.
 local Mesh = require(script.Parent.Mesh)
@@ -54,10 +56,23 @@ local function place(self, p)
 end
 
 function Structures.new(parent, course)
-	return setmetatable({ parent = parent, course = course, visible = {}, cliffs = {}, shelves = {}, rings = {}, regalia = Regalia.new(course) }, Structures)
+	return setmetatable({ parent = parent, course = course, visible = {}, cliffs = {}, parts = {}, transforms = {}, rings = {}, regalia = Regalia.new(course) }, Structures)
 end
 
-function Structures:build(point)
+local function cliffGroup(folder,course,p)
+	local pos = Vector3.new(p.x,p.y,p.z)
+	local shelves = Ledges.place(folder,course,p)
+	if shelves then Ledges.move(shelves,CFrame.new(pos)*CFrame.Angles(0,p.rotY,0),1) end
+	local group = {pos=pos,scale=1,items={}}
+	for _,part in folder:GetChildren() do
+		local cf=part.CFrame
+		table.insert(group.items,{part=part,size=part.Size,pos=cf.Position,rot=cf.Rotation})
+	end
+	return group
+end
+
+function Structures:build(point,streaming)
+	local start = os.clock()
 	local c = self.course
 	local z = math.floor(point.Z / 20) * 20
 	self.last = z
@@ -65,21 +80,24 @@ function Structures:build(point)
 	for _, p in c.placements do
 		local cliff = string.sub(p.asset, 1, 5) == "cliff"
 		local ahead = z - p.z
-		if ahead > (if cliff then 1180 else 410) or ahead < -178 then continue end
+		if ahead > (if cliff then 1180 else 365) or ahead < -178 then continue end
 		want[p] = true
 		if not self.visible[p] then
-			local folder = place(self, p)
-			if not self.parent.Parent then folder:Destroy(); return end
-			folder.Parent = self.parent
-			self.visible[p] = folder
-			if cliff then
-				self.cliffs[p] = folder:GetChildren()
-				self.shelves[p] = Ledges.place(folder,c,p)
+			if streaming and os.clock()-start>0.0015 then
+				task.wait()
+				start = os.clock()
 			end
+			if not self.parent.Parent then return end
+			local folder = place(self,p)
+			local group = if cliff then cliffGroup(folder,c,p) else nil
+			if not self.parent.Parent then folder:Destroy(); return end
+			self.cliffs[p] = group
+			self.visible[p] = folder
+			folder.Parent = self.parent
 		end
 	end
 	for p, folder in self.visible do
-		if not want[p] then folder:Destroy(); self.visible[p] = nil; self.cliffs[p] = nil; self.shelves[p] = nil end
+		if not want[p] then folder:Destroy(); self.visible[p] = nil; self.cliffs[p] = nil end
 	end
 	for _, r in c.rings do
 		if math.abs(z - r.z) < 230 and not self.rings[r] then
@@ -91,27 +109,39 @@ function Structures:build(point)
 	end
 end
 
+-- Only the far corridor is projected inside the sky. Each rock and its
+-- waterfall share one scale, so seams stay aligned as the camera climbs.
 function Structures:horizon(eye)
-	-- The rock corridor extends more than a kilometre beyond the riding
-	-- window. Preserve its angular silhouettes inside the local sky dome.
-	for p, parts in self.cliffs do
-		local pos = Vector3.new(p.x, p.y, p.z)
-		local k = math.min(1, 362 / math.max(1, (pos - eye).Magnitude))
-		local cf = CFrame.new(eye:Lerp(pos, k)) * CFrame.Angles(0, p.rotY, 0)
-		Mesh.move(p.asset, parts, cf, Vector3.new(p.sx, p.sy, p.sz) * k)
-		if self.shelves[p] then Ledges.move(self.shelves[p],cf,k) end
+	local parts,frames = self.parts,self.transforms
+	local n=0
+	for _,g in self.cliffs do
+		local k=math.min(1,math.round(256*362/math.max(1,(g.pos-eye).Magnitude))/256)
+		local resize=k~=g.scale
+		if not resize and k==1 then continue end
+		g.scale=k
+		local shift=eye*(1-k)
+		for _,item in g.items do
+			if resize then item.part.Size=item.size*k end
+			n+=1
+			parts[n]=item.part
+			frames[n]=item.rot+(item.pos*k+shift)
+		end
 	end
+	for i=n+1,#parts do parts[i]=nil;frames[i]=nil end
+	if n>0 then workspace:BulkMoveTo(parts,frames,Enum.BulkMoveMode.FireCFrameChanged) end
 end
 
 function Structures:update(point, rider, eye, time)
+	if self.failure then error(self.failure) end
 	Ledges.flow(time)
 	self.regalia:update(time,eye)
 	self:horizon(eye)
 	if not self.busy and (not self.last or math.abs(point.Z - self.last) > 22) then
 		self.busy = true
-		task.spawn(function()
-			self:build(point)
+		task.defer(function()
+			local ok,err=xpcall(self.build,debug.traceback,self,point,true)
 			self.busy = false
+			if not ok then self.failure=err end
 		end)
 	end
 	for r, part in self.rings do

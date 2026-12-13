@@ -1,3 +1,7 @@
+--!native
+--!optimize 2
+local sample = require(script.Parent.Field).height
+
 -- A continuous low-detail copy of the whole descent sits beneath the
 -- streamed surface. A camera on the lip of a jump can see all the way to
 -- the city, even when the detailed tiles below are being replaced.
@@ -15,6 +19,7 @@ end
 
 local function section(course,x0,z0)
 	local hf=course.hf
+	local data=hf.h.data
 	local vertex,_,quad,finish=Shapes.batch()
 	local center=Vector3.new(x0+480,course:wallBase(z0-320),z0-320)
 	local previous
@@ -25,12 +30,12 @@ local function section(course,x0,z0)
 		local xWall=course:wallBase(z)
 		for i=0,80 do
 			local x=x0+i*12
-			local h=hf:heightAt(x,z)
+			local h=sample(hf,data,x,z)
 			local shadow,value=Terrain.light(hf,x,z,wall)
 			local albedo=grass:Lerp(light,value):Lerp(shade,shadow)
 			-- Tuck the coarse surface beneath sharp crests and the road.
-			local floor=math.min(h,hf:heightAt(x+5,z),hf:heightAt(x-5,z),
-				hf:heightAt(x,z+5),hf:heightAt(x,z-5))-2.7
+			local floor=math.min(h,sample(hf,data,x+5,z),sample(hf,data,x-5,z),
+				sample(hf,data,x,z+5),sample(hf,data,x,z-5))-2.7
 			if x>wall-18 then floor=math.min(floor,xWall-2) end
 			if x<hf.x0 then
 				floor+=(x-hf.x0)*0.038
@@ -66,9 +71,12 @@ end
 function Basin:draw(eye)
 	for _,d in self.hills do
 		local delta=d.center-eye
-		local scale=math.min(1,math.floor(64*391/math.max(1,math.abs(delta.Z)+155))/64)
+		-- Compress only wholly distant sections. Scaling a section that
+		-- straddles the riding window puts the valley in front of the gates.
+		local nearest=math.max(1,math.abs(delta.Z)-320)
+		local scale=math.min(1,math.ceil(128*412/nearest)/128)
 		if d.scale~=scale then d.part.Size=d.size*scale;d.scale=scale end
-		d.part.CFrame=CFrame.new(eye+delta*scale)
+		d.part.CFrame=CFrame.new(if scale==1 then d.center else eye+delta*scale)
 	end
 end
 

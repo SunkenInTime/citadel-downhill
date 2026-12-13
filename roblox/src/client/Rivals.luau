@@ -16,14 +16,19 @@ local function makeBike()
 	local name=Instance.new("BillboardGui")
 	name.Size=UDim2.fromOffset(132,24)
 	name.StudsOffsetWorldSpace=Vector3.new(0,2.35,0)
-	name.Adornee=bike.parts[1]
+	-- The skin moves in bone space. Its MeshPart stays at the origin,
+	-- so its centre is not a useful anchor for a player's name.
+	local anchor=Instance.new("Attachment")
+	anchor.Name="Nameplate"
+	anchor.Parent=bike.parts[1]
+	name.Adornee=anchor
 	name.MaxDistance=58
 	name.LightInfluence=0
 	name.Parent=bike.model
 	local ribbon=UI.frame(name,2,1,128,22,UI.navy,0.2,11)
 	local label=UI.label(ribbon,"",6,0,116,22,13,UI.ivory,true)
 	label.TextTruncate=Enum.TextTruncate.AtEnd
-	return {bike=bike,label=label}
+	return {bike=bike,label=label,anchor=anchor}
 end
 
 function Rivals:build()
@@ -113,6 +118,7 @@ function Rivals:draw(s,elapsed,now)
 		r.delta=(r.delta or 0)+elapsed
 		if gap>42 and r.delta<1/22 and bike.model.Parent then continue end
 		bike:update(pose,math.min(0.1,r.delta),not bike.model.Parent)
+		r.slot.anchor.WorldPosition=bike.root.Position
 		if not bike.model.Parent then bike.model.Parent=self.parent end
 		r.delta=0
 	end
