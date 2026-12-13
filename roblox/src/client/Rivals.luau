@@ -1,5 +1,6 @@
 -- Delay drawing by two packets so tricks interpolate across ordinary
 -- network jitter. Never extrapolate a player through a wall or a respawn.
+local Text = game:GetService("TextService")
 local Units = require(script.Parent.Units)
 local Pose = require(game:GetService("ReplicatedStorage").Race.Pose)
 local Rider = require(script.Parent.Rider)
@@ -7,16 +8,20 @@ local UI = require(script.Parent.UI)
 local Rivals = {}
 Rivals.__index = Rivals
 local maxBikes = 5
+local nameOffset = Vector3.new(0, 2.18 * Units.studs, 0)
 
 function Rivals.new(parent)
-	return setmetatable({ parent = parent, streams = {}, pool = {}, candidates = {}, nextBuild = 0 }, Rivals)
+	return setmetatable(
+		{ parent = parent, streams = {}, pool = {}, candidates = {}, occupied = {}, nextBuild = 0 },
+		Rivals
+	)
 end
 
 local function makeBike()
 	local bike = Rider.new(nil, true)
 	local name = Instance.new("BillboardGui")
-	name.Size = UDim2.fromOffset(132, 24)
-	name.StudsOffsetWorldSpace = Vector3.new(0, 2.35 * Units.studs, 0)
+	name.StudsOffsetWorldSpace = nameOffset
+	name.Enabled = false
 	-- The skin moves in bone space. Its MeshPart stays at the origin,
 	-- so its centre is not a useful anchor for a player's name.
 	local anchor = Instance.new("Attachment")
@@ -27,9 +32,11 @@ local function makeBike()
 	name.LightInfluence = 0
 	name.Parent = bike.model
 	local ribbon = UI.frame(name, 2, 1, 128, 22, UI.navy, 0.2, 11)
+	ribbon.Size = UDim2.new(1, -4, 1, -2)
 	local label = UI.label(ribbon, "", 6, 0, 116, 22, 13, UI.ivory, true)
+	label.Size = UDim2.new(1, -12, 1, 0)
 	label.TextTruncate = Enum.TextTruncate.AtEnd
-	return { bike = bike, label = label, anchor = anchor }
+	return { bike = bike, label = label, tag = name, anchor = anchor }
 end
 
 function Rivals:build()
@@ -105,7 +112,11 @@ function Rivals:draw(s, elapsed, now)
 			for _, slot in self.pool do
 				if not slot.current then
 					r.slot, slot.current = slot, r
-					slot.label.Text = r.player.DisplayName
+					local display = r.player.DisplayName
+					slot.label.Text = display
+					slot.width =
+						math.clamp(Text:GetTextSize(display, 13, UI.heavy, Vector2.new(800, 24)).X + 26, 68, 164)
+					slot.tag.Size = UDim2.fromOffset(slot.width, 24)
 					slot.bike.model.Name = r.player.Name
 					break
 				end
@@ -134,6 +145,64 @@ function Rivals:draw(s, elapsed, now)
 		r.slot.anchor.WorldPosition = bike.root.Position * Units.studs
 		if not bike.model.Parent then bike.model.Parent = self.parent end
 		r.delta = 0
+	end
+end
+
+-- Leave room for the rider in front of the camera and for controls
+-- that move with the viewport. Place names nearest first. A tag can
+-- step to either side of its bike, but never in front of a world wall.
+local function fits(rects, x, y, half, size)
+	if x < half or x + half > size.X or y < 24 or y > size.Y then return false end
+	for _, box in rects do
+		if x + half > box.Min.X and x - half < box.Max.X and y > box.Min.Y and y - 24 < box.Max.Y then
+			return false
+		end
+	end
+	return true
+end
+
+function Rivals:labels(camera, s, hud)
+	if #self.candidates == 0 then return end
+	local occupied = self.occupied
+	table.clear(occupied)
+	local size = camera.ViewportSize
+	if hud then
+		local here = Vector3.new(s.x, s.y, s.z) * Units.studs
+		local top = camera:WorldToViewportPoint(here + nameOffset)
+		local foot = camera:WorldToViewportPoint(here)
+		local radius = math.max(22, math.abs(foot.Y - top.Y) * 0.47)
+		table.insert(occupied, Rect.new(top.X - radius, top.Y - 4, top.X + radius, foot.Y + 10))
+		-- AbsolutePosition includes the top-bar inset even though the HUD
+		-- fills the screen. Express both rectangles in viewport pixels.
+		local origin = hud.root.AbsolutePosition
+		for _, object in hud.root:GetChildren() do
+			if object:IsA("GuiObject") and object.Visible and object.AbsoluteSize.X < size.X - 2 then
+				local a = object.AbsolutePosition - origin
+				local pad = Vector2.new(4, 6)
+				table.insert(occupied, Rect.new(a - pad, a + object.AbsoluteSize + pad))
+			end
+		end
+	end
+	for i = 1, math.min(#self.candidates, maxBikes) do
+		local slot = self.candidates[i].slot
+		if not slot or not slot.bike.model.Parent then continue end
+		local tag = slot.tag
+		local p, inside = camera:WorldToViewportPoint(slot.anchor.WorldPosition + nameOffset)
+		local visible = false
+		if hud and inside and p.Z < tag.MaxDistance then
+			local half, y = slot.width / 2 + 4, p.Y
+			for _, side in { 0, 1, -1 } do
+				local dx = side * (half + 18)
+				local x = p.X + dx
+				if fits(occupied, x, y, half, size) then
+					tag.SizeOffset = Vector2.new(dx / slot.width, 0.5)
+					table.insert(occupied, Rect.new(x - half, y - 28, x + half, y + 4))
+					visible = true
+					break
+				end
+			end
+		end
+		tag.Enabled = visible
 	end
 end
 

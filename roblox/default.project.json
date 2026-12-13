@@ -8,6 +8,12 @@
         "StreamingEnabled": false
       }
     },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "$properties": {
+        "ChatVersion": "TextChatService"
+      }
+    },
     "Lighting": {
       "$className": "Lighting",
       "$properties": {

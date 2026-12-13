@@ -70,8 +70,10 @@ local function trial()
 	assert(run.layout[3].extra=="boost" and run.solo and run.speed==17 and run.spot==2)
 	local start=crew.start
 	assert(run.s.runTime==0,"Bike moved before the signal")
-	local appeared,furthest,viewed=false,0,0
-	local untilTime=start+7
+	-- Keep the guest just behind the host. Both clients must see the
+	-- other bike leave the edited four-metre ramp, not just spawn.
+	local furthest,viewed,peak,names=0,0,0,0
+	local untilTime=start+8
 	repeat
 		local now=workspace:GetServerTimeNow()
 		if first or now-start>1.2 then app.controls.held.up=1 end
@@ -80,22 +82,25 @@ local function trial()
 			if slot.bike.model.Parent and slot.current then
 				assert((slot.anchor.WorldPosition/require(script.Units).studs-slot.bike.root.Position).Magnitude<0.03,"Rider label detached")
 				assert(slot.label.Text==slot.current.player.DisplayName,"Rider name mismatch")
-				appeared=true
+				if slot.tag.Enabled then names+=1 end
+				peak=math.max(peak,slot.bike.root.Position.Y)
 				viewed+=1
 				furthest=math.max(furthest,slot.current.distance)
 			end
 		end
 		task.wait()
-	until workspace:GetServerTimeNow()>=untilTime or viewed>32
-	assert(app.state=="ride" and appeared and furthest>2 and viewed>3,"Did not see another rider move")
+	until workspace:GetServerTimeNow()>=untilTime
+	assert(app.state=="ride" and furthest>2 and viewed>3,"Did not see another rider move")
+	assert(peak>5,"The other rider never rose above the ramp")
 	if not first then
+		assert(names>0,"Could not see the lead rider’s name")
 		app:command("crew","key")
 		assert(table.find(crew.actions,"mine"))
 		crew:choose("mine")
 		waitFor("restored",function() return app.state=="ride" and crew.connected end)
 		assert(run.layout==original and not run.solo and not run.layout[3].extra)
 	end
-	return {host=first,start=start,visibleFrames=viewed,metres=furthest,course=run.route}
+	return {host=first,start=start,visibleFrames=viewed,metres=furthest,peak=peak,names=names,course=run.route}
 end
 local ok,data=xpcall(trial,debug.traceback)
 result:FireServer(if ok then "done" else "error",data)

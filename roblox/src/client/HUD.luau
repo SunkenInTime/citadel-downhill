@@ -124,7 +124,6 @@ local function ride(hud,app)
 	local previous
 	return function(view)
 		controls()
-		status(view)
 		local label,value = result(run,app.controls.source,feedback)
 		chips.Visible=label~=nil
 		if label then
@@ -148,6 +147,7 @@ local function ride(hud,app)
 			end
 			notice.TextColor3=if feedback.miss then UI.red else UI.ivory
 		end
+		status(view,if visible then p else nil)
 	end
 end
 

@@ -25,7 +25,7 @@ local function pinLayer(hud, app)
 		b.Visible = false
 		table.insert(pins, pin)
 	end
-	local function show(spot, active, view, n)
+	local function show(spot, active, view, n, toast)
 		local s = run.s
 		local d = s.z - spot.z
 		if d < 6 or d > 78 or math.abs(spot.x - s.x) > 43 then return n end
@@ -54,6 +54,13 @@ local function pinLayer(hud, app)
 			pin.text.Size = UDim2.fromOffset(width - 34, 29)
 			pin.notch.Position = UDim2.fromOffset(width / 2 - 5, 22)
 		end
+		if toast then
+			local top = toast.Position.Y.Offset
+			if y + 10 > top and y - 35 < top + toast.Size.Y.Offset
+				and math.abs(x - w / 2) < (pin.width + toast.Size.X.Offset) / 2 + 6 then
+				return n
+			end
+		end
 		pin.index, pin.x, pin.y = spot.index, x, y
 		pin.frame.Visible = true
 		pin.frame.Position = UDim2.fromOffset(math.round(x - pin.width / 2), math.round(y - 29))
@@ -63,14 +70,14 @@ local function pinLayer(hud, app)
 		pin.icon.ImageColor3, pin.text.TextColor3 = ink, ink
 		return n + 1
 	end
-	return function(view)
+	return function(view, toast)
 		local n = 0
 		if not run.side then
 			local spots = run.grid.spots
 			local active = coach:closest(spots, run.s)
-			if active then n = show(active, active, view, n) end
+			if active then n = show(active, active, view, n, toast) end
 			for _, spot in spots do
-				if spot ~= active then n = show(spot, active, view, n) end
+				if spot ~= active then n = show(spot, active, view, n, toast) end
 				if n == #pins then break end
 			end
 		end
@@ -193,14 +200,14 @@ function PracticeDisplay.new(hud, app)
 		local track = UI.frame(hud.root, 0, 0, w, 4, UI.edge)
 		progress = UI.frame(track, 0, 0, 0, 4, UI.blue)
 	end
-	return function(view)
+	return function(view, toast)
 		local s = run.s
 		local value = (if s.reversing then "−" else "") .. math.round(s.speed * 3.6)
 		if value ~= speed.Text then
 			speed.Text = value
 			unit.Position = UDim2.fromOffset(x + measure(value, speed.TextSize) + 4, y + (if left then 5 else 12))
 		end
-		if pins then pins(view) end
+		if pins then pins(view, toast) end
 		if progress then
 			progress.Size = UDim2.fromScale(math.clamp((run.course.start.z - s.z) / runs.runLength, 0, 1), 1)
 		end

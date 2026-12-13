@@ -193,6 +193,7 @@ function App:frame(elapsed)
 	self.audio:update(run,self.state=="ride" and not GuiService.MenuIsOpen and not self.crew.waiting,elapsed)
 	self.crew:update(elapsed)
 	self.hud:update(self,view)
+	self.crew.rivals:labels(view,run.draw,if self.state=="ride" and not self.hide then self.hud else nil)
 	self.frames+=1
 	self.statsClock+=elapsed
 	if self.statsClock>=0.5 then
