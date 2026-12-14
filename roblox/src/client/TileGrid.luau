@@ -6,6 +6,20 @@ local Mesh = require(script.Parent.Mesh)
 local Grid = {}
 local cache = {}
 
+-- The practice grid has straight edges. The downhill tiles have skirts.
+-- Keeping both sets of working meshes leaves too little room to stream
+-- an arch after leaving practice. Placed tiles already own frozen copies.
+function Grid.clear()
+	for _, grid in cache do
+		grid.key = nil
+		if grid.mesh and not grid.busy then
+			Mesh.release(grid.mesh)
+			grid.mesh = nil
+		end
+	end
+	table.clear(cache)
+end
+
 local function topology(grid, triangle)
 	local w, rows = grid.width, grid.rows
 	-- This diagonal is part of the physics surface (Heightfield.sample).
@@ -76,7 +90,13 @@ local function snapshot(grid, positions, colours, uv, reuse)
 	-- The lighting pass may ask for a second snapshot of the same
 	-- non-square tile. Its first editor is released by freeze.
 	if not reuse then grid.mesh = nil end
-	return Mesh.freeze(m, reuse)
+	local content = Mesh.freeze(m, reuse)
+	-- A course switch can retire a grid during either async conversion.
+	if reuse and not grid.key then
+		Mesh.release(m)
+		grid.mesh = nil
+	end
+	return content
 end
 
 function Grid.new(width, rows, skirt)

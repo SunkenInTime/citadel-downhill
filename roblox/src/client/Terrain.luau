@@ -194,7 +194,7 @@ local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cov
 	-- also turn away from the native sun. Recover that second loss of
 	-- skylight before laying down the cool shadow of the wall.
 	local lee = smooth(0.07, 0.42, dx) * smooth(wall - 65, wall - 19, x) * crop
-	local k = math.clamp(value * 0.91 + grain * 0.285 + lane * 0.05 + flowers * 0.12 + lee * 0.43, 0, 1)
+	local k = math.clamp(value * 0.91 + grain * 0.175 + lane * 0.05 + flowers * 0.12 + lee * 0.43, 0, 1)
 	local invCrop = 1 - crop
 	local sr = coolR + (hotR + 0.133 * lee - coolR) * k
 	local sg = coolG + (hotG + 0.091 * lee - coolG) * k

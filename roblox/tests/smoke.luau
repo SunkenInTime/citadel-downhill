@@ -1,9 +1,17 @@
 -- Run using the Studio CLI's RunScript task on a local copy of the place.
--- The two test-only scripts below are never saved into the exported game.
+-- These test-only scripts are never saved into the exported game.
 local test=game:GetService("StudioTestService")
 local root=game:GetService("StarterPlayer").StarterPlayerScripts.Citadel
-local hook,count=string.gsub(root.Source,"App%.new%(%)%:launch%(%)","local app=App.new();app:launch()")
+local hook,count=string.gsub(root.Source,"App%.new%(%)%:launch%(%)","local app")
 assert(count==1,"Expected the regular client startup")
+-- Give one loader its own empty cache and force the same nil result that
+-- Studio returns when an editable image won't fit. Keep mesh creation real.
+local starved=root.Mesh:Clone()
+starved.Name="StarvedMesh"
+local denied,replaced=starved.Source:gsub("assets:CreateEditableImage%([^%)]+%)","nil")
+assert(replaced==1,"Expected one editable image allocator")
+starved.Source=denied
+starved.Parent=root
 print("CitadelBench begin",version())
 local result=Instance.new("RemoteEvent",game:GetService("ReplicatedStorage"))
 result.Name="BenchResult"
@@ -199,10 +207,50 @@ end
 
 local function trial()
 	local storage=game:GetService("ReplicatedStorage")
+	-- Read back one gate at a time before the terrain workers start.
+	-- The second loader must not compete with the live streaming budget.
+	local manifest=game.HttpService:JSONDecode(storage:WaitForChild("Manifest").Value)
+	-- Read back the frozen gate. A mapped face needs a white multiplier
+	-- with the atlas, but its own sun and shade when allocation fails.
+	local function checkStone(loader,withAtlas)
+		local assets=game:GetService("AssetService")
+		local charts,ornaments=0,0
+		local low,high=1,0
+		local white=Color3.new(1,1,1)
+		for i,item in loader.prepare("gate") do
+			local part=item.part
+			local map=manifest.meshes.gate[i].finish.lightmap
+			if not map then continue end
+			assert((part.TextureContent.SourceType~=Enum.ContentSourceType.None)==withAtlas,"Unexpected gate texture")
+			if not withAtlas then assert(part.Material==Enum.Material.SmoothPlastic,"Coarse grain over the gate") end
+			local mesh=assert(assets:CreateEditableMeshAsync(part.MeshContent,{FixedSize=true}))
+			for _,face in mesh:GetFaces() do
+				local colours,uv=mesh:GetFaceColors(face),mesh:GetFaceUVs(face)
+				for i,id in colours do
+					local colour=mesh:GetColor(id)
+					if mesh:GetUV(uv[i]).Y>=map.chartV then
+						charts+=1
+						if withAtlas then assert(colour==white,"Double-lit gate") end
+						low,high=math.min(low,colour.R),math.max(high,colour.R)
+					elseif colour~=white then
+						ornaments+=1
+					end
+				end
+			end
+			mesh:Destroy()
+		end
+		assert(charts>0 and ornaments>0,"Missing gate charts or ornament colours")
+		if not withAtlas then assert(high-low>0.3,"Unshaded gate after image allocation failed") end
+		return charts
+	end
+	local chartCorners=checkStone(require(script.Mesh),true)
+	assert(checkStone(require(script.StarvedMesh),false)==chartCorners,"Missing gate faces under memory pressure")
+	app=App.new()
+	app:launch()
 	local Ride,Pose=require(storage.Race.Ride),require(storage.Race.Pose)
 	local Field=require(script.Field)
 	local r,controls,scene=app.run,app.controls,app.scene
-	local report={modes={},plots=0,lines=0,fields={}}
+	local report={modes={},plots=0,lines=0,fields={},gateCorners=chartCorners}
 	local function waitFor(name,fn)
 		local deadline=os.clock()+48
 		repeat
@@ -620,7 +668,6 @@ local function trial()
 		exposure.update(0)
 		assert(stem<petals and petals<disc and disc<alpha(15),"Flower disc and petals lost to shutter fade")
 	end
-	local manifest=game.HttpService:JSONDecode(storage.Manifest.Value)
 	for _,asset in {"parapet","cairn"} do
 		local stone=manifest.meshes[asset][1].finish
 		assert(stone and stone.normal and stone.overlay,"Missing relief on "..asset)
@@ -628,20 +675,69 @@ local function trial()
 	local styles={}
 	for _,chunks in manifest.meshes do
 		for _,chunk in chunks do
-			if chunk.finish then styles[chunk.id]=chunk.finish.id end
+			if chunk.finish then styles[chunk.id]=chunk.finish end
 		end
 	end
-	local finishes=0
+	local finishes,litStone=0,0
 	for _,part in scene.root:GetDescendants() do
 		local style=styles[part.Name]
 		if style and part:IsA("MeshPart") then
 			local skin=part:FindFirstChildOfClass("SurfaceAppearance")
-			assert(skin and skin.Name==style,"Lost surface maps on "..part.Name)
+			if style.lightmap then
+				-- SurfaceAppearance masks the diffuse atlas on these parts.
+				assert(not skin and part.Material==Enum.Material.Limestone
+					and part.TextureContent.SourceType~=Enum.ContentSourceType.None,"Lost sun map on "..part.Name)
+				litStone+=1
+			else
+				assert(skin and skin.Name==style.id,"Lost surface maps on "..part.Name)
+			end
 			finishes+=1
 		end
 	end
 	assert(finishes>#scene.rider.parts,"No stone materials on the title screen")
+	assert(litStone>0,"No shaded arches in the valley")
 	report.surfaces=finishes
+	local function checkArches()
+		local structures=scene.structures
+		local distant=false
+		local near
+		for p,model in structures.visible do
+			if p.asset~="gate" then continue end
+			local veil=assert(model:FindFirstChild("Valley light"),"Missing atmospheric light at "..p.z)
+			assert(veil.DepthMode==Enum.HighlightDepthMode.Occluded and veil.OutlineTransparency==1,
+				"Distant arches must not show through hills or draw an outline")
+			local cloth=assert(model:FindFirstChild("Standards"),"Missing standards at "..p.z)
+			assert(cloth.TextureContent.SourceType~=Enum.ContentSourceType.None,"Undyed gate cloth")
+			if p.z < -365 then
+				local arch
+				for _,part in model:GetChildren() do
+					local style=styles[part.Name]
+					if style and style.lightmap then arch=part end
+				end
+				assert(arch and arch.TextureContent.SourceType~=Enum.ContentSourceType.None,
+					"Missing stone on the next arch")
+				distant=true
+			else
+				near=cloth
+				local verge=assert(require(script.Mesh).sunlight.verges[tostring(math.round(p.z))])
+				local part=assert(model:FindFirstChild(verge.."1"),"Missing grass at the first arch")
+				assert(part.DoubleSided and not part.CanCollide,"Incorrect grass on the riding line")
+			end
+		end
+		assert(near and distant,"Cannot see the next arch from the start")
+		local regalia=structures.regalia
+		local item=assert(regalia.flags[near])
+		local eye=near.Position/require(script.Units).studs
+		local mesh=item.mesh
+		assert(#mesh:GetVertices()==2*13*31,"Incomplete cloth on the first arch")
+		local function ends(t)
+			regalia:update(t,eye)
+			return mesh:GetPosition(item.vertices[7]),mesh:GetPosition(item.vertices[397])
+		end
+		local top,hem=ends(3.25)
+		local fixed,wave=ends(3.7)
+		assert(top==fixed and (hem-wave).Magnitude>0.001,"Expected a pinned seam and a free hem")
+	end
 	local gui=app.hud.gui
 	local origin=game:GetService("GuiService"):GetGuiInset()
 	assert((gui.AbsoluteSize-workspace.CurrentCamera.ViewportSize).Magnitude<2
@@ -728,6 +824,7 @@ local function trial()
 		app:start(mode)
 		checkMode()
 		assert(scene.lens.Enabled and not scene.blocks)
+		if mode=="timeAttack" then checkArches() end
 		if mode=="flowScore" then
 			controls:analog("rt",Vector3.new(0,0,1))
 			controls.source="key"

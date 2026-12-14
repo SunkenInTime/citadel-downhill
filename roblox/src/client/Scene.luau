@@ -3,6 +3,7 @@ local Units = require(script.Parent.Units)
 local Lighting = game:GetService("Lighting")
 local Horizon = require(script.Parent.Horizon)
 local Terrain = require(script.Parent.Terrain)
+local TileGrid = require(script.Parent.TileGrid)
 local Basin = require(script.Parent.Basin)
 local Meadow = require(script.Parent.Meadow)
 local CloudShade = require(script.Parent.CloudShade)
@@ -38,7 +39,7 @@ function Scene.new()
 	bloom.Parent = Lighting
 	local lens = Instance.new("DepthOfFieldEffect")
 	lens.Name = "Chase focus"
-	lens.FarIntensity = 0.012
+	lens.FarIntensity = 0.014
 	lens.Enabled = false
 	lens.Parent = Lighting
 	return setmetatable(
@@ -160,6 +161,7 @@ function Scene:load(run, progress)
 		if self.world then
 			self.world:Destroy()
 		end
+		if self.ground and self.ground.yard ~= practice then TileGrid.clear() end
 		self.world = folder("Course", self.root)
 		self.ground = Terrain.new(folder("Slopes", self.world), c, practice)
 		self.meadow, self.structures, self.blocks = nil, nil, nil
@@ -282,14 +284,14 @@ function Scene:draw(run, delta, view, showGhost)
 	-- Keep the rider, landing and horizon sharp. Only the grass crossing
 	-- the bottom of the frame softens at speed.
 	local lens = self.lens
-	lens.Enabled = not self.blocks and run.mode ~= "title"
+	lens.Enabled = not self.blocks
 	if lens.Enabled then
 		local distance = (eye - point).Magnitude
 		lens.FocusDistance = distance * Units.studs
 		-- At this scale the near blur transition alone is wider
 		-- than the bike. Reserve that margin in render units.
-		lens.InFocusRadius = 0.385 + distance * 0.155 * Units.studs
-		lens.NearIntensity = math.clamp((sample.speed - 3) / 74, 0, 0.36)
+		lens.InFocusRadius = if run.mode == "title" then 8 else 0.385 + distance * 0.155 * Units.studs
+		lens.NearIntensity = if run.mode == "title" then 0 else math.clamp((sample.speed - 3) / 74, 0, 0.36)
 	end
 	self.ground:update(point)
 	if self.blocks then
@@ -299,7 +301,7 @@ function Scene:draw(run, delta, view, showGhost)
 			self.clouds:update(self.ground, point, view.CFrame.LookVector, run.t, run.snap)
 		end
 		self.meadow:update(Units.metres(view.CFrame), run.s, run.t, sample, run.snap)
-		self.structures:update(point, run.s, eye, run.t)
+		self.structures:update(point, run.s, eye, run.t, self.sky.origin.Y)
 		if run.snap then
 			self.flocks.flock:reset()
 		end

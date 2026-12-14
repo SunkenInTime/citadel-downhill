@@ -1,5 +1,7 @@
--- Original district dyes and devices from GateStandards, on a rippling
--- mesh. A pinned edge and six moving cross-sections serve all three cuts.
+--!native
+--!optimize 2
+-- Use the original district dyes and devices. The two broad standards on
+-- a gate have their own cloth grid. Small pennants share a skinned mesh.
 local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
 local rng = require(game:GetService("ReplicatedStorage").Engine.core.rng)
@@ -9,8 +11,90 @@ local cloth = {}
 local strips = 6
 local sides = 12
 
-local function texture(lane)
-	return Mesh.texture("Regalia" .. lane, Vector2.new(256, 1024))
+local function texture(lane) return Mesh.texture("Regalia" .. lane, Vector2.new(256, 1024)) end
+
+-- The hanging standards in GateStandards.ts form one 12 x 30 grid
+-- on each jamb. The complete pair shares a draw and a dye. Keep its
+-- hem, fixed seam, travelling folds and woven highlights in sync.
+local rows = 30
+local dyes = {}
+for i = 0, 96 do
+	local k = math.sqrt(0.55 + i * 0.008)
+	dyes[i] = Color3.new(math.min(1, k), math.min(1, 0.99 * k), math.min(1, 0.94 * k))
+end
+
+local function flutter(item, t)
+	local phase = 6 * item.cut - t * 2.4
+	for i, point in item.grid do
+		local wave = math.sin(phase + point.phase)
+		local fold = math.sin(point.fold + 1.7 * wave)
+		local z = point.drop * (0.72 + 0.49 * wave + 0.21 * fold) - 0.71
+		item.positions[i] = Vector3.new(point.x, point.y, z)
+		local tone = math.round((0.38 + fold * 0.25 + wave * 0.13) * 125)
+		item.dye[i] = dyes[tone]
+	end
+	item.mesh:BatchSetValues(item.vertices, item.positions)
+	item.mesh:BatchSetValues(item.colors, item.dye)
+end
+
+local function standards(parent, frame, p, cut, lane)
+	local m = Mesh.editable()
+	local count = 2 * (sides + 1) * (rows + 1)
+	local grid, vertices, colors = table.create(count), table.create(count), table.create(count)
+	-- The original cloth shader carries the light on the wave. A stable
+	-- skylight normal avoids a second, plastic glint across the weave.
+	local sky = m:AddNormal(Vector3.yAxis)
+	local function face(a, b, c)
+		local f = m:AddTriangle(vertices[a], vertices[b], vertices[c])
+		m:SetFaceUVs(f, { grid[a].uv, grid[b].uv, grid[c].uv })
+		m:SetFaceNormals(f, { sky, sky, sky })
+		m:SetFaceColors(f, { colors[a], colors[b], colors[c] })
+	end
+	for _, side in { -1, 1 } do
+		for row = 0, rows do
+			local drop = row / rows
+			for column = 0, sides do
+				local u = column / sides
+				local x = side * 11.96 + 3 * (u - 0.5)
+				local hem = (1 - math.abs(2 * u - 1)) * drop ^ 6
+				local i = #grid + 1
+				vertices[i] = m:AddVertex(Vector3.new(x, 7 - drop * 14, (drop - 0.5) * 1.42))
+				colors[i] = m:AddColor(Color3.new(1, 1, 1), 1)
+				grid[i] = {
+					x = x,
+					y = (0.5 - drop) * (14 - 4.3 * cut) + (1.72 - 3.36 * cut) * hem,
+					drop = drop,
+					phase = drop * 10 + x * 0.42,
+					fold = u * 13,
+					uv = m:AddUV(Vector2.new(0.015 + u * 0.97, drop)),
+				}
+				if row > 0 and column > 0 then
+					local a = i - sides - 2
+					face(a, i - 1, i)
+					face(a, i, a + 1)
+				end
+			end
+		end
+	end
+	local part, mesh = Mesh.animated(m, "Standards")
+	local item = {
+		grid = grid,
+		mesh = mesh,
+		cut = cut,
+		nextWave = 0,
+		vertices = vertices,
+		colors = colors,
+		positions = table.create(count),
+		dye = table.create(count),
+	}
+	flutter(item, 0)
+	part.Material = Enum.Material.Fabric
+	part.TextureContent = texture(lane)
+	part.Size *= Vector3.new(p.sx, p.sy, p.sz)
+	part.CFrame = Units.frame(frame * CFrame.new(0, (13.91 + 2.15 * cut) * p.sy, 3.26 * p.sz))
+	part.Parent = parent
+	part.Destroying:Once(function() mesh:Destroy() end)
+	return part, item
 end
 
 local function silk(cut)
@@ -96,10 +180,8 @@ function Regalia:mount(p, parent, frame)
 		}
 	end
 	if p.asset == "gate" then
-		for _, side in { -1, 1 } do
-			local cf = frame * CFrame.new(side * 11.96 * p.sx, 20.91 * p.sy, 2.55 * p.sz)
-			hang(cf, 3 * p.sx, (14 - 4.3 * cut) * p.sy, false)
-		end
+		local part, item = standards(parent, frame, p, cut, lane)
+		self.flags[part] = item
 		return
 	end
 	if p.corner then return end
@@ -134,7 +216,15 @@ function Regalia:update(t, eye)
 			self.flags[part] = nil
 			continue
 		end
-		if (part.Position - eye * Units.studs).Magnitude > 210 * Units.studs then continue end
+		local distance = (part.Position - eye * Units.studs).Magnitude / Units.studs
+		if distance > 210 then continue end
+		if item.grid then
+			if distance < 74 or t >= item.nextWave or t < item.nextWave - 1 then
+				flutter(item, t)
+				item.nextWave = t + (if distance < 142 then 1 / 15 else 1 / 10)
+			end
+			continue
+		end
 		for k, bone in item.ribs do
 			local v = k / strips
 			local phase = 10 * v + item.phase - t * item.rate

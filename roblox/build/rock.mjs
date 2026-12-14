@@ -59,6 +59,7 @@ export function hangingGardens(L) {
       const value=byte(stroke/1.32);
       const a=(j*size+i)*4;
       grain[a]=grain[a+1]=grain[a+2]=value;
+      grain[a+3]=74;
       const u=(i+.5)/size*2-1,v=(j+.5)/size;
       const veil=streak(u*5,v*7,7);
       const white=smooth(.21,.85,veil*.64+streak(u*19,v*13,13)*.48);
@@ -130,7 +131,7 @@ function paintFaces(g,size,albedo,normalMap,relief,shade,displaced) {
         [toLinear[albedo[k]],toLinear[albedo[k+1]],toLinear[albedo[k+2]]],face,
         face && at(displaced.heights,0,1),face && [dx,dy*at(tangent,3,4),dz]);
       const o=4*(j*size+i);
-      bytes[o]=byte(color[0]); bytes[o+1]=byte(color[1]); bytes[o+2]=byte(color[2]); bytes[o+3]=255;
+      bytes[o]=byte(color[0]); bytes[o+1]=byte(color[1]); bytes[o+2]=byte(color[2]); bytes[o+3]=color[3] ?? 255;
     }
   }
   // Pad across the atlas gutters before mipmapping. Opaque black seams in a
@@ -187,8 +188,12 @@ function basalt(C,top,sun) {
     const layer=Math.sin(beds)*0.075+smooth(0.8,1,Math.sin(beds*2.17))*0.11;
     const mineral=mix([0.8,1.03,1.02],[1.21,1.08,0.96],province);
     c=c.map((v,i)=>v*mineral[i]*(1+layer*(province+0.45)));
-    return mix(tint(c,1-C.foot*Math.exp(-Math.max(0,y)/C.footH)),col(C.air),
-      (0.066+0.12*sat(y/top))*(1-moss*(1-C.mossAir)));
+    const rock = tint(c,1-C.foot*Math.exp(-Math.max(0,y)/C.footH));
+    // The original crest catches the sun above the haze. The dark growth
+    // below also takes less skylight than the exposed mineral faces.
+    const fill = (1-crest*0.6)*(1-moss*(1-C.mossAir));
+    const face = mix(rock, col(C.air), (0.066+0.12*sat(y/top))*fill);
+    return [...face, Math.round(255 * (1 - 0.45 * fill))];
   };
 }
 
@@ -353,18 +358,19 @@ export async function rockTexture(name,p,look,index,displaced) {
   const pixels=paintFaces(p,size,pigment,normal,p.relief*(range?0.6:look.CLIFF_LOOK.relief),fn,displaced);
   const id=name+'Pigment';
   if (size > 1024) return pages(id, pixels, size);
-  pack(id,pixels);
   if (!range) {
-    // Keep the colour of each surviving vertex on the skyline. The far
-    // mesh can cross UV seams without stretching the normal-map gutters.
-    const air=col(look.CLIFF_LOOK.air);
-    p.colorAt = i => {
-      const u=Math.round(sat(p.uv[i*2])*(size-1)),v=Math.round(sat(p.uv[i*2+1])*(size-1));
-      const k=(v*size+u)*4;
-      const shade=[toLinear[pixels[k]],toLinear[pixels[k+1]],toLinear[pixels[k+2]]];
-      return mix(shade,air,0.27).map(byte);
-    };
+    // Expose a fraction of the undercoat to the camera-dependent sky
+    // colour. Undo the corresponding reduction in the stone pigment.
+    // Keep the brightest highlights opaque enough not to clip their hue.
+    for (let i=0; i<pixels.length; i+=4) {
+      const alpha = Math.max(pixels[i+3], pixels[i], pixels[i+1], pixels[i+2]);
+      pixels[i+3] = alpha;
+      for (let channel=i; channel<i+3; channel++) {
+        pixels[channel] = Math.round(pixels[channel] * 255 / alpha);
+      }
+    }
   }
+  pack(id,pixels);
   return {id,size};
 }
 

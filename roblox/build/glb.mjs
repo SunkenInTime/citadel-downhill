@@ -3,7 +3,6 @@
 // WebGPU materials use. Studio does not need to download any of the GLBs.
 import fs from 'node:fs';
 import path from 'node:path';
-import { MeshoptSimplifier as simplify } from 'meshoptimizer';
 import { root } from './compile.mjs';
 
 const types = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
@@ -11,7 +10,6 @@ const channels = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 const zero = [0, 0, 0];
 
 export async function readGLB(name) {
-  await simplify.ready;
   const bytes = fs.readFileSync(path.join(root, 'public/assets/models', name + '.glb'));
   const end = 20 + bytes.readUInt32LE(12);
   const doc = JSON.parse(bytes.toString('utf8', 20, end));
@@ -75,18 +73,6 @@ export async function readGLB(name) {
   return { nodes, primitives };
 }
 
-// Reduce in object space before quantizing. Permit seam crossings so a band of
-// decorative stone or a row of shingles doesn't blow the near-camera budget.
-export function reduce(p, ratio) {
-  if (ratio >= 1 || p.indices.length <= 36) return p.indices;
-  const count = Math.max(12, Math.round(p.indices.length / 3 * ratio)) * 3;
-  const [out] = simplify.simplify(p.indices, p.position, 3, count, 0.08, ['Permissive', 'Prune']);
-  if (out.length < 3 || (out.length > count * 2 && count > 6000)) {
-    return simplify.simplifySloppy(p.indices, p.position, 3, null, count, 0.1)[0];
-  }
-  return out;
-}
-
 // Orthographic depth bake in the original sun direction. It retains the light
 // between the seven nested arch rings, even in Studio's lowest lighting mode.
 export function shadowMap(primitives, sun, size, fit) {
@@ -139,6 +125,14 @@ export function shadowMap(primitives, sun, size, fit) {
     const edge = Math.max(Math.abs(x/size-0.5),Math.abs(y/size-0.5));
     const fade = Math.min(1,Math.max(0,(edge-0.47)/0.03));
     return (lit + (taps-lit) * fade*fade*(3-2*fade)) / taps;
+  };
+  // Height above a receiver, measured along this light ray. Hemisphere
+  // bakes weight nearby stone more than a roof many metres overhead.
+  sample.blocker = (x, y, z) => {
+    const col = Math.round(1 + (x*u[0] + z*u[2] - x0 + pad)*kx);
+    const row = Math.round(1 + (x*v[0] + y*v[1] + z*v[2] - y0 + pad)*ky);
+    if (row < 0 || row >= size || col < 0 || col >= size) return -Infinity;
+    return depth[row*size+col] - (x*sx+y*sy+z*sz);
   };
   sample.texel=1/k;
   return sample;
