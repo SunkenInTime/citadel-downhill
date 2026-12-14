@@ -80,15 +80,25 @@ export function hangingGardens(L) {
   pack('WaterSheet',sheet);
 }
 
-// The first three colour channels of both meshes carry surface attributes.
-// The tangent .w is the handedness of this UV island.
-// A shared GLB faces five directions in the valley. Bake the displaced
-// facets of each instance, including the reflected winding of two ranges.
-function facet(pos,a,b,c) {
-  const edge = i => [0,1,2].map(k=>pos[3*i+k]-pos[3*a+k]);
-  const [u,v,w]=edge(b), [x,y,z]=edge(c);
-  const n=unit(v*z-w*y,w*x-u*z,u*y-v*x);
-  return dot(n,[-pos[3*a],22-pos[3*a+1],-110-pos[3*a+2]]) < 0 ? tint(n,-1) : n;
+// Derivatives across a displaced triangle in its atlas. Taking these in
+// texture space lets the same surface-gradient code light mirrored ridges
+// and the rock facing the valley, even on the far side of a UV seam.
+const cross = ([x,y,z],[a,b,c]) => [y*c-z*b,z*a-x*c,x*b-y*a];
+function facet(range, position, a, b, c, bx, by, cx, cy, det) {
+  const { position: world, heights } = range;
+  const frame = (source, vertical, scale) => {
+    const at = (i,k) => scale * (vertical && k === 1 ? vertical[i] : source[3*i+k]);
+    const edge = i => [0,1,2].map(k => at(i,k) - at(a,k));
+    const u = edge(b), v = edge(c);
+    return [u.map((q,k) => (q*cy - v[k]*by)/det), v.map((q,k) => (q*bx - u[k]*cx)/det)];
+  };
+  const [du,dv] = frame(world, null, 10);
+  const [su,sv] = frame(position, heights, 1);
+  const n = unit(...cross(du,dv));
+  const ray = [-world[3*a]*10, 220-world[3*a+1]*10, -1100-world[3*a+2]*10];
+  const dist = Math.hypot(...ray);
+  const sign = dot(n,ray) < 0 ? -1 : 1;
+  return { du, dv, su, sv, sign, outward:tint(n,sign), dist };
 }
 
 function paintFaces(g,size,albedo,normalMap,relief,shade,displaced) {
@@ -101,7 +111,7 @@ function paintFaces(g,size,albedo,normalMap,relief,shade,displaced) {
     const cx=uv[c*2]*size-0.5-x, cy=uv[c*2+1]*size-0.5-y;
     const det=bx*cy-by*cx;
     if (Math.abs(det)<0.0001) continue;
-    const face=displaced && facet(displaced,a,b,c);
+    const face=displaced && facet(displaced,position,a,b,c,bx,by,cx,cy,det);
     const xmin=Math.max(0,Math.ceil(x+Math.min(0,bx,cx))), xmax=Math.min(size-1,Math.floor(x+Math.max(0,bx,cx)));
     const ymin=Math.max(0,Math.ceil(y+Math.min(0,by,cy))), ymax=Math.min(size-1,Math.floor(y+Math.max(0,by,cy)));
     for (let j=ymin;j<=ymax;++j) for (let i=xmin;i<=xmax;++i) {
@@ -117,7 +127,8 @@ function paintFaces(g,size,albedo,normalMap,relief,shade,displaced) {
       const dz=Math.max(0.2,normalMap[k+2]/127.5-1);
       const bumped=unit(nx*dz+tx*dx+(ny*tz-nz*ty)*dy,ny*dz+ty*dx+(nz*tx-nx*tz)*dy,nz*dz+tz*dx+(nx*ty-ny*tx)*dy);
       const color=shade(p,n,bumped,[at(colors,0,4),at(colors,1,4),at(colors,2,4)],
-        [toLinear[albedo[k]],toLinear[albedo[k+1]],toLinear[albedo[k+2]]],face);
+        [toLinear[albedo[k]],toLinear[albedo[k+1]],toLinear[albedo[k+2]]],face,
+        face && at(displaced.heights,0,1),face && [dx,dy*at(tangent,3,4),dz]);
       const o=4*(j*size+i);
       bytes[o]=byte(color[0]); bytes[o+1]=byte(color[1]); bytes[o+2]=byte(color[2]); bytes[o+3]=255;
     }
@@ -190,6 +201,30 @@ function foldHeight(x,y,z,i) {
   return (uplift*222+peak*252+bend*78+gully*48-204)*smooth(108,510,y);
 }
 
+// The ledges and fall-line erosion in Mountains.facePlane. Use the
+// projected footprint at the original 1080p reference camera. Image
+// mipmaps then filter finer features as the player goes further away.
+function facePlane(A, u, v, fp, seed) {
+  const S=A.strataLen, R=A.reliefLen;
+  const keep = period => sat(period/(fp*A.fadePx)-1);
+  const warp=(noise(u/(R*0.9)+seed,v/(R*0.6)+seed)-0.5)*2.6
+    +(noise(u/(S*2.3)+seed+3.3,v/(S*1.1)+seed+3.3)-0.5)*0.9;
+  const f=fract((v+u*0.35)/S+warp);
+  let h=(smooth(0,0.75,f)-smooth(0.8,1,f))*S*0.04*keep(1.5*S);
+  for (let i=0, len=R, amp=R*0.11; i<4; i++, len/=2.15, amp*=0.5) {
+    const k=keep(len);
+    if (!k) break;
+    h+=(noise(u/len+seed+i*7.3,v/(len*2.4)+seed+i*7.3)-0.5)*amp*k;
+  }
+  return h;
+}
+
+function snowEdge(A, u, v, fp, seed) {
+  const [a,b,c]=A.snowNoise;
+  const band=(n,y,t)=> (noise(u/n+seed+t,v/(n*y)+seed+t)-0.5)*sat(n/(fp*A.fadePx)-1);
+  return band(a,2.4,40)+0.3*band(b,3.2,51)+0.14*band(c,3.4,63);
+}
+
 function alpine(A,sun,sunColor,index) {
   const key=unit(sun[0]*0.39,sun[1]*0.91,sun[2]*1.88);
   const shift=index*977.3, back=A.back[index-2];
@@ -201,14 +236,25 @@ function alpine(A,sun,sunColor,index) {
     const z=index===1 ? -(nz+ny*0.02) : nz/scale[2]-y*A.fall;
     return unit(cs*x+sn*z,y,cs*z-sn*x);
   };
-  return ([x,y,z],local,detail,[cavity,smoothness,tier],alb,face) => {
-    const base=normal(local),n=unit(...mix(base,face,0.76));
-    const N=unit(...normal(detail).map((v,j)=>v+n[j]-base[j]));
-    const cav=smooth(0.2,0.9,cavity), h=y+0.62*foldHeight(x,y,z,index), t=sat(h/590);
-    const u=(z+shift)*Math.abs(local[0])+(x-shift)*Math.abs(local[2]);
+  return ([x,,z],local,_,[cavity,smoothness,tier],alb,face,h,sample) => {
+    const {du,dv,su,sv,dist,sign}=face;
+    const n=unit(...mix(normal(local),face.outward,0.76));
+    const T=cross(dv,n), B=cross(n,du);
+    const inv=sign/Math.sqrt(Math.max(dot(T,T),dot(B,B),1e-12));
+    const mapped=unit(...n.map((v,j)=>v*sample[2]+(T[j]*sample[0]+B[j]*sample[1])*inv));
+    const cav=smooth(0.2,0.9,cavity), t=sat(h/590);
+    const wx=Math.abs(local[0]), wz=Math.abs(local[2]), sum=Math.max(0.001,wx+wz);
+    const fp=Math.max(0.05,dist*2*Math.tan(Math.PI/6)/1080);
+    const edge=(snowEdge(A,z+shift,h,fp,1.7)*wx+snowEdge(A,x-shift,h,fp,9.1)*wz)/sum;
+    const height=(x,y,z)=>(facePlane(A,z+shift,y,fp,1.7)*wx+facePlane(A,x-shift,y,fp,9.1)*wz)
+      * A.relief*(1-0.85*smooth(0.35,0.8,smoothness))/sum;
+    const bump=height(x,h,z);
+    const dx=height(x+su[0],h+su[1],z+su[2])-bump, dy=height(x+sv[0],h+sv[1],z+sv[2])-bump;
+    const r1=cross(dv,mapped), r2=cross(mapped,du);
+    const det=dot(du,r1);
+    const N=Math.abs(det)<1e-8 ? mapped : unit(...mapped.map((v,j)=>v-(r1[j]*dx+r2[j]*dy)/det));
     const low=Math.exp(-Math.max(0,h)/A.hazeH);
-    const far=1-Math.exp(-Math.hypot(x*scale[0]+A.origin[0]-(back?.west||0),
-      z*scale[2]+A.origin[2]+(back?.along??(index===1?-8400:0))+1100)/A.hazeDist);
+    const far=1-Math.exp(-dist/A.hazeDist);
     const tierAir=A.tierAir[tier<0.25?0:tier<0.75?1:2];
     const recede=sat(behind+tierAir*0.4+far*0.08);
     const lum=dot(luminance,alb);
@@ -220,8 +266,6 @@ function alpine(A,sun,sunColor,index) {
     const line=smooth(0.3,0.6,t+(fall-0.5)*0.3);
     const gully=smooth(0.48,0.66,fall+(1-cav)*0.18)*line;
     const flat=smooth(0.25,0.75,n[1]), shoulder=smooth(0.49,0.91,t);
-    const [a,b,c]=A.snowNoise;
-    const edge=noise(u/a,h/(a*2.4))-0.5+(noise(u/b,h/(b*3.2))-0.5)*0.3+(noise(u/c,h/(c*3.4))-0.5)*0.14;
     const ledgeSnow=smooth(0.12,0.74,N[1]+edge*0.36);
     const lee=(n[0]*A.leeDir[0]+n[2]*A.leeDir[1])/Math.max(1e-4,Math.hypot(n[0],n[2]));
     const field=baked*0.32+ledgeSnow*0.34*line+shoulder*0.31-(1-smooth(0.04,0.45,n[1]))*0.31+
@@ -229,8 +273,7 @@ function alpine(A,sun,sunColor,index) {
       smooth(0.1,0.75,lee)*line*A.leeSnow-recede*0.21-0.04;
     const snow=smooth(0.5-A.snowSoft,0.5+A.snowSoft,field);
     const rib=sat(ledgeSnow*0.6+edge*0.52+0.22);
-    const erosion=noise(u/15.3,h/47.1)-0.5;
-    const light=dot(N,key)+erosion*0.32, broad=dot(n,key);
+    const light=dot(N,key), broad=dot(n,key);
     const exposure=smooth(...A.terminator,lerp(light,broad,A.planeBias))*lerp(0.8,1,cav);
     const streak=sat(lum/0.34);
     const rockLit=tint(mix(col(A.rockShade),col(A.rockLit),streak*0.55+0.45),
@@ -252,19 +295,64 @@ function alpine(A,sun,sunColor,index) {
     const air=sat(low*lerp(0.45,0.85,far)+far*A.hazeUpper+tierAir*lerp(0.6,1,far)+behind*lerp(1,0.8,t));
     const plume=noise((z+shift+x*0.47)/378,h/43)*0.68+noise((z+shift+x*0.47)/116,h/17)*0.32;
     const cloud=smooth(0.48,0.79,plume)*smooth(0.12,0.36,t)*(1-smooth(0.34,0.59,t))*(1-recede*0.7);
-    return mix(mix(paint,mix(col(A.haze),col(A.hazeHigh),smooth(0.05,0.6,t)),air),col(A.spindrift),cloud*0.48);
+    const color=mix(mix(paint,mix(col(A.haze),col(A.hazeHigh),smooth(0.05,0.6,t)),air),col(A.spindrift),cloud*0.48);
+    // Restore the warm shoulder of sunlit snow after diffuse sky fill.
+    // Keep blue rock faces and the fog at the bottom out of the highlight.
+    const keyLight=snow*exposure*line*(1-air);
+    return color.map((v,j)=>v*([1.13,1.093,1.025][j]+keyLight*[0.44,0.32,0.16][j]));
   };
+}
+
+// The two front ranges have 2048px albedo and relief. Preserve the
+// authored texel scale with overlapping pages. Each triangle belongs to
+// exactly one page, including triangles straddling a cut. Keeping the
+// neighbours in the gutter also prevents filter seams at grazing angles.
+function pages(id, pixels, size) {
+  const side = 784, pitch = size / 3;
+  const starts = [0, 1, 2].map(i => Math.round((i + 0.5) * pitch - side / 2));
+  const tiles = [];
+  for (const z of starts) for (const x of starts) {
+    const bytes = Buffer.alloc(side * side * 4);
+    for (let j = 0; j < side; j++) {
+      const row = Math.max(0, Math.min(size - 1, z + j)) * size;
+      for (let i = 0; i < side; i++) {
+        const src = row + Math.max(0, Math.min(size - 1, x + i));
+        bytes.writeUInt32LE(pixels.readUInt32LE(src * 4), (j * side + i) * 4);
+      }
+    }
+    const texture = { id: id + (tiles.length + 1), size: side };
+    pack(texture.id, bytes);
+    tiles.push({ x, z, texture, vertices: new Map(), faces: [] });
+  }
+  const select = (a, b, c) => Math.min(2, Math.floor((Math.max(a, b, c) + Math.min(a, b, c)) * 1.5));
+  return { partition(faces) {
+    for (const face of faces) {
+      const [a, b, c] = face;
+      const tile = tiles[select(a[6], b[6], c[6]) + 3 * select(a[7], b[7], c[7])];
+      tile.faces.push(face.map(v => {
+        if (tile.vertices.has(v)) return tile.vertices.get(v);
+        const point = v.slice();
+        point[6] = (v[6] * size - tile.x) / side;
+        point[7] = (v[7] * size - tile.z) / side;
+        if (point.slice(6).some(t => t < 0.01 || t > 0.99)) throw Error(id + ' crosses texture gutter');
+        tile.vertices.set(v, point);
+        return point;
+      }));
+    }
+    return tiles.filter(t => t.faces.length);
+  } };
 }
 
 export async function rockTexture(name,p,look,index,displaced) {
   const range=index!==undefined;
-  const size=range && index>1 ? 512 : 1024;
+  const size=range && index<2 ? 2048 : 1024;
   const read = data=>sharp(data).resize(size,size).removeAlpha().raw().toBuffer();
   const [pigment,normal]=await Promise.all([read(p.pigment),read(p.normalMap)]);
   const top=Math.max(...p.position.filter((_,i)=>i%3===1));
   const fn=range?alpine(look.ALPINE,look.SUN_DIR,look.SUN_COLOR,index):basalt(look.CLIFF_LOOK,top,look.SUN_DIR);
   const pixels=paintFaces(p,size,pigment,normal,p.relief*(range?0.6:look.CLIFF_LOOK.relief),fn,displaced);
   const id=name+'Pigment';
+  if (size > 1024) return pages(id, pixels, size);
   pack(id,pixels);
   if (!range) {
     // Keep the colour of each surviving vertex on the skyline. The far
@@ -285,11 +373,12 @@ export async function rockTexture(name,p,look,index,displaced) {
 export function massif(p,A,i) {
   const [ox,oy,oz]=A.origin, k=A.fall;
   const b=A.back[i-2], tall=A.heightScale;
-  const q={...p, position:new Float32Array(p.position.length)};
+  const q={...p, position:new Float32Array(p.position.length), heights:new Float32Array(p.position.length/3)};
   const theta=-18*Math.PI/180;
   for (let j=0;j<p.position.length;j+=3) {
     const x=p.position[j], y=p.position[j+1], z=p.position[j+2];
     const h=foldHeight(x,y,z,i);
+    q.heights[j/3]=y+0.62*h;
     let px,py,pz;
     if (i===0) {
       px=x;py=y*tall+k*z+h;pz=z;

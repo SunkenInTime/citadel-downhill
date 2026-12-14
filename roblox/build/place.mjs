@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { compile, output, root } from './compile.mjs';
 import { bake } from './data.mjs';
+import { damask } from './damask.mjs';
 import { sky } from './sky.mjs';
 import { ui } from './interface.mjs';
 import { models } from './models.mjs';
@@ -17,6 +18,7 @@ if (!process.argv.includes('--place-only')) {
   compile();
   await bake();
   await sky();
+  await damask();
   await ui();
   await models();
 }

@@ -50,8 +50,9 @@ for i=0,w-1 do
 	local c=reference[math.round(g*255)]
 	local mid=ramp(0.39,0.8,g)
 	local sun=ramp(0.83,0.96,g)
+	local ivory=ramp(0.55,0.9,g)
 	pigment[i]={base=Vector3.new(linear(c.R),linear(g),linear(c.B)),
-		fill=stone.shadowSkyMix*(1-mid),band=(0.47-0.17*mid)*(1-sun)+0.02*sun}
+		ivory=ivory,fill=stone.shadowSkyMix*(1-mid),band=(0.47-0.17*mid)*(1-sun)+0.02*sun}
 end
 
 function Aerial.encode(col,y)
@@ -73,6 +74,7 @@ function Aerial.update(eye,origin)
 	if last and (last-v).Magnitude<8 then return end
 	last=v
 	local planar=math.sqrt(v.X*v.X+v.Z*v.Z)
+	local highContrast=1-ramp(1050,2600,planar)
 	local ec=math.exp((air.hazeH0Offset-v.Y)/air.hazeHs)
 	for j=0,h-1 do
 		local y=j*ceiling/(h-1)
@@ -91,7 +93,12 @@ function Aerial.update(eye,origin)
 			local a=pigment[i]
 			local rgb=a.base:Lerp(skylight,a.fill):Lerp(behind,a.band*convergence)
 			rgb=behind:Lerp(rgb,transmit):Lerp(mist,foot)
-			rgb=Vector3.new(math.min(1,rgb.X*1.055),math.min(1,rgb.Y*0.995),math.min(1,rgb.Z*1.04))
+			-- The lookup includes its own sky light. Leave room in the
+			-- high, shaded flutes for the live environment contribution.
+			local shade=ramp(0,410,y)*(1-a.ivory)*math.exp(-depth)*highContrast
+			local gain=1+0.023*a.ivory
+			rgb=Vector3.new(math.min(1,rgb.X*1.055*(gain-0.60*shade)),
+				math.min(1,rgb.Y*0.995*(gain-0.43*shade)),math.min(1,rgb.Z*1.04*gain))
 			local r,g,b=srgb[math.round(rgb.X*4096)],srgb[math.round(rgb.Y*4096)],srgb[math.round(rgb.Z*4096)]
 			buffer.writeu32(pixels,(j*w+i)*4,0xff000000+r+g*256+b*65536)
 		end

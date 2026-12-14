@@ -83,6 +83,7 @@ local function trial()
 		{"flocks","update"},{"rider","update"},{"shadow","update"},{"spray","update"}} do
 		tap(scene[pair[1]],pair[2],pair[1]..pair[2])
 	end
+	if scene.clouds then tap(scene.clouds,"update","clouds") end
 	tap(scene.rider.cape,"update","cape")
 	tap(app.run,"advance","simulation")
 	tap(app,"frame","client")
@@ -92,6 +93,7 @@ local function trial()
 	local minLead,mark,lastZ,stall=math.huge,0,0,0
 	local run=app.run
 	local crossing
+	local stoneSpans,lastSpan=0,nil
 	local function riding()
 		if not longRide then return run.s.runTime<16 and elapsed<30 end
 		if endless and run.s.z<=-2175 then return false end
@@ -113,6 +115,16 @@ local function trial()
 			elseif s.finished and not crossing then
 				crossing={time=s.runTime,score=run.result.score,z=s.z,trace=#run.trace,clock=run.clock,medal=run.result.medal}
 				print("CitadelBench crossed",crossing.time,crossing.medal)
+			end
+			if not endless and s.z < -2820 and s.z > -3000 then
+				local key=math.floor(s.x/64)..":"..math.floor(s.z/64)
+				local tile=assert(scene.ground.tiles[key],"Missing crossing at "..key)
+				if tile.part~=lastSpan then
+					local stone=if tile.part.Name=="Causeway" then tile.part else tile.part:FindFirstChild("Causeway")
+					assert(stone and stone:FindFirstChild("Causeway stone"),"Missing limestone under the bike at "..key)
+					stoneSpans+=1
+					lastSpan=tile.part
+				end
 			end
 			if s.z<mark then
 				print("CitadelBench range",math.round(s.x),math.round(s.z),math.round(s.speed),run.course.hf.rowLo)
@@ -148,6 +160,7 @@ local function trial()
 		assert(run.s.z>-50 and run.course.hf.rowLo==0 and original~=run.course.hf,"Restart reused discarded rows")
 	elseif longRide then
 		assert(state=="results" and run.s.finished and z<=-3205,"Rider did not finish the descent")
+		assert(stoneSpans>=3,"Did not sample the full causeway")
 		assert(run.banked and run.pb and #run.pb>0,"Finished without a session best and ghost")
 		assert(crossing and crossing.time==time and crossing.score==run.result.score and crossing.trace==#run.pb,
 			"Coasting changed the time, score or recorded ghost")
@@ -168,7 +181,7 @@ local function trial()
 		crossing=crossing,frames=n,slow=slow,fps=n/elapsed,oldest=oldest,minLead=if endless then minLead else nil,
 		p50ms=frames[math.ceil(n*0.5)]*1000,p95ms=frames[math.ceil(n*0.95)]*1000,meanMS=sums,
 		p99ms=frames[math.ceil(n*0.99)]*1000,maxMS=frames[n]*1000,
-		peakQueue=backlog,endQueue=endQueue,noValleyFrames=empty,joinedVertices=joins,maxGap=gap,
+		peakQueue=backlog,endQueue=endQueue,noValleyFrames=empty,stoneSpans=stoneSpans,joinedVertices=joins,maxGap=gap,
 	})
 end
 print("CitadelBench client")

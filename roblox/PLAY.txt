@@ -5,10 +5,15 @@ Extract the ZIP, open Citadel-Downhill.rbxl in Roblox Studio and press Play
 (F5 on Windows). Use Play so the rider and camera start on the client.
 Use a recent Studio build. The first load builds the scenery locally.
 
-Start with Sandbox to ride the jump ramp. Hold W, let the bike roll over the
-lip and watch the landing measurement. Press R for a fresh attempt against
-your last run, B to change the ramp or M to pick another start. The map also
-leads to 30 complete practice runs. Press P to return to the title screen.
+On the title screen choose Descent, Time Attack. Hold W through the meadow
+and the first pair of arches. Try C for the classic camera or H to hide
+the HUD. Ride past the waterfall to see the old wall. P returns to the title.
+
+In Sandbox, press C for a side view of the jump ramp. Hold W, let the bike
+roll over the lip and watch the landing measurement. Press R to return to
+the same ramp before pressing B to edit it. Raise Lip height from 3 m to
+4.4 m, choose Apply & ride and pedal again. M opens the map with 30 starts
+and 30 complete practice runs.
 
 W / S       Pedal and brake or reverse
 A / D       Steer

@@ -8,9 +8,12 @@ local Cape = require(script.Parent.Cape)
 local Rider = {}
 Rider.__index = Rider
 
-local bind = {}
+local bind, locks = {}, {}
 for name, node in Mesh.nodes do
 	bind[name] = Vector3.new(unpack(node.offset))
+	if node.phase then
+		locks[name] = node.phase
+	end
 end
 local steerAxis = Vector3.new(0, 0.95105654, 0.309017)
 local level = -math.atan2(0.164, 0.044)
@@ -34,7 +37,9 @@ local function solve(rig, a, b, endPoint, start, target, pole, parent)
 	dir = if dir.Magnitude < 0.0001 then -Vector3.yAxis else dir.Unit
 	local along = (m * m - n * n + d * d) / (2 * d)
 	local normal = pole - dir * dir:Dot(pole)
-	if normal.Magnitude < 0.0001 then normal = Vector3.xAxis end
+	if normal.Magnitude < 0.0001 then
+		normal = Vector3.xAxis
+	end
 	local elbow = start + dir * along + normal.Unit * math.sqrt(math.max(0, m * m - along * along))
 	local finish = start + dir * d
 	local upper = CFrame.fromRotationBetweenVectors(parent * u, elbow - start) * parent
@@ -58,28 +63,60 @@ local function speedDisc(model)
 	return part
 end
 
-function Rider.new(parent, remote, ghost)
+-- Bind the material groups while the rest of the course is being built.
+-- Studio can take many frames to upload all the skins. Keep their bounds
+-- at the start of the shot, which can be kilometres from the world origin.
+function Rider.fit(parent, spawnPoint)
 	local model = Instance.new("Model")
-	model.Name = if ghost then "Best run" else "Rider"
-	local parts = Mesh.place("rider", model, CFrame.identity)
-	local mounts = {}
+	model.Name = "Rider"
+	-- All skinned material groups share a render cluster, isolated from
+	-- streamed scenery. Keep the moving silk and translucent spoke discs
+	-- beside that rig. Putting a live mesh inside its Humanoid rebuilds
+	-- the cluster on every vertex update, even with an unchanged pose.
+	local bound = Instance.new("Model")
+	bound.Name = "Rig"
+	Mesh.isolate(bound)
+	local parts = Mesh.place("rider", bound, CFrame.identity)
+	bound.Parent = model
+	local mounts = table.create(#parts)
+	local offset = if spawnPoint then spawnPoint * Units.studs else Vector3.zero
 	for i, part in parts do
 		mounts[i] = part.CFrame
+		if spawnPoint then
+			part.CFrame += offset
+		end
+	end
+	model.Parent = parent
+	return { model = model, parts = parts, mounts = mounts }
+end
+
+function Rider.new(parent, remote, ghost, kit)
+	kit = kit or Rider.fit(nil)
+	local model, parts, mounts = kit.model, kit.parts, kit.mounts
+	if ghost then
+		model.Name = "Best run"
 	end
 	local joints, rig = {}, {}
-	for name, offset in bind do
+	for name in bind do
 		joints[name] = {}
 		rig[name] = CFrame.identity
-		for _, part in parts do
-			if ghost then
-				part.Transparency = 0.55
-				part.Color = Color3.fromRGB(127, 200, 255)
+	end
+	for i, part in parts do
+		if ghost then
+			part.CastShadow = false
+			part.Transparency = 0.55
+			part.Color = Color3.fromRGB(127, 200, 255)
+		end
+		for _, joint in part:GetChildren() do
+			if joint:IsA("Bone") then
+				table.insert(joints[joint.Name], { bone = joint, center = mounts[i].Position })
 			end
-			table.insert(joints[name], part[name])
 		end
 	end
 	local cape = Cape.new(model, remote or ghost)
-	if ghost then cape.part.Transparency = 0.46 end
+	if ghost then
+		cape.part.Transparency = 0.46
+	end
 	model.Parent = parent
 	return setmetatable({
 		model = model,
@@ -88,6 +125,7 @@ function Rider.new(parent, remote, ghost)
 		alpha = 0,
 		parts = parts,
 		mounts = mounts,
+		frames = table.create(#parts),
 		cape = cape,
 		joints = joints,
 		rig = rig,
@@ -102,13 +140,19 @@ end
 -- The white suit picks up the blue sky as it enters the wall's shade.
 -- Keep the vermilion and gold fabric warm through the same transition.
 local plain = Color3.new(1, 1, 1)
-local shaded = Color3.fromRGB(149, 169, 241)
+-- The real sun also falls away in shade. A light cool tint here lets
+-- the folds keep their blue without tinting skin and hair twice.
+local shaded = Color3.fromRGB(226, 232, 251)
 function Rider:shade(covered, dt, snap)
 	local target = if covered then 1 else 0
 	local old = self.lane or 0
-	if old == target then return end
+	if old == target then
+		return
+	end
 	local lane = if snap then target else old + (target - old) * math.min(1, dt * 8)
-	if math.abs(lane - target) < 1 / 255 then lane = target end
+	if math.abs(lane - target) < 1 / 255 then
+		lane = target
+	end
 	self.lane = lane
 	local tint = plain:Lerp(shaded, lane)
 	for _, part in self.parts do
@@ -132,8 +176,7 @@ end
 -- Numerical rig settings come from the same RiderView as the originals
 -- used to animate the web game. The visual springs run separately from
 -- the deterministic bike, including for ghosts and network opponents.
-local motion = game:GetService("HttpService")
-	:JSONDecode(buffer.tostring(require(script.Parent.Data).read("Posture")))
+local motion = game:GetService("HttpService"):JSONDecode(buffer.tostring(require(script.Parent.Data).read("Posture")))
 local body, rates, rail = motion.BODY, motion.MOTION, motion.RAIL
 local spineAxis = Vector3.new(0, 0.26, -0.245).Unit
 local axleBase = bind.RearWheel.Z - bind.FrontWheel.Z
@@ -211,9 +254,7 @@ local function rootTransform(self, s, dt, carve, bank, wall, manual, grind, floa
 		s.z + pf * (math.cos(yaw) - math.cos(s.heading))
 	)
 	local bankAngle = -carve + bank * config.WALL.bank * (1 - 0.14 * float)
-	local pitch = s.pitch * (0.85 + 0.15 * wall)
-		+ dip
-		+ (if self.joint < 0.5 then knock else -knock) * rail.knockPitch
+	local pitch = s.pitch * (0.85 + 0.15 * wall) + dip + (if self.joint < 0.5 then knock else -knock) * rail.knockPitch
 	local frame = CFrame.new(pos) * CFrame.fromOrientation(pitch, yaw, bankAngle)
 	local bail = s.bailTime or 0
 	local turn = if bail > 0
@@ -384,8 +425,7 @@ function Rider:update(s, elapsed, reset)
 	local slide = math.max(drift, railSlide)
 	local inside = if s.driftAngle + s.railYaw < 0 then -1 else 1
 	local brake = approach(self, "brake", s.brake * smooth(1.5, 7, s.speed) * (1 - s.air), 8, dt) * (1 - slide)
-	local chute = approach(self, "chute", smooth(0.17, 0.5, -s.pitch) * (1 - s.air) * (1 - wall), 6, dt)
-		* (1 - manual)
+	local chute = approach(self, "chute", smooth(0.17, 0.5, -s.pitch) * (1 - s.air) * (1 - wall), 6, dt) * (1 - manual)
 	local go = math.max(smooth(3.5, 15, s.speed), tuck, chute, air, wall, slide, curl, grind)
 	local groundK = stay * (1 - wall) * (1 - drift) * (1 - grind)
 	local twist = spring(
@@ -403,8 +443,7 @@ function Rider:update(s, elapsed, reset)
 	self.bob += self.bobV * h
 	local square = grind * (1 - railSlide)
 	local buzz = smooth(26, 46, s.speed) * (1 - 0.5 * tuck) * stay
-	local out =
-		mix(mix(mix(body.hipOut[1], body.hipOut[2], fast), rail.hipOut, grind), 0.05, math.max(slide, airK))
+	local out = mix(mix(mix(body.hipOut[1], body.hipOut[2], fast), rail.hipOut, grind), 0.05, math.max(slide, airK))
 	local px = 0.035 * rock + 0.08 * wall - 0.03 * inside * slide - math.sin(hip) * out
 	local py = self.bob
 		- knock * rail.knock
@@ -481,13 +520,17 @@ function Rider:update(s, elapsed, reset)
 		rig.Pelvis = hips
 			* pivot(bind.Pelvis, CFrame.Angles(0, 0, hipRoll) * CFrame.Angles(pitch * hinge + reachPitch, 0, 0))
 		rig.Torso = rig.Pelvis * upper
-		if s.trickHands >= 0.5 or s.arms >= 0.5 or bail > 0 or iteration == 5 then break end
+		if s.trickHands >= 0.5 or s.arms >= 0.5 or bail > 0 or iteration == 5 then
+			break
+		end
 		local reach = 0
 		for _, side in sides do
 			reach = math.max(reach, (rig.Torso * bind[side.shoulder] - rig.ForkGroup * side.grip).Magnitude)
 		end
 		local over = reach - armLength * body.reach
-		if over <= 0.001 then break end
+		if over <= 0.001 then
+			break
+		end
 		reachPitch -= math.min(0.3, over * 2.6)
 	end
 	rig.RiderRoot = rig.Pelvis
@@ -496,11 +539,7 @@ function Rider:update(s, elapsed, reset)
 	-- that correction away during a rotation or a tumble.
 	local head = rig.Torso.Rotation * CFrame.Angles(0.06 - (pitch + spine + reachPitch) * 0.85, 0, 0)
 	local aim = root.Rotation:Inverse()
-		* CFrame.fromOrientation(
-			0.05 * wall + s.pitch * 0.5,
-			s.heading - look + math.sin(self.time * 0.4) * 0.04,
-			0
-		)
+		* CFrame.fromOrientation(0.05 * wall + s.pitch * 0.5, s.heading - look + math.sin(self.time * 0.4) * 0.04, 0)
 	local _, angle = head:ToObjectSpace(aim):ToAxisAngle()
 	if angle > 0.0001 then
 		local rot = math.max(math.abs(s.trickPitch), math.abs(s.trickYaw), math.abs(s.trickRoll) * 0.7)
@@ -512,6 +551,23 @@ function Rider:update(s, elapsed, reset)
 		head = head:Lerp(aim, want * math.min(1, motion.NECK / angle))
 	end
 	rig.Head = shift(bind.Head, rig.Torso * bind.Head, head)
+	-- A deep tuck can take the pelvis below the top of the saddle.
+	-- Slide the seat and both rails together along the sloping post.
+	-- Keep the crank, pedals and suspension on the frame.
+	local pelvis = rig.FrameGroup:PointToObjectSpace(rig.Pelvis * bind.Pelvis)
+	local sink = math.clamp(bind.Saddle.Y + 0.086 - pelvis.Y, 0, 0.132)
+	rig.Saddle = rig.FrameGroup * CFrame.new(0, -sink, -sink * 0.28)
+
+	-- Roots follow the head. The authored squared tip weights pick up
+	-- RiderMaterial's two frequencies and the lift of the slipstream.
+	local sp = math.clamp(s.speed / 26, 0, 1)
+	local amp = 0.0025 + 0.016 * sp
+	local t = self.time
+	for name, phase in locks do
+		local wave = 0.7 * math.sin(t * 7.3 + phase * 0.12 - 4) + 0.3 * math.sin(t * 19 + phase)
+		local lift = 0.5 * math.sin(t * 11.3 + phase * 0.7) + sp * 0.35
+		rig[name] = rig.Head * CFrame.new(amp * wave, amp * lift, amp * sp * 1.2)
+	end
 	poseLimbs(
 		rig,
 		s,
@@ -530,24 +586,39 @@ function Rider:update(s, elapsed, reset)
 	)
 
 	-- When another rider appears the renderer can use the bind bounds
-	-- for a frame. Keep both MeshParts at the bike, including at rest.
+	-- for a frame. Keep the material groups at the bike, including at rest.
 	-- Only the pose and rotation belong in the bone transforms.
 	local offset = here * Units.studs
-	for i, part in self.parts do
-		part.CFrame = self.mounts[i] + offset
+	for i, mount in self.mounts do
+		self.frames[i] = mount + offset
+	end
+	if self.model.Parent then
+		workspace:BulkMoveTo(self.parts, self.frames, Enum.BulkMoveMode.FireCFrameChanged)
+	else
+		-- Rivals get their first pose before their model enters Workspace.
+		for i, part in self.parts do
+			part.CFrame = self.frames[i]
+		end
 	end
 	local tilt = root - here
 	for name, deformation in rig do
-		local delta = Units.frame(CFrame.new(-bind[name]) * tilt * deformation * CFrame.new(bind[name]))
+		local pose = Units.frame(tilt * deformation)
 		for _, joint in self.joints[name] do
-			joint.Transform = delta
+			-- Every skin stores positions relative to its own centre.
+			-- T(-centre) * pose * T(centre), in render units.
+			local c = joint.center
+			joint.bone.Transform = pose + (pose:VectorToWorldSpace(c) - c)
 		end
 	end
 	local alpha = math.clamp((s.speed - 10) * 0.02, 0, 0.2) * self.opacity
 	if alpha > 0 or self.alpha > 0 then
 		for name, disc in self.discs do
-			if alpha > 0 then disc.CFrame = Units.frame(root * rig[name] * CFrame.new(bind[name])) end
-			if self.alpha ~= alpha then disc.Transparency = 1 - alpha end
+			if alpha > 0 then
+				disc.CFrame = Units.frame(root * rig[name] * CFrame.new(bind[name]))
+			end
+			if self.alpha ~= alpha then
+				disc.Transparency = 1 - alpha
+			end
 		end
 		self.alpha = alpha
 	end

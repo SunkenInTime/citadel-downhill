@@ -23,11 +23,14 @@ local falloff = table.create(width * width)
 for z = -radius, radius do
 	for x = -radius, radius do
 		local alpha = math.clamp((radius - math.sqrt(x * x + z * z)) / (radius * 0.53), 0, 1)
-		if alpha > 0 then falloff[center + x - z * width] = alpha * alpha * (3 - 2 * alpha) end
+		if alpha > 0 then
+			falloff[center + x - z * width] = alpha * alpha * (3 - 2 * alpha)
+		end
 	end
 end
 local function hex(c) return Color3.fromRGB(bit32.rshift(c, 16), bit32.extract(c, 8, 8), bit32.band(c, 255)) end
 local low, high, tip = hex(grass.body[1]), hex(grass.body[2]), hex(grass.tip[2])
+local gustTint = hex(grass.gust)
 local shade = Color3.fromHex("1B4B43")
 local groundLow, groundHigh = hex(grass.ground[1]), hex(grass.ground[2])
 
@@ -51,7 +54,7 @@ function Undergrowth.new(parent)
 		end
 	end
 	local part, mesh = Mesh.animated(m, "Undergrowth")
-	part.TextureContent = Terrain.meadowTexture()
+	Terrain.dress(part)
 	part.Transparency = 1
 	part.Parent = parent
 	-- Coordinates that leave one side of the window supply slots to the
@@ -67,7 +70,9 @@ function Undergrowth.new(parent)
 		colors = colors,
 		uv = uv,
 		patch = table.create(width * width),
-		active = table.create(width * width),
+		p = table.create(width * width),
+		texels = table.create(width * width),
+		tints = table.create(width * width),
 		cache = cache,
 		x = math.huge,
 		z = math.huge,
@@ -77,8 +82,9 @@ end
 
 local function light(tile, x, z, t)
 	local broad, crest = Light.tone(x, z, t)
-	local k = (0.61 + 0.42 * Terrain.cloud(x, z, t)) * tile.slope
-	local col = groundLow:Lerp(groundHigh, broad):Lerp(low:Lerp(high, broad), 0.55):Lerp(tip, crest * 0.026)
+	local k = (0.64 + 0.46 * Terrain.cloud(x, z, t)) * tile.slope * tile.mottle
+	local col = groundLow:Lerp(groundHigh, broad):Lerp(low:Lerp(high, broad), 0.55):Lerp(tip, crest * 0.065)
+	col = col:Lerp(gustTint, Light.gust(x, z, t) * 0.63)
 	tile.target = Color3.new(col.R * k * 1.14, col.G * k * 1.062, col.B * k * 0.965):Lerp(shade, tile.shade)
 	tile.nextLight = t + 0.19
 end
@@ -102,8 +108,9 @@ function Undergrowth:update(c, s, t, open)
 	self.x, self.z, self.nextLight, self.strength = x, z, t + 0.11, strength
 	local m, verts, colors = self.m, self.verts, self.colors
 	local ax, az = math.round(x / span) * span, math.round(z / span) * span
-	local patch, active = self.patch, self.active
+	local patch, tints = self.patch, self.tints
 	if self.cx ~= ax or self.cz ~= az then
+		local p, texels = self.p, self.texels
 		self.cx, self.cz = ax, az
 		local i = 0
 		for dz = extent, -extent, -1 do
@@ -117,14 +124,17 @@ function Undergrowth:update(c, s, t, open)
 				if tile.x ~= px or tile.z ~= pz then
 					tile.h, tile.color, tile.shade, tile.slope, tile.crop, tile.uv = Terrain.turf(hf, px, pz, wall)
 					tile.x, tile.z = px, pz
+					tile.mottle = Light.mottle(px, pz)
 					tile.nextLight = -math.huge
 				end
 				patch[i] = tile
-				m:SetPosition(verts[i], Vector3.new(dx, tile.h - h + 0.018, dz))
-				m:SetUV(self.uv[i], tile.uv)
-				active[i] = true
+				-- Keep the moving root layer under the stone at a path edge.
+				p[i] = Vector3.new(dx, tile.h - h + 0.018 - 0.16 * (1 - tile.crop), dz)
+				texels[i] = tile.uv
 			end
 		end
+		m:BatchSetValues(verts, p)
+		m:BatchSetValues(self.uv, texels)
 		self.part.CFrame = CFrame.new(Vector3.new(ax, h, az) * Units.studs)
 	end
 	-- The falloff is zero in the margin, so this one linear offset moves
@@ -134,14 +144,15 @@ function Undergrowth:update(c, s, t, open)
 		local amount = falloff[i + offset]
 		local tile = patch[i]
 		if amount then
-			if t >= tile.nextLight or tile.nextLight > t + 0.19 then light(tile, tile.x, tile.z, t) end
-			m:SetColor(colors[i], tile.color:Lerp(tile.target, amount * tile.crop * 0.944 * strength))
-			active[i] = true
-		elseif active[i] then
-			m:SetColor(colors[i], tile.color)
-			active[i] = false
+			if t >= tile.nextLight or tile.nextLight > t + 0.19 then
+				light(tile, tile.x, tile.z, t)
+			end
+			tints[i] = tile.color:Lerp(tile.target, amount * tile.crop * 0.944 * strength)
+		else
+			tints[i] = tile.color
 		end
 	end
+	m:BatchSetValues(colors, tints)
 	if not self.visible then
 		self.part.Transparency = 0
 		self.visible = true

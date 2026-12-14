@@ -139,6 +139,7 @@ function adapt(file, s) {
     }
     case 'render/objects/Birds.ts':
       s = fs.readFileSync(path.join(here, 'Flight.ts'), 'utf8') + s.slice(s.indexOf('export interface BirdFlock'));
+      s = change(s, 'const LOOK = {', 'export const LOOK = {');
       s = change(s, 'function swallowGeometry()', 'export function swallowGeometry()');
       s = change(s, /  const g = new BufferGeometry[\s\S]*?  private flocks:/,
         '  return { pos, part };\n}\nexport class Birds {\n  poses: number[][] = [];\n  count = 0;\n  private flocks:');

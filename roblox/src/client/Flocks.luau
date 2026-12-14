@@ -1,7 +1,7 @@
 --!native
 --!optimize 2
--- Birds.ts supplies every roost, flight trajectory and wing beat. One mesh
--- carries all visible swallows, including the articulated wrists and keel.
+-- Birds.ts supplies every roost, flight trajectory and wing beat. Keep
+-- both wing surfaces, the articulated wrists and the keel on every bird.
 local Units = require(script.Parent.Units)
 local E = game:GetService("ReplicatedStorage").Engine
 local new = require(E.lualib_bundle).__TS__New
@@ -11,12 +11,16 @@ local cfg = require(E.config.look).CITADEL_PLACEMENT
 local Mesh = require(script.Parent.Mesh)
 local Flocks = {}
 Flocks.__index = Flocks
-local count = 96
-local nearSlots = 44
-local farSlots = count - nearSlots -- 52 slots reserved for distant circlers (>350m)
+local count = 300
+local sun = Vector3.new(unpack(require(E.config.look).SUN_DIR)).Unit
+local palette = birds.LOOK
+local function pigment(hex) return Color3.fromRGB(bit32.rshift(hex, 16), bit32.extract(hex, 8, 8), bit32.band(hex, 255)) end
+local shade, lit = pigment(palette.upperShade), pigment(palette.upperLit)
+local under, tip = pigment(palette.under), pigment(palette.underTip)
 local shape = birds:swallowGeometry()
 
-local function build()
+local batchSize = 50
+local function geometry()
 	local points, indices, byPoint = {}, {}, {}
 	for i = 1, #shape.pos, 3 do
 		local p = Vector3.new(shape.pos[i], shape.pos[i + 1], shape.pos[i + 2])
@@ -38,67 +42,104 @@ local function build()
 		ptZ[j] = v.p.Z
 		ptFlap[j] = v.flap
 	end
-	local m, batch = Mesh.editable(), table.create(count)
-	for i = 1, count do
-		local ids = table.create(nPts)
+	return points, indices, ptX, ptY, ptZ, ptFlap
+end
+
+local function batch(parent, points, indices)
+	local nPts = #points
+	-- Two windings share the same moving vertices. Tint the back of
+	-- the wing separately so a banking bird reveals its lilac underside.
+	local m, verts, colors = Mesh.editable(), table.create(batchSize * nPts), table.create(batchSize)
+	local up = m:AddNormal(Vector3.yAxis)
+	local normal = { up, up, up }
+	for i = 1, batchSize do
+		local ids, underside = {}, {}
+		local top = m:AddColor(lit, 1)
+		local t, shades = { top, top, top }, { top }
+		local bySpan = {}
 		for j = 1, nPts do
-			ids[j] = m:AddVertex(points[j].p * 128)
+			local p = points[j].p
+			ids[j] = m:AddVertex(p * 128)
+			verts[(i - 1) * nPts + j] = ids[j]
+			local span = math.min(1, math.abs(p.X) * 1.2)
+			if not bySpan[span] then
+				local id = m:AddColor(under:Lerp(tip, span), 1)
+				bySpan[span] = id
+				table.insert(shades, id)
+			end
+			underside[j] = bySpan[span]
 		end
-		local color = m:AddColor(Color3.fromHex("E9EDFF"), 1)
-		local t = { color, color, color }
 		for j = 1, #indices, 3 do
-			local f = m:AddTriangle(ids[indices[j]], ids[indices[j + 1]], ids[indices[j + 2]])
-			m:SetFaceColors(f, t)
+			local a, b, c = indices[j], indices[j + 1], indices[j + 2]
+			local keel = shape.part[3 * j] == 1
+			local front = m:AddTriangle(ids[a], ids[b], ids[c])
+			local back = m:AddTriangle(ids[c], ids[b], ids[a])
+			m:SetFaceColors(front, t)
+			m:SetFaceColors(back, if keel then t else { underside[c], underside[b], underside[a] })
+			m:SetFaceNormals(front, normal)
+			m:SetFaceNormals(back, normal)
 		end
-		batch[i] = ids
+		colors[i] = shades
 	end
-	return m, batch, nPts, ptX, ptY, ptZ, ptFlap
+	local part, packed = Mesh.animated(m, "Swallows")
+	part.DoubleSided = false
+	part.Transparency = 0.01
+	part.Parent = parent
+	return {
+		part = part,
+		mesh = packed,
+		verts = verts,
+		colors = colors,
+		positions = table.create(#verts, vector.zero),
+		used = #verts,
+	}
 end
 
 local function perches(course)
 	local result = {}
 	for _, item in course.placements do
 		local name = item.asset
-		if name ~= "gate" and name ~= "turretL" and name ~= "turretLB" then continue end
+		if name ~= "gate" and name ~= "turretL" and name ~= "turretLB" then
+			continue
+		end
 		local top = 0
 		for _, part in Mesh.prepare(name) do
 			top = math.max(top, part.center.Y + part.size.Y * 0.5)
 		end
-		table.insert(
-			result,
-			{
-				x = item.x,
-				y = item.y + item.sy * top,
-				z = item.z,
-				kind = if name == "gate" then "gate" else "turret",
-			}
-		)
+		table.insert(result, {
+			x = item.x,
+			y = item.y + item.sy * top,
+			z = item.z,
+			kind = if name == "gate" then "gate" else "turret",
+		})
 	end
 	return result
 end
 
 function Flocks.new(parent)
-	local mesh, batch, nPts, ptX, ptY, ptZ, ptFlap = build()
-	local part, packed = Mesh.animated(mesh, "Alpine swallows")
-	part.Parent = parent
+	local points, indices, ptX, ptY, ptZ, ptFlap = geometry()
+	local root = Instance.new("Folder")
+	root.Name = "Alpine swallows"
+	local batches = {}
+	for i = 1, math.ceil(count / batchSize) do
+		batches[i] = batch(root, points, indices)
+	end
+	root.Parent = parent
 	return setmetatable({
-		mesh = packed,
-		batch = batch,
-		nPts = nPts,
+		batches = batches,
+		alpha = table.create(count, 1),
+		warmth = table.create(count, -1),
+		nPts = #points,
 		ptX = ptX,
 		ptY = ptY,
 		ptZ = ptZ,
 		ptFlap = ptFlap,
-		part = part,
-		visNear = nearSlots,
-		visFar = farSlots,
-		elapsed = 0,
-		tick = 0,
+		root = root,
 	}, Flocks)
 end
 
 function Flocks:reset(course, city)
-	local flock = new(birds.Birds, 300)
+	local flock = new(birds.Birds, count)
 	local groups = {}
 	local function add(x, y, z, r, n, s, dy)
 		table.insert(groups, { x = x, y = y, z = z, r = r, count = n, scale = s, dy = dy })
@@ -115,7 +156,9 @@ function Flocks:reset(course, city)
 	flock:setFlocks(groups)
 	flock:setRoosts(function(_, k)
 		local z = -k * birds.ROOST_STEP - 11
-		if not course:wallAt(z) then return end
+		if not course:wallAt(z) then
+			return
+		end
 		local h = math.abs(math.sin(k * 12.9898) * 43758.5453) % 1
 		local x, y = course:wallX(z), course:wallBase(z) + heights.MERLON_H
 		if k % 3 == 2 then
@@ -143,12 +186,12 @@ function Flocks:reset(course, city)
 		end
 		return pads
 	end)
-	self.flock, self.elapsed, self.tick = flock, 0, 0
+	self.flock = flock
 end
 
-local function writeBird(m, verts, nPts, ptX, ptY, ptZ, ptFlap, dx, dy, dz, dist, rx, ry, rz, s, beat, fade)
+local function writeBird(positions, base, nPts, ptX, ptY, ptZ, ptFlap, dx, dy, dz, dist, rx, ry, rz, s, beat)
 	local k = math.min(1, 302 / math.max(0.1, dist))
-	local radius = s * k * math.min(1, fade * 2)
+	local radius = s * k
 	-- YXZ Euler rotation matching CFrame.fromOrientation(rx, ry, rz)
 	local cx, sx = math.cos(rx), math.sin(rx)
 	local cy, sy = math.cos(ry), math.sin(ry)
@@ -158,26 +201,26 @@ local function writeBird(m, verts, nPts, ptX, ptY, ptZ, ptFlap, dx, dy, dz, dist
 	local bVec = Vector3.new(sy * cx, -sx, cy * cx) * radius
 	local bPos = Vector3.new(dx * k, dy * k, dz * k)
 	for j = 1, nPts do
-		m:SetPosition(verts[j], bPos + rVec * ptX[j] + uVec * (ptY[j] + beat * ptFlap[j]) + bVec * ptZ[j])
+		positions[base + j] = bPos + rVec * ptX[j] + uVec * (ptY[j] + beat * ptFlap[j]) + bVec * ptZ[j]
 	end
+	local t = math.clamp((uVec:Dot(sun) / radius + 0.15) / 0.7, 0, 1)
+	return math.round((0.25 + 0.75 * t * t * (3 - 2 * t)) * 63)
 end
 
 function Flocks:update(view, run, dt)
-	self.elapsed += dt
-	if not run.snap and self.elapsed < 1 / 36 then return end
 	local flock = self.flock
+	local eye = view.CFrame.Position / Units.studs
+	flock.eye:set(eye.X, eye.Y, eye.Z)
+	flock.hasEye = true
+	flock:update(run.t, dt, run.draw, run.s.speed)
+	self:draw(view, flock.poses, flock.count)
+end
+
+function Flocks:draw(view, poses, total)
 	local camCF = view.CFrame
 	local eye = camCF.Position / Units.studs
 	local eyeX, eyeY, eyeZ = eye.X, eye.Y, eye.Z
-	flock.eye:set(eyeX, eyeY, eyeZ)
-	flock.hasEye = true
-	flock:update(run.t, self.elapsed, run.draw, run.s.speed)
-	self.elapsed = 0
-	self.tick += 1
-	local updateFar = run.snap or (self.tick % 2 == 1)
-
-	local m = self.mesh
-	self.part.CFrame = CFrame.new(camCF.Position)
+	local frame = CFrame.new(camCF.Position)
 
 	local look = camCF.LookVector
 	local right = camCF.RightVector
@@ -189,92 +232,83 @@ function Flocks:update(view, run, dt)
 	local tanV = math.tan(math.rad(view.FieldOfView * 0.5)) * 1.08
 	local tanH = tanV * (vp.X / math.max(1, vp.Y))
 
-	local poses = flock.poses
-	local batch = self.batch
+	local batches = self.batches
 	local nPts = self.nPts
 	local ptX, ptY, ptZ, ptFlap = self.ptX, self.ptY, self.ptZ, self.ptFlap
 
-	local nNear, nFar = 0, 0
-	-- Near/mid birds (<=350m) update every flock tick (36 Hz); distant Citadel circlers
-	-- (>350m, <0.2 px/step) update on alternating ticks (18 Hz) in dedicated slots.
-	for i = flock.count, 1, -1 do
+	local visible = 0
+	for i = total, 1, -1 do
 		local pose = poses[i]
 		local fade = pose[9]
-		if fade < 0.1 then continue end
+		if fade <= 0.001 then
+			continue
+		end
 		local dx, dy, dz = pose[1] - eyeX, pose[2] - eyeY, pose[3] - eyeZ
 		local fwd = dx * lookX + dy * lookY + dz * lookZ
-		if fwd <= 0.1 then continue end
+		if fwd <= 0.1 then
+			continue
+		end
 		local s = pose[7]
 		local side = dx * rightX + dy * rightY + dz * rightZ
-		if math.abs(side) > fwd * tanH + s then continue end
+		if math.abs(side) > fwd * tanH + s then
+			continue
+		end
 		local vert = dx * upX + dy * upY + dz * upZ
-		if math.abs(vert) > fwd * tanV + s then continue end
-
-		local dist2 = dx * dx + dy * dy + dz * dz
-		if dist2 <= 122500 then -- 350^2
-			if nNear < nearSlots then
-				nNear += 1
-				writeBird(
-					m,
-					batch[nNear],
-					nPts,
-					ptX,
-					ptY,
-					ptZ,
-					ptFlap,
-					dx,
-					dy,
-					dz,
-					math.sqrt(dist2),
-					pose[4],
-					pose[5],
-					pose[6],
-					s,
-					pose[8],
-					fade
-				)
-			end
-		elseif updateFar and nFar < farSlots then
-			nFar += 1
-			writeBird(
-				m,
-				batch[nearSlots + nFar],
-				nPts,
-				ptX,
-				ptY,
-				ptZ,
-				ptFlap,
-				dx,
-				dy,
-				dz,
-				math.sqrt(dist2),
-				pose[4],
-				pose[5],
-				pose[6],
-				s,
-				pose[8],
-				fade
-			)
+		if math.abs(vert) > fwd * tanV + s then
+			continue
 		end
-		if nNear == nearSlots and (not updateFar or nFar == farSlots) then break end
-	end
 
-	for i = nNear + 1, self.visNear do
-		local verts = batch[i]
-		for j = 1, nPts do
-			m:SetPosition(verts[j], Vector3.zero)
+		local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+		local group = batches[visible // batchSize + 1]
+		local index = visible % batchSize
+		local warmth = writeBird(
+			group.positions,
+			index * nPts,
+			nPts,
+			ptX,
+			ptY,
+			ptZ,
+			ptFlap,
+			dx,
+			dy,
+			dz,
+			distance,
+			pose[4],
+			pose[5],
+			pose[6],
+			s,
+			pose[8]
+		)
+		visible += 1
+		local m, colors = group.mesh, group.colors[index + 1]
+		if self.warmth[visible] ~= warmth then
+			self.warmth[visible] = warmth
+			m:SetColor(colors[1], shade:Lerp(lit, warmth / 63))
 		end
-	end
-	self.visNear = nNear
-
-	if updateFar then
-		for i = nFar + 1, self.visFar do
-			local verts = batch[nearSlots + i]
-			for j = 1, nPts do
-				m:SetPosition(verts[j], Vector3.zero)
+		-- Preserve the source's minimum apparent wingspan as birds
+		-- enter a thermal or leave the flock. Fade coverage, never size.
+		if self.alpha[visible] ~= fade then
+			self.alpha[visible] = fade
+			for _, id in colors do
+				m:SetColorAlpha(id, fade)
 			end
 		end
-		self.visFar = nFar
+	end
+
+	-- Changing just one vertex makes Studio rebuild the whole moving
+	-- mesh. Fill consecutive batches and clear retired wings once so the
+	-- unused capacity costs nothing on subsequent frames.
+	for i, group in batches do
+		local used = math.clamp(visible - (i - 1) * batchSize, 0, batchSize) * nPts
+		if used > 0 or group.used > 0 then
+			local positions = group.positions
+			for j = used + 1, group.used do
+				positions[j] = vector.zero
+			end
+			group.part.CFrame = frame
+			group.mesh:BatchSetValues(group.verts, positions)
+			group.used = used
+		end
 	end
 end
 

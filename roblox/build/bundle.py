@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 from shutil import copyfile
-from zipfile import ZIP_STORED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 PROJECT = Path(__file__).resolve().parents[1]
 ROOT = PROJECT.parent
@@ -34,9 +34,10 @@ def bundle():
     files = recordings()
     SHARE.mkdir(parents=True, exist_ok=True)
     temporary = ARCHIVE.with_suffix(".tmp")
-    # Ogg and the binary place are already compressed.
+    # The high-resolution maps live in base64 strings inside the place.
+    # Deflate removes that overhead for the download. Store Ogg as is.
     with ZipFile(temporary, "w", compression=ZIP_STORED) as package:
-        package.write(PLACE, PLACE.name)
+        package.write(PLACE, PLACE.name, compress_type=ZIP_DEFLATED)
         package.write(PROJECT / "PLAY.txt", "PLAY.txt")
         package.write(ROOT / "LICENSE", "LICENSE.txt")
         package.write(AUDIO / "CREDITS.md", "Audio credits.md")

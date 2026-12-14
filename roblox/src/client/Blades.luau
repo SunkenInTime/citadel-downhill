@@ -10,6 +10,7 @@ local tau = 2 * math.pi
 local cache = {}
 
 local Exposure = require(script.Parent.Exposure)
+local Canopy = require(script.Parent.Canopy)
 
 local function lattice(size, cells, moving, detail)
 	local mesh, grid, swept = Mesh.editable(), {}, {}
@@ -77,8 +78,20 @@ local function lattice(size, cells, moving, detail)
 		return id
 	end
 	local colors = table.create(3)
-	local n = if moving or detail then mesh:AddNormal(up) else nil
+	-- Each fan catches light in its own direction. Let the wind rotate
+	-- these bent normals together with the stem. Quantizing the azimuth
+	-- keeps the normal pool small even on the largest field meshes.
+	local n = mesh:AddNormal(up)
+	local crown = table.create(24)
+	for i = 1, 24 do
+		local a = tau * i / 24
+		crown[i] = mesh:AddNormal(Vector3.new(0.42 * math.cos(a), 1, 0.42 * math.sin(a)).Unit)
+	end
 	local normals = { n, n, n }
+	local function aim(angle)
+		local id = crown[math.floor(angle * (24 / tau)) % 24 + 1]
+		normals[1], normals[2], normals[3] = id, id, id
+	end
 	local samples = {}
 	local function tri(a, b, c, ca, cb, cc, uv)
 		colors[1], colors[2], colors[3] = ca, cb, cc
@@ -96,11 +109,13 @@ local function lattice(size, cells, moving, detail)
 		else
 			mesh:SetFaceColors(f, colors)
 		end
-		if n then mesh:SetFaceNormals(f, normals) end
-		if type(uv) == "table" then mesh:SetFaceUVs(f, uv) end
+		mesh:SetFaceNormals(f, normals)
+		if type(uv) == "table" then
+			mesh:SetFaceUVs(f, uv)
+		end
 		return f
 	end
-	return mesh, grid, root, point, tri, swept, samples
+	return mesh, grid, root, point, tri, swept, samples, aim
 end
 
 local function grow(kind, variant)
@@ -111,12 +126,9 @@ local function grow(kind, variant)
 	-- keeps the strokes grounded on ridges without drawing another near field.
 	local distant = kind == "strokes"
 	local size = if near then 4 elseif distant then Blades.outer elseif kind == "far" then 16 else 8
-	local m, grid, root, point, tri, swept, samples = lattice(
-		size,
-		if distant then 11 elseif detail then 8 else 4,
-		(near and not detail) or flower or kind == "middle",
-		detail
-	)
+	local cells = if distant then 11 elseif detail or kind == "far" then 8 else 4
+	local m, grid, root, point, tri, swept, samples, aim =
+		lattice(size, cells, (near and not detail) or flower or kind == "middle", detail)
 	local random = Random.new(440 + variant * 718 + string.byte(kind))
 	local function rand(a, b) return random:NextNumber(a, b) end
 	local function pigment(hex) return m:AddColor(Color3.fromHex(hex), 1) end
@@ -137,10 +149,16 @@ local function grow(kind, variant)
 	if (near and not detail) or kind == "middle" then
 		skin = Exposure.blades(m, columns, samples)
 	elseif flower then
-		skin, atlas =
-			Exposure.flowers(m, { { ivory, amber }, { violet, ivory }, { lilac, ivory }, { honey, cupSeed } })
+		skin, atlas = Exposure.flowers(m, { { ivory, amber }, { violet, ivory }, { lilac, ivory }, { honey, cupSeed } })
 	end
 	local function between(range) return rand(range[1], range[2]) end
+	local canopy, leafUV, headUV
+	if distant or kind == "far" then
+		canopy = Canopy.texture()
+		if canopy then
+			leafUV, headUV = Canopy.add(m, size, cells, distant, root, point, tri)
+		end
+	end
 	local softRim = {}
 	local function rim(id)
 		if not softRim[id] then
@@ -167,27 +185,35 @@ local function grow(kind, variant)
 		)
 		-- Five lobes and a separate golden disc. A real lip on the rim
 		-- keeps upturned flowers visible even when skimming the grass.
-		local lean = palette.flowerTiltMin + palette.flowerTilt * rand(0, 1) ^ palette.flowerTiltSkew
-		local tilt = CFrame.Angles(lean, 0, rand(-0.35, 0.35)) * CFrame.Angles(0, rand(0, tau), 0)
+		aim(math.atan2(dir.Z, dir.X) * 0.28 + 0.33)
+		-- Use the shader's crown slope and spread. Towards +Z is
+		-- towards the rider on the descent. Give each head its own
+		-- bearing so a turn never reveals a sheet of parallel discs.
+		local tip = palette.flowerTiltMin
+			+ (palette.flowerTilt - palette.flowerTiltMin) * rand(0, 1) ^ palette.flowerTiltSkew
+		local az = rand(0, tau)
+		local aimX, aimZ = math.cos(az) * palette.flowerTiltSpread, 1 + math.sin(az) * palette.flowerTiltSpread
+		local tilt = CFrame.fromOrientation(math.atan2(tip, 1 - tip), math.atan2(aimX, aimZ), 0)
+			* CFrame.Angles(0, rand(0, tau), 0)
 		local inner, outer, edge = {}, {}, {}
 		for j = 1, 15 do
 			local angle = j * tau / 15
 			local u = tilt:VectorToWorldSpace(Vector3.new(math.cos(angle), 0, math.sin(angle)))
 			local r = if j % 3 == 0 then 0.65 else 1
-			local sweptEdge = 0.5 + 0.066 * r * u.Z
+			local sweptEdge = 0.5 + 0.094 * r * u.Z
 			outer[j] = point(stalk + (u * r + tilt.UpVector * (0.17 * r)) * radius, sweptEdge)
 			edge[j] = rim(tint)
 			inner[j] = point(stalk + (u * 0.265 + tilt.UpVector * 0.045) * radius, 0.5 + 0.016 * u.Z)
 		end
 		for j = 1, 15 do
 			local nextIndex = j % 15 + 1
-			tri(center, inner[j], inner[nextIndex], seed, seed, seed, uv and uv.seed)
-			tri(inner[j], outer[j], outer[nextIndex], tint, edge[j], edge[nextIndex], petal)
-			tri(inner[j], outer[nextIndex], inner[nextIndex], tint, edge[nextIndex], tint, petal)
+			tri(center, inner[nextIndex], inner[j], seed, seed, seed, uv and uv.seed)
+			tri(inner[j], outer[nextIndex], outer[j], tint, edge[nextIndex], edge[j], petal)
+			tri(inner[j], inner[nextIndex], outer[nextIndex], tint, tint, edge[nextIndex], petal)
 		end
 		-- Three planes give the moving flower a soft edge even in a side view.
 		if uv then
-			local half = radius * 1.57
+			local half = radius * 1.34
 			local slope = Vector3.new(0, 0.05, -0.8) * half
 			for arc = 0, 2 do
 				local axis = Vector3.new(math.cos(arc * math.pi / 3), math.sin(arc * math.pi / 3), 0) * half
@@ -200,11 +226,17 @@ local function grow(kind, variant)
 			end
 		end
 	end
+	local function fleck(p, side, stem, tint, center)
+		local a, b = point(p - side - stem), point(p + side - stem)
+		local c, d = point(p - side + stem), point(p + side + stem)
+		tri(a, b, c, tint, center, tint, headUV and headUV[1])
+		tri(c, b, d, tint, center, tint, headUV and headUV[2])
+	end
 	if distant then
 		-- A group of tapered marks stands in for the much finer shell fibres
 		-- that are less than a pixel across at this distance. Keep the light
 		-- and dark sides together as the camera skims over a crest.
-		local leaf, glow, shadeTip = pigment("84AA40"), pigment("D7E76E"), pigment("688C35")
+		local leaf, glow, shadeTip = pigment("ABC84E"), pigment("DEE987"), pigment("86AB43")
 		local cream = shade(palette.farBloom)
 		local half = size / 2
 		for _ = 1, 4170 do
@@ -214,21 +246,21 @@ local function grow(kind, variant)
 			local total = if bank < -0.38 then 2 else 4
 			local head = bank > 0.18 and rand(0, 1) < 0.22
 			local tint = if bank < -0.14 then shadeTip elseif bank < 0.24 then leaf else glow
-			local tone = if bank < -0.14 then columns[2][2] else columns[3][2]
+			local tone = if bank < -0.14 then shadeTip else columns[4][2]
 			for j = 1, total do
-				local u, v =
-					(x + half + rand(-0.72, 0.72)) % size - half, (z + half + rand(-0.39, 0.39)) % size - half
+				local u, v = (x + half + rand(-0.72, 0.72)) % size - half, (z + half + rand(-0.39, 0.39)) % size - half
 				root(u, v)
 				local pos = Vector3.new(u, 0, v)
 				local a, w = rand(-1, 1), rand(0.085, 0.286)
+				aim(3 * a)
 				local left = Vector3.new(w * math.cos(a), 0, w * math.sin(a))
 				local stem = Vector3.new(-0.11 + knot * 0.42, rand(0.23, 0.384) + bank * 0.096, 0.05)
 				if head and j == 1 then
 					local t = pos + stem + up * 0.047
-					tri(point(t - left), point(t + left), point(t + up * 0.117), cream, ivory, ivory)
+					fleck(t, left, up * 0.106, cream, ivory)
 				else
 					local foot = pos - up * 0.07
-					tri(point(foot - left), point(foot + left), point(pos + stem), tone, leaf, tint)
+					tri(point(foot - left), point(foot + left), point(pos + stem), tone, leaf, tint, leafUV)
 				end
 			end
 		end
@@ -236,26 +268,24 @@ local function grow(kind, variant)
 		local half = size / 2
 		-- Keep each group tight. More individual sites cover the same
 		-- surface with gaps between them, following Meadow.flowerCluster.
-		for _ = 1, 64 do
+		for _ = 1, 81 do
 			local x, z = rand(-half, half), rand(-half, half)
 			local roll = rand(0, 1)
 			local cup = kind == "buttercup" or roll < palette.buttercupShare * 0.68
-			local purple = not cup and roll > (if variant == 2 then 0.37 else 0.94)
+			local purple = not cup and roll > (if variant == 2 then 0.45 else 0.89)
 			local seed = if cup then cupSeed elseif purple then ivory else amber
-			local stalk = palette.bladeH[2] * rand(0.67, 0.97)
-			for _ = 1, random:NextInteger(2, 5) do
+			local stalk = palette.bladeH[2] * rand(0.68, 1.0)
+			for _ = 1, random:NextInteger(2, 4) do
 				local a, r = rand(0, tau), between(palette.clusterR)
+				r *= math.sqrt(rand(0, 1)) * 0.75 + rand(0, 1) ^ 5 * 1.6
 				local u, v = (x + math.cos(a) * r + half) % size - half, (z + math.sin(a) * r + half) % size - half
 				root(u, v)
-				local tint = if cup
-					then honey
-					elseif purple then (if rand(0, 1) > 0.5 then violet else lilac)
-					else ivory
+				local tint = if cup then honey elseif purple then (if rand(0, 1) > 0.5 then violet else lilac) else ivory
 				local stand = palette.flowerStand
 				local height = (stand[1] + (stand[2] - stand[1]) * rand(0, 1) ^ palette.flowerStandSkew) * stalk
 				local radius = palette.flowerNearSize
 					* between(palette.flowerR)
-					* (if cup then 0.93 elseif purple then 1.26 else 1.345)
+					* (if cup then 0.91 elseif purple then 1.03 else 1.13)
 				blossom(Vector3.new(u, 0, v), Vector3.new(math.sin(a), 0, math.cos(a)), height, tint, seed, radius)
 			end
 		end
@@ -273,11 +303,7 @@ local function grow(kind, variant)
 			local span = between(palette.fanOpen)
 			local skew = rand(-0.5, 0.5) * palette.fanSkew * n
 			local height = between(palette.bladeH) * (1 + crown * 0.54 + patch * 0.34)
-			local tone = (if detail then 3.23 else 3.08)
-				+ patch * 3.53
-				+ crown * 2.46
-				+ bend * 1.26
-				+ rand(-0.42, 0.42)
+			local tone = (if detail then 3.23 else 3.08) + patch * 3.53 + crown * 2.46 + bend * 1.26 + rand(-0.42, 0.42)
 			local az = rand(0, tau)
 			local gust = Vector3.new(-0.29 + 0.55 * crown, 0, 0.05 + bend * 0.58)
 			local half = if near
@@ -288,6 +314,7 @@ local function grow(kind, variant)
 				local b1, b2, b3 = rand(0, 1), rand(0, 1), rand(0, 1)
 				local splay = (leaf - (n - 1) * 0.5 + skew) * 3.4 / n * span + (b3 - 0.5) * 1.3
 				local angle = az + splay
+				aim(angle)
 				local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
 				local amount = palette.fanBend[1] + (palette.fanBend[2] - palette.fanBend[1]) * b1 ^ 1.6
 				local push = dir * lean * amount + gust
@@ -315,7 +342,7 @@ local function grow(kind, variant)
 					tri(b, d, c, dark, mid, mid, "knee")
 					tri(c, d, tip, mid, mid, light)
 				else
-					tri(a, b, tip, mid, if far then mid else dark, light)
+					tri(a, b, tip, mid, if far then mid else dark, light, leafUV)
 				end
 			end
 		end
@@ -323,42 +350,46 @@ local function grow(kind, variant)
 			-- A five-petal flower is less than two pixels across here. Keep a
 			-- tilted head in the same grass mesh until the baked drifts take over.
 			local cream = shade(palette.fleck)
-			for _ = 1, 94 do
+			for _ = 1, 154 do
 				local x, z = rand(-7.1, 7.1), rand(-7.1, 7.1)
 				local mass = math.noise(x * 0.23, z * 0.34, 2.7)
-				if mass < -0.12 then continue end
+				if mass < -0.12 then
+					continue
+				end
 				local roll = rand(0, 1)
-				local tint = if roll < 0.10 then lilac elseif roll < 0.32 then cream else ivory
+				local tint = if roll < 0.22 then lilac elseif roll < 0.42 then cream else ivory
 				for _ = 1, random:NextInteger(3, 9) do
 					local u, v = x + rand(-0.9, 0.9), z + rand(-0.9, 0.9)
 					root(u, v)
-					local pos = Vector3.new(u, rand(0.254, 0.417) + 0.13 * mass, v)
-					local s = rand(0.038, 0.082)
+					aim(roll * tau)
+					local pos = Vector3.new(u, rand(0.312, 0.443) + 0.13 * mass, v)
+					-- One lead flower carries a whole group as it passes
+					-- below the angular size of a petal (Meadow.farHeadPx).
+					local lead = rand(0, 1) ^ 3.2
+					local s = 0.071 + (palette.flowerR[2] * palette.flowerIslandGrow - 0.071) * lead
 					local side = Vector3.new(s, 0, rand(-0.3, 0.3) * s)
-					local stem = Vector3.new(0, 0.61 * s, -0.83 * s)
-					tri(
-						point(pos - side - stem),
-						point(pos + side - stem),
-						point(pos + stem * 1.3),
-						tint,
-						cream,
-						tint
-					)
+					local stem = Vector3.new(0, 0.83 * s, -0.7 * s)
+					fleck(pos, side, stem, tint, cream)
 				end
 			end
 		end
 	end
 	local part = Mesh.part(m, kind, true)
-	if skin then skin:Clone().Parent = part end
+	if skin then
+		skin:Clone().Parent = part
+	end
 	-- A small nonzero transparency lets the colour map blend the moving
 	-- canopy instead of clipping it at half opacity. The fine static marks
 	-- blend into the ground's flower mask as they shrink below a pixel.
 	if flower then
 		part.Transparency = 0.052
+	elseif canopy then
+		part.TextureContent = canopy
+		part.Transparency = 0.02
 	elseif distant then
-		part.Transparency = 0.742
+		part.Transparency = 0.87
 	elseif kind == "far" then
-		part.Transparency = 0.56
+		part.Transparency = 0.64
 	elseif skin then
 		part.Transparency = 0.01
 	end
@@ -374,7 +405,9 @@ end
 
 function Blades.template(kind, variant)
 	local key = kind .. variant
-	if not cache[key] then cache[key] = grow(kind, variant) end
+	if not cache[key] then
+		cache[key] = grow(kind, variant)
+	end
 	return cache[key]
 end
 return Blades

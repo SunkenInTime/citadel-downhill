@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { zstdCompressSync, constants } from 'node:zlib';
 import { root, output } from './compile.mjs';
-import { fieldPigment } from './meadow.mjs';
+import { canopy, fieldPigment, meadowSurface } from './meadow.mjs';
 
 // Import exactly the TypeScript that Vite serves. No HTTP listener or browser.
 export async function web(build, plugins = []) {
@@ -83,6 +83,7 @@ export async function sward(load) {
   const {mulberry32} = await load('core/rng');
   const rand = mulberry32(193);
   const { MEADOW } = await load('config/look');
+  pack('Canopy', canopy(MEADOW));
   const pigment = fieldPigment(MEADOW);
   const sat = n => Math.min(255, Math.max(0, Math.round(n)));
   const sample = (x,z,k) => data[((z & (width-1))*width+(x & (width-1)))*4+k]/255;
@@ -90,17 +91,23 @@ export async function sward(load) {
     const pixel=(j*width+i)*4;
     const sun = sample(i,j,0), height = sample(i,j,1), crease=sample(i,j,2);
     const stroke = (sample(i,j,3)+sample(i-1,j+1,3)+sample(i-2,j+2,3))/3;
-    const [mass, heads] = pigment(96 * (i+0.5)/width, 96 * (j+0.5)/width);
+    const [mass, heads, grain, tips, patch] = pigment(96 * (i+0.5)/width, 96 * (j+0.5)/width);
     const crown = (height-0.7)*82+(sun-0.5)*87-(1-crease)*36;
     const seed = Math.max(0,stroke-0.68)*260*rand();
-    const v = 228+crown+(rand()-0.5)*52;
-    const petals = heads * MEADOW.farBloomAmt * (88+seed);
-    pixels[pixel] = sat(v*(1-mass*(1-MEADOW.farMassTint[0])) + seed + petals*1.55);
-    pixels[pixel+1] = sat((v+4)*(1-mass*(1-MEADOW.farMassTint[1])) + seed*0.51 + petals);
-    pixels[pixel+2] = sat((v-7)*(1-mass*(1-MEADOW.farMassTint[2])) + seed*1.2 + petals*2.8);
+    // Bake the contrast around the mean colour here. The terrain mesh
+    // still supplies the underlying slope light and cool-to-hot palette.
+    const v = (215 + crown + (rand()-0.5)*42) * Math.sqrt(grain);
+    const petals = heads * MEADOW.farBloomAmt * (94+seed) + patch * MEADOW.patchAmt * 104;
+    const glint = (tips - 0.35) * MEADOW.farStrokeAmt * 115;
+    pixels[pixel] = sat(v*(1-mass*(1-MEADOW.farMassTint[0])) + seed + petals*1.55 + glint*1.3);
+    pixels[pixel+1] = sat((v+4)*(1-mass*(1-MEADOW.farMassTint[1])) + seed*0.51 + petals + glint);
+    pixels[pixel+2] = sat((v-7)*(1-mass*(1-MEADOW.farMassTint[2])) + seed*1.2 + petals*2.8 + glint*0.58);
     pixels[pixel+3] = 255;
   }
-  pack('Sward',pixels);
+  const { overlay, normal } = meadowSurface(pixels, bytes, width);
+  pack('SwardMatte', overlay);
+  pack('SwardNormal', normal);
+  pack('Sward', pixels);
 }
 
 export async function bake() {

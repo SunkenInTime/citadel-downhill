@@ -4,7 +4,7 @@ Open `Citadel-Downhill.rbxl` in a current Roblox Studio and press **Play**. The 
 
 ## Try a change
 
-In Sandbox, hold **W** through the first ramp. Note the jump distance when you land. Press **B**, raise the ramp, apply the change and ride it again with the same input. Then try **T** for half speed or **C** to watch the wheels from the side. **M** opens the 30 editable starts and the 30 longer practice runs. **R** resets the moving pieces along with the bike.
+In Sandbox, hold **W** through the first ramp. Note the jump distance when you land. Press **R** to return to the ramp before you press **B**. Otherwise, you can roll into the next spot and edit that obstacle. Raise **Lip height** from 3 m to 4.4 m, choose **Apply & ride** and pedal again. Then try **T** for half speed or **C** to watch the wheels from the side. **M** opens the 30 editable starts and the 30 longer practice runs. **R** resets the moving pieces along with the bike.
 
 | Action | Keyboard and mouse | Controller |
 | --- | --- | --- |
@@ -70,13 +70,13 @@ pwsh -NoProfile -File roblox/tests/studio.ps1 -Test endurance
 
 The first command compares Luau with the web simulation, including the camera, coach, events, trick chains, landing grades, scoring and cloth. It also checks the heights, ground cover and light at the leading edge of the moving Endless course. The five Studio commands require the full build and a signed-in Windows Studio. Set `ROBLOX_STUDIO` to a specific Studio executable to override discovery. Each command runs in a fresh local place. Run them one at a time.
 
-* **smoke** compares six complete terrain buffers to the web generator by SHA-256. It checks the menus, all 30 editable starts, all 30 practice lines, a measured ramp edit, a retry against the ghost and the three mountain modes. It reads back the ground mesh and checks the drift charge, speed gained and tyre path through a drift and a hop.
+* **smoke** compares six complete terrain buffers to the web generator by SHA-256. It checks the menus, all 30 editable starts, all 30 practice lines, a measured ramp edit, a retry against the ghost and the three mountain modes. It reads back the ground mesh and checks the drift charge, speed gained and tyre path through a drift and a hop. It also checks moving pennants, waterfalls, material maps, the sky and sun, flower exposure, ground tiles, the shadow under the bike and the attachment of the cape to the shirt.
 * **multiplayer** starts a server with two clients. Both players ride the host's edited ramp after the same countdown. It checks the guest sees the host moving, both bikes jump and the guest can return to their own layout.
 * **benchmark** pedals for 16 seconds and reports the frame distribution, start times, streamed terrain backlog and time spent in each callback. Check the slow frames as well as the average. Compare runs on the same desktop with similar load. If Studio throttles its renderer while riding, the script reports the overlap and keeps all frames in the result.
 * **descent** uses the regular analog steering input to ride all the way to the arch. It checks the crossing time, medal, replay and 2.6 seconds of follow-through under the arch.
 * **endurance** rides past 2 km of generated terrain, compares mesh vertices across the join between the track and its far hills as old rows are recycled, and restarts from the original starting line.
 
-For visual checks, use the [Studio MCP server](https://create.roblox.com/docs/studio/mcp) to open the local place, start Play, send inputs and capture the game viewport. Compare the same course, aspect ratio and point in a ride. On the first descent, check the meadow at 2 seconds, first arches at 9 seconds, transition into shade at 16 seconds and the wall and waterfall at 30 seconds. Inspect the wheel tracks and the wind while moving and after stopping.
+For visual checks, use the [Studio MCP server](https://create.roblox.com/docs/studio/mcp) to open the local place, start Play, send inputs and capture the game viewport. Compare the same course, aspect ratio and point in a ride. On the first descent, check the meadow at 2 seconds, first arches at 9 seconds, transition into shade at 16 seconds and the wall and waterfall at 30 seconds. Record an uninterrupted ride as well. Step through the frames as the rider passes the first arches. Check that the collar stays against the shirt, the rider stays the same distance from the camera and the wheel tracks meet the ground. A screenshot taken after stopping can miss a delayed skin update.
 
 ## Where to change things
 
@@ -88,6 +88,15 @@ For visual checks, use the [Studio MCP server](https://create.roblox.com/docs/st
 | Ride loop, camera, controls, screen layout and audio graph | [Client](src/client) |
 | Shared starts and nearby riders | [Server](src/server) and [payload definitions](src/shared) |
 
-The simulation, level data and camera use metres. [Units.luau](src/client/Units.luau) maps eight metres to one stud, bringing the distant skyline inside the draw distance. The build packs the source meshes and heightfields into the place. The client creates the 3D scene with editable meshes and images, converts fixed geometry to local content and reuses the movable pieces. The meadow has its own skinned blades, flower heads and tyre response. The sky, rock and masonry use surface bakes from the web assets. Studio approximates the WebGPU lighting, motion blur and post-processing. The same course and simulation can look different on a different graphics setting.
+The simulation, level data and camera use metres. [Units.luau](src/client/Units.luau) maps eight metres to one stud, bringing the distant skyline inside the draw distance. The build packs the source meshes and heightfields into the place. The client creates the 3D scene with editable meshes and images, converts fixed geometry to local content and reuses the movable pieces.
+
+### How the valley is drawn
+
+* [Scene](src/client/Scene.luau) lines up the Studio sun with the web light direction. The [sky exporter](build/sky.mjs) bakes six faces from the original sky. Five layers of mountain geometry keep their parallax as you descend.
+* [Models](build/models.mjs) exports the rider, bike, hair and scenery with their surface normals, UVs and joint weights. [Finish](src/client/Finish.luau) shares texture maps across copies of the same material. [Cape](src/client/Cape.luau) pins the top edge to points on the skinned shirt and interpolates the fabric between cloth particles.
+* [Blades](src/client/Blades.luau) grows the grass and flowers from meshes. The grass bends with the wind and the tyres. [CloudShade](src/client/CloudShade.luau) moves the light over the ground. [Shutter](src/client/Shutter.luau) projects the movement of each group of stems across the frame and [Exposure](src/client/Exposure.luau) softens the moving edges. The rider stays sharp and turning in place leaves the grass still.
+* [TileGrid](src/client/TileGrid.luau) snapshots the same surface the wheels run on. At the approach to the city, the course map sends each triangle to either the meadow or the limestone. The [stone texture](build/surfaces.mjs) takes its grain from the fortress walls.
+* [Flocks](src/client/Flocks.luau) draws the original wing poses in groups of 50, including the birds circling the city. Studio only needs to update groups with birds in view. The [waterfalls](src/client/Ledges.luau) move their foam down the cliff independently of the camera.
+* Studio draws the scene with its own lighting and post effects. The sky, surface maps and moving grass approximate the browser shaders. Individual plants, the shape of the streaks and the falloff of shadows differ. Detail also depends on the local graphics setting.
 
 This build runs locally. Before testing a published experience, check Roblox's [mesh and image requirements](https://create.roblox.com/docs/reference/engine/classes/EditableMesh), recording permissions, replication size and device memory limits. Session-local recording IDs cannot be used as published sound assets.
