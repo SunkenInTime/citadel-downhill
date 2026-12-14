@@ -26,6 +26,18 @@ local cache = {}
 local maps = {}
 local loading = {}
 
+-- Skyline workers share a frame budget. A whole 19k triangle carving
+-- in one turn stalls the loading screen and Roblox's automatic quality
+-- drops the highlights and smoothing during the first ride.
+local frame, deadline = -1, 0
+local function budget()
+	if frame == time() and os.clock() >= deadline then task.wait() end
+	if frame ~= time() then
+		frame = time()
+		deadline = os.clock() + 0.012
+	end
+end
+
 -- A single 1024px upload needs 4 MiB of temporary editable memory.
 -- The six sky faces, mountain ranges and grass layers can all request
 -- one in the same frame. Share the staging slot and cache the frozen
@@ -209,14 +221,45 @@ local function vertexBones(mesh, v, bytes, k, skeleton)
 	mesh:SetVertexBoneWeights(v, weights)
 end
 
+-- Submit one indexed draw at a time. The importer expands a vertex at
+-- every normal, colour or UV seam. All attributes can therefore use the
+-- same triangle indices. Refill the corner arrays after each batch.
+local function connect(mesh, data, offset, count, vertices, colors, normals, uvs)
+	local triangles = table.create(count)
+	local function corners(ids)
+		local k = offset
+		for i = 1, count do
+			if i % 2048 == 1 then budget() end
+			local tri = triangles[i] or table.create(3)
+			tri[1] = ids[buffer.readu16(data, k) + 1]
+			tri[2] = ids[buffer.readu16(data, k + 2) + 1]
+			tri[3] = ids[buffer.readu16(data, k + 4) + 1]
+			triangles[i] = tri
+			k += 6
+		end
+		return triangles
+	end
+	local faces = mesh:BatchAdd(Enum.MeshAttribute.Face, corners(vertices))
+	if colors then mesh:BatchSetFaceAttributes(faces, corners(colors)) end
+	if normals then mesh:BatchSetFaceAttributes(faces, corners(normals)) end
+	if uvs then mesh:BatchSetFaceAttributes(faces, corners(uvs)) end
+end
+
 -- Positions are stored relative to the chunk centre. The original object
 -- origin remains the transform pivot, even when the city spans many chunks.
 local function decode(chunk)
 	local rigged = chunk.joints ~= nil
 	local pennant = rigged and chunk.id:match("^ship") ~= nil
 	local finish = chunk.finish
-	local skin = finish and Finish.template(finish, chunk.texture)
-	local mapped = chunk.texture or (finish and finish.normal)
+	local lightmap = finish and finish.lightmap
+	-- SurfaceAppearance masks opaque MeshPart textures. Baked limestone
+	-- uses its original normals and a local colour texture. Bronze and
+	-- the other PBR materials keep their own roughness and metal maps.
+	local skin = finish and not lightmap and Finish.template(finish, chunk.texture)
+	if chunk.id:find("Moss", 1, true) then
+		skin = Finish.template({ id = "Lichen", roughness = 1, haze = 0.22, skyFill = true })
+	end
+	local mapped = chunk.texture or lightmap or (finish and finish.normal)
 	local m = Mesh.editable()
 	local normals = if finish then table.create(chunk.vertices) else nil
 	local normalCache = {}
@@ -239,9 +282,11 @@ local function decode(chunk)
 	-- cast shadows, gold-hour stone bands and aerial perspective. Sample
 	-- skylight on that layer without relighting every bevel a second time.
 	local range = chunk.id:match("^alpine") ~= nil
-	local airNormal = if city or range then m:AddNormal(Vector3.yAxis) else nil
-	local skyNormals = { airNormal, airNormal, airNormal }
+	if city or range then normals = table.create(chunk.vertices, m:AddNormal(Vector3.yAxis)) end
 	local shelf = string.match(chunk.id, "^shelf") ~= nil
+	if shelf then
+		skin = Finish.template({ id = "Shelf", roughness = 0.89, skyFill = true }, { id = "ShelfGrain", size = 256 })
+	end
 	local displace = if chunk.id:find("cliff", 1, true) then Strata.grid(m, chunk.id, center, size) else nil
 	local shear = string.match(chunk.id, "^wall")
 		or string.match(chunk.id, "^aqueduct")
@@ -253,24 +298,30 @@ local function decode(chunk)
 			skeleton[i] = m:AddBone({ Name = name, Virtual = false, CFrame = CFrame.new(0, 0, (1.5 - i) * size.Z) })
 		end
 	end
+	local batch = not (rigged or shear or displace)
 	local k = 0
 	local scale = size / 65535
 	for i = 1, chunk.vertices do
+		if i % 512 == 1 then budget() end
 		local p = Vector3.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2), buffer.readu16(bytes, k + 4))
-		local vertex = m:AddVertex(p * scale - size * 0.5)
+		local position = p * scale - size * 0.5
+		local vertex = if batch then position else m:AddVertex(position)
 		if displace then
 			displace(vertex, center + p * scale - size * 0.5)
 		end
 		verts[i] = vertex
 		local rgb = bit32.band(buffer.readu32(bytes, k + 6), 0xffffff)
-		local id = palette[rgb]
+		local id = if city then nil else palette[rgb]
 		-- The baked rock maps already contain their colours. Their GLB
 		-- chunks have a neutral white tint, which is also the mesh default.
-		if not chunk.texture and (not id or city) then
+		if not chunk.texture and not id then
 			local col = Color3.fromRGB(bit32.band(rgb, 255), bit32.extract(rgb, 8, 8), bit32.rshift(rgb, 16))
 			if city then
 				local tint, uv = Aerial.encode(col, p.Y * scale.Y - size.Y * 0.5 + center.Y)
-				uvs[i], col = m:AddUV(uv), tint
+				uvs[i], col = uv, tint
+				-- The mist changes the same pigment with height. Cache the resulting dye.
+				rgb = math.round(tint.R * 255) + 256 * math.round(tint.B * 255)
+				id = palette[rgb]
 			end
 			if not id then
 				id = m:AddColor(col, 1)
@@ -283,7 +334,7 @@ local function decode(chunk)
 			local st = if rigged
 				then Vector2.new(buffer.readi16(bytes, k), buffer.readi16(bytes, k + 2)) / 1024
 				else Vector2.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2)) / 65535
-			uvs[i] = m:AddUV(st)
+			uvs[i] = st
 			k += 4
 		end
 		if finish then
@@ -304,7 +355,7 @@ local function decode(chunk)
 		if shelf then
 			-- Match HangingValley's rock.zy + rock.x * 0.41 projection.
 			local point = center + p * scale - size * 0.5
-			uvs[i] = m:AddUV(Vector2.new(point.Z + point.X * 0.41, point.Y + point.X * 0.41) / 32)
+			uvs[i] = Vector2.new(point.Z + point.X * 0.41, point.Y + point.X * 0.41) / 32
 		elseif rigged then
 			vertexBones(m, vertex, bytes, k, skeleton)
 			k += 8
@@ -314,26 +365,10 @@ local function decode(chunk)
 			m:SetVertexBoneWeights(vertex, { u, 1 - u })
 		end
 	end
-	local paint = table.create(3)
-	for _ = 1, chunk.triangles do
-		local a, b, c = buffer.readu16(bytes, k) + 1, buffer.readu16(bytes, k + 2) + 1, buffer.readu16(bytes, k + 4) + 1
-		local face = m:AddTriangle(verts[a], verts[b], verts[c])
-		if not chunk.texture then
-			paint[1], paint[2], paint[3] = colors[a], colors[b], colors[c]
-			m:SetFaceColors(face, paint)
-		end
-		if normals then
-			paint[1], paint[2], paint[3] = normals[a], normals[b], normals[c]
-			m:SetFaceNormals(face, paint)
-		elseif airNormal then
-			m:SetFaceNormals(face, skyNormals)
-		end
-		if city or shelf or mapped then
-			m:SetFaceUVs(face, { uvs[a], uvs[b], uvs[c] })
-		end
-		k += 6
-	end
-	assert(k == buffer.len(bytes), "Unexpected mesh length")
+	assert(k + chunk.triangles * 6 == buffer.len(bytes), "Unexpected mesh length")
+	if batch then verts = m:BatchAdd(Enum.MeshAttribute.Vertex, verts) end
+	local texels = if #uvs > 0 then m:BatchAdd(Enum.MeshAttribute.UV, uvs) else nil
+	connect(m, bytes, k, chunk.triangles, verts, if chunk.texture then nil else colors, normals, texels)
 	local part = Mesh.part(
 		m,
 		chunk.id,
@@ -343,6 +378,7 @@ local function decode(chunk)
 			or string.match(chunk.id, "^ship") ~= nil
 			or string.match(chunk.id, "^alpine") ~= nil
 			or string.match(chunk.id, "^gate") ~= nil
+			or string.match(chunk.id, "^verge") ~= nil
 			or string.match(chunk.id, "^lamp") ~= nil
 			or string.match(chunk.id, "^grille") ~= nil
 			or string.find(chunk.id, "Moss", 1, true) ~= nil
@@ -357,13 +393,16 @@ local function decode(chunk)
 		or string.match(chunk.id, "^pine") ~= nil
 	if skin then
 		skin:Clone().Parent = part
+	elseif lightmap then
+		part.Material = Enum.Material.Limestone
+		part.TextureContent = pigment(lightmap)
 	elseif chunk.texture then
 		part.TextureContent = pigment(chunk.texture)
 	end
 	if city then
 		part.TextureContent = Aerial.texture()
 	end
-	if shelf then
+	if shelf and not skin then
 		part.TextureContent = pigment({ id = "ShelfGrain", size = 256 })
 	end
 	if displace then
@@ -462,7 +501,6 @@ function Mesh.preloadScenery()
 			or name:match("^turret")
 			or name:match("^cliff")
 			or name:match("^gate")
-			or name:match("^vista")
 		then
 			table.insert(queue, name)
 		end

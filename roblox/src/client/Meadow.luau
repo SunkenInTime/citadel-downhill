@@ -5,6 +5,7 @@ local Undergrowth = require(script.Parent.Undergrowth)
 local Furrow = require(script.Parent.Furrow)
 local Light = require(script.Parent.MeadowLight)
 local meadowLook = require(game.ReplicatedStorage.Engine.config.look).MEADOW
+local wallThickness = require(game.ReplicatedStorage.Engine.world.types).WALL_THICK
 local lensClear, lensFull = unpack(meadowLook.flowerLensClear)
 local edgeDensity, coreDensity = unpack(meadowLook.heartDensity)
 local Exposure = require(script.Parent.Exposure)
@@ -269,6 +270,15 @@ local function place(self, kind, x, z)
 		local drop = (1 - amount) * 0.56 + (0.78 - tall) * 0.16
 		local scatter = math.noise(px * 0.45, pz * 0.45, 0.187)
 		if isFar then
+			-- paintMap cuts a gap in the grass for the rampart, but the
+			-- continuous canopy can still stretch up the 12 m step to its
+			-- walkway. Bury the roots inside that gap at the wall's foot.
+			if amount < 0.12 then
+				local across = px - self.course:wallX(pz)
+				if across > 0.5 and across < wallThickness + 0.5 and self.course:wallAt(pz) then
+					h = math.min(h, self.course:wallBase(pz))
+				end
+			end
 			-- A distant mesh spans several arch shadows. The illuminated
 			-- seed heads give way to the baked shade under each arch,
 			-- even when the centre of the same tile is in full sun.

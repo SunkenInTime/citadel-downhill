@@ -66,7 +66,7 @@ function Horizon.new(parent, yard)
 	local size = Vector3.one * cfg.scale
 	Mesh.place("city", self.city, where, size)
 	-- The gold meridian has the same origin and depth as the main arch.
-	local rose = Mesh.place("meridian", self.city, where, size, Color3.fromHex("B39085"))[1]
+	local rose = Mesh.place("meridian", self.city, where, size, Color3.fromHex("B5A3A9"))[1]
 	rose.Material = Enum.Material.Neon
 	self.city.Parent = parent
 	self.origin = self.cityOrigin

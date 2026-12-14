@@ -27,15 +27,26 @@ async function resize(bytes, size) {
   return sharp(bytes).resize(size, size).removeAlpha().raw().toBuffer();
 }
 
-async function detail(id, p, style, size) {
+async function detail(id, p, style, size, wall) {
   const file = id + 'Detail';
   const rgb = await resize(p.pigment, size);
   const texels = Buffer.alloc(size * size * 4);
   for (let i = 0; i < size * size; i++) {
-    // Alpha is the strength of a dark glaze over the base pigment.
+    // Alpha is the strength of the glaze over the base pigment.
     // An opaque colour map would replace the vertex shading entirely.
     const y = (rgb[3*i] * 0.2126 + rgb[3*i+1] * 0.7152 + rgb[3*i+2] * 0.0722) / 255;
-    texels[4*i+3] = clampByte(255 * (1 - y ** 2.2) * style.grain);
+    // StoneMaterial leans up and down its blue ramp with the relief
+    // normal and the luminance of the block. Carry that contrast in
+    // the same overlay without raising the skylight in mortar joints.
+    const shadow = wall && style === stone ? 0.58 + (0.69 - y)*3.25 : 1 - y ** 2.2;
+    const opacity = clampByte(255 * shadow * style.grain);
+    texels[4*i+3] = opacity;
+    if (wall) {
+      // Leave the glaze tintable. Counter its opacity in linear light so
+      // a dark vein retains its texture as the sky reflection brightens.
+      const sky = clampByte(255 * (62 / Math.max(1, opacity)) ** (1 / 2.2));
+      texels[4*i] = texels[4*i+1] = texels[4*i+2] = sky;
+    }
   }
   pack(file, texels);
   return { id: file, size };
@@ -113,10 +124,33 @@ export function surfaces() {
       // Keep the basalt's UV bake as the base colour. Its green channel is
       // a mineral mask in the GLB and can't be used as limestone grain.
       surface.normal = await normal(id, p, style.bump, bike ? 256 : 768);
-      if (p.pigment && !cliff) surface.overlay = await detail(id, p, style, bike ? 256 : 512);
+      if (p.pigment && !cliff) {
+        surface.overlay = await detail(id, p, style, bike ? 256 : 512, block);
+        if (block) surface.skyFill = true;
+      }
     }
     known.set(sig, surface);
     return surface;
+  };
+}
+
+// StoneMaterial uses the luminance of an albedo sample relative to the
+// final mip. The source colours themselves come from config/look.
+export async function grainMap(pigment, amount, min, max, width) {
+  const image = sharp(pigment).removeAlpha();
+  if (width) image.resize(width, width);
+  const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
+  const linear = Array.from({ length: 256 }, (_, i) =>
+    i < 11 ? i / 3294.6 : ((i / 255 + 0.055) / 1.055) ** 2.4);
+  const light = Float32Array.from({ length: info.width * info.height }, (_, i) =>
+    0.2126 * linear[data[i * 3]] + 0.7152 * linear[data[i * 3 + 1]] + 0.0722 * linear[data[i * 3 + 2]]);
+  const mean = Math.max(0.02, light.reduce((sum, value) => sum + value, 0) / light.length);
+  for (let i = 0; i < light.length; i++)
+    light[i] = Math.max(min, Math.min(max, 1 + (light[i] / mean - 1) * amount));
+  return (u, v) => {
+    const x = Math.floor((u - Math.floor(u)) * info.width);
+    const y = Math.floor((v - Math.floor(v)) * info.height);
+    return light[x + y * info.width];
   };
 }
 

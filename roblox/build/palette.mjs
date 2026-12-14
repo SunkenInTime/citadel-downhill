@@ -10,9 +10,15 @@ const smooth = (lo, hi, x) => {
 };
 const linear = c => (c < 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255;
 
-export function shader(asset, look, sun, unoccluded) {
+export function shader(asset, look, sun, unoccluded, grainAt) {
   const { RIDER: r, CITADEL: c } = look;
+  const turret = asset.startsWith('turret');
   const paints = new Map();
+  // Rotate the valley key into the same frame as the sun.
+  const [dx,,dz] = look.SUN_DIR;
+  const yaw = Math.atan2(dx,dz)-Math.atan2(sun[0],sun[2]);
+  const [kx,ky,kz] = look.SKY_KEY, ct = Math.cos(yaw), st = Math.sin(yaw);
+  const skyKey = [kx*ct-kz*st, ky, kz*ct+kx*st];
   const paint = hex => {
     if (!paints.has(hex)) paints.set(hex, rgb(hex).map(v => v < 10.314 ? v / (12.92*255) : ((v/255+0.055)/1.055)**2.4));
     return paints.get(hex);
@@ -115,35 +121,64 @@ export function shader(asset, look, sun, unoccluded) {
     if (asset.startsWith('gate') || asset === 'aqueduct' || asset === 'ramp') {
       // makeCitadelKit uses the UV swatch and a separate AO window. The
       // creases on these small pieces bake much darker than the citadel.
-      const K = look.CITADEL_KIT, S = look.SHADOW, key = look.SKY_KEY;
+      const K = look.CITADEL_KIT, S = look.SHADOW, key = skyKey;
       const u = p.uv?.[i * 2] ?? 0;
       const tilt = Math.min(Math.sqrt(clamp(1-light*light)) / Math.max(light, 0.22), 3.2);
       const along = tilt * S.penumbra * 0.85, normal = S.normalBias * 1.5;
       const sample = [x + nx*normal + sun[0]*along, y + ny*normal + sun[1]*along, z + nz*normal + sun[2]*along];
       const vis = light > 0.05 && unoccluded ? unoccluded(sample, 0, S.penumbra) : 0;
+      const grain = grainAt ? grainAt(u, p.uv[i*2+1]) : 1;
+      const exposure = p.open ?? 1;
       const a = smooth(0.33, 0.47, light) * vis, b = Math.max(0, smooth(0.05, 0.19, light) * vis - a);
       const open = smooth(...K.ao, ao);
-      if (u >= K.goldU) return tint(mix(paint(K.goldShade), paint(K.gold), vis),
-        (0.55 + 0.45*open) * (0.94 + 0.5*clamp(ny))).map(linear);
+      if (u >= K.goldU) {
+        const direct = clamp((light+0.2)/1.2)**1.15 * smooth(-0.2,0.1,light) * vis;
+        const glint = Math.exp(-ny*ny*K.goldBand);
+        const body = mix(paint(K.goldShade),paint(K.gold),direct);
+        const reflected = mix(paint(K.goldGround),paint(K.goldGlow),smooth(-0.4,0.16,ny));
+        return body.map((v,j)=>linear((0.45+0.55*open) * (v*K.goldBody +
+          paint(K.goldF0)[j]*(reflected[j]*0.35 + 0.29*glint)*K.goldEnv)));
+      }
       const dome = u >= K.domeU[0] && u <= K.domeU[1];
       const half = paint(dome ? c.domeHalf : c.limestoneHalf);
       const full = tint(paint(dome ? c.domeLit : c.limestoneLit), dome ? c.domeLitGain : c.limestoneLitGain);
       const cream = mix(full, half, (1-open) * K.creaseLit);
       const valley = (nx*key[0] + ny*key[1] + nz*key[2]) * 0.5 + 0.5;
       let fill = mix(paint(K.shadeDeep), paint(K.shade), valley*valley*0.68 + sky*0.32);
+      fill = mix(fill, skyShade, K.skyMix);
       fill = mix(fill, paint(c.shadowUp), clamp(ny) * c.shadowUpMix);
       fill = mix(fill, mix(paint(K.cavity), paint(K.recess), smooth(0, 0.45, open)), (1-open)*c.aoDeepen);
       fill = mix(fill, half, K.bounce * open * (1 - Math.abs(ny)*0.6));
       fill = mix(fill, paint(K.meadowBounce), smooth(0.25, 0.9, -ny) * open * K.meadowMix);
       const foot = asset === 'aqueduct' ? 1 : 1 - K.contact * Math.exp(-Math.max(0, y)/K.contactH);
-      // Reserve the direct specular highlight for the live sun. On the
-      // shaded faces restore the skylight lost to the native diffuse pass.
-      return fill.map((v, j) => linear(foot * (cream[j]*a*0.86 + half[j]*(0.74 + 0.38*open)*b
-        + v*(1-a-b)*[1.12, 1.23, 1.26][j])));
+      // The web shader outputs radiance. Studio will light the diffuse
+      // colour once more. Invert the measured ambient and sun response of
+      // matte stone, including the web display's soft highlight shoulder.
+      // Keep the source normals for the view-dependent specular lobe.
+      const direct = clamp(light);
+      const occluded = (1-exposure);
+      const shade = 1-occluded*0.52;
+      return fill.map((v,j) => {
+        const lit = cream[j]*a + half[j]*(0.65+0.35*open)*b;
+        // Keep a slight turn of value on the sunlit columns and give
+        // the weathered joints room to show below the highlight knee.
+        const form = (0.86 + 0.14*direct)*(1-0.42*occluded);
+        const energy = foot*(lit*grain*form + v*(1-a-b)*shade*(grain+1)*0.5);
+        const value = linear(energy)/255;
+        const display = value>0.9 ? 0.9 + 0.1*Math.tanh((value-0.9)*10) : value;
+        const gain = Math.sqrt([0.55,0.60,0.72][j] + direct*0.8);
+        // The pale facets are nearly at display white on the web. Only
+        // the indirect band needs compensation for the warm ambient.
+        const indirect = [0.93, 0.965, 1.055][j];
+        return 255*display/gain*(1 + (indirect-1)*(1-a-b));
+      });
     }
     if (asset === 'meridian') return mix(paint(look.REGALIA.amber), tint(paint(look.REGALIA.gold), 2.2),
       smooth(-0.45, 0.58, light)).map(linear);
     if (asset === 'city') {
+      const grain = p.grain ?? 1;
+      const bump = p.bump;
+      const incident = bump ? bump[0]*sun[0] + bump[1]*sun[1] + bump[2]*sun[2] : light;
       const dome = m === 'Citadel_DomeCream', recess = m === 'Citadel_DarkRecess';
       const spire = Math.abs(x - c.spire.x) < c.spire.half &&
         Math.abs(z - c.spire.z) < c.spire.half && y > c.spire.from;
@@ -155,7 +190,7 @@ export function shader(asset, look, sun, unoccluded) {
         dome ? c.domeLitGain : c.limestoneLitGain);
       const top = tint(mix(cream, half, crease * c.creaseLit), 1 - (1 - ao) * c.litAoStrength);
       const mid = tint(half, (1 + ao) * 0.5);
-      let shadow = mix(paint(c.shadowCore), paint(c.shadowUp), clamp(ny) * c.shadowUpMix);
+      let shadow = mix(paint(c.shadowCore), paint(c.shadowUp), clamp(bump ? bump[1] : ny) * c.shadowUpMix);
       shadow = mix(shadow, paint(c.recess), (1 - ao) * c.aoDeepen);
       if (dome) shadow = mix(shadow, [1, 1, 1], 0.08);
       shadow = tint(shadow, 1 - crease * c.creaseShade);
@@ -177,44 +212,62 @@ export function shader(asset, look, sun, unoccluded) {
       const penumbra = Math.max(unoccluded.texel * 1.25, look.SHADOW.citadelPenumbra / look.CITADEL_PLACEMENT.scale);
       const slope = Math.min(Math.sqrt(clamp(1-light*light))/Math.max(light,0.22),3.2) * penumbra * 0.85;
       const sample = [x+nx*normal+sun[0]*slope,y+ny*normal+sun[1]*slope,z+nz*normal+sun[2]*slope];
-      const vis = spire ? 1 : light>0.05 ? unoccluded(sample,0,penumbra) : 0;
-      const lit = mix(mix(shadow,mid,smooth(0.05,0.19,light)),top,smooth(0.33,0.47,light));
-      return mix(shadow,lit,vis).map(linear);
+      const vis = spire ? 1 : incident > 0.05 ? unoccluded(sample,0,penumbra) : 0;
+      const sunlit = smooth(0.33, 0.47, incident) * vis;
+      const angled = smooth(0.05, 0.19, incident) * vis - sunlit;
+      return shadow.map((value, channel) => linear(
+        (sunlit * top[channel] + angled * mid[channel]) * grain +
+          value * (1 - sunlit - angled) * 0.5 * (1 + grain),
+      ));
     }
     if (p.blocks) {
-      // FortressStone, at the scale of individual dressed blocks. The extra
-      // bay upstream shadows the wall's end and the foot of each drum.
+      // Evaluate the terminator on the actual blocks, including the
+      // sides of the merlons and the machicolations.
       const trim = m === 'Fortress_TrimLight';
       const bid = p.blocks[i];
       const g = a[4*i+1], face = smooth(0.3,0.7,g);
-      const valley = 0.5+0.5*(nx*look.SKY_KEY[0]+ny*look.SKY_KEY[1]+nz*look.SKY_KEY[2]);
+      // Cylindrical towers turn independently at each joint. Keep the
+      // diffuse sky term rotationally invariant on their drums. Studio
+      // lights the exposed ridges with the placed, rotated normal map.
+      const valley = turret ? 0.65+0.35*ny : 0.5+0.5*(nx*skyKey[0]+ny*skyKey[1]+nz*skyKey[2]);
       const elevation = valley*valley*0.68+sky*0.32;
       const open = smooth(Sh.aoBlack,Sh.aoOpen,ao);
       const exposure = (elevation-Sh.skyAt[0])/(Sh.skyAt[1]-Sh.skyAt[0])
         +(bid-0.5)*Sh.block+(clamp(y/G.walkwayH)-0.5)*Sh.height+(trim?Sh.trim:0);
-      let shade = stoneAt(clamp(exposure)*1.08);
+      let shade = stoneAt(clamp(exposure*1.07)*1.09);
       const crevice = mix(paint(Sh.crevice[0]),paint(Sh.crevice[1]),elevation*1.2);
       // Corners of a bevel are darker than the middle of its original
-      // face. Keep some of that face colour when the fan is simplified.
-      shade = mix(crevice,tint(shade,0.45+0.55*open),face*(0.31+0.69*smooth(0,0.35,open)));
+      // face. Keep some of that face colour between the mortar joints.
+      shade = mix(crevice,tint(shade,0.45+0.55*open),face*smooth(0,0.35,open));
       shade = tint(shade,1-(1-Sh.underside)*smooth(0.12,0.55,-ny));
       const contact = Math.exp(-Math.max(0,y)/Sh.contactH);
       shade = mix(shade,paint(Sh.contact),contact*contact*Sh.contactMix);
       // A freestanding cairn or parapet has no rampart behind it.
       // The wide-map normal offset would jump across its mortar gaps.
       const small = asset === 'parapet' || asset === 'cairn';
-      const shoulder = small ? 1 : smooth(G.walkwayH-0.6,G.walkwayH+0.4,y);
       const bias = small ? 0.003 : 0.09;
       const sample = [x+bias*nx,y+bias*ny,z+bias*nz];
-      const vis = light > -0.2 ? unoccluded(sample,0,small ? 0.006 : look.SHADOW.penumbra) : 0;
-      const direct = shoulder*vis*smooth(...S.roll,(light+S.wrap)/(1+S.wrap));
+      // The lit crown stays above the adjacent wall for every rotation.
+      // Don't bake a fixed sunny side onto a drum in the wall's shadow.
+      const kind = turret ? (asset === 'turretS' ? 'turretS' : 'turretL') : 'wall';
+      const sill = turret ? S.farWallShadowH[kind] : G.walkwayH;
+      const exposed = small ? 1 : smooth(sill-1.2,sill+0.4,y);
+      const traced = turret
+        ? smooth(0.07,0.81,ny) * smooth(0.1,0.54,ao)
+        : light > -0.2 ? unoccluded(sample,0,small ? 0.006 : look.SHADOW.penumbra)
+          * smooth(...S.roll,(light+S.wrap)/(1+S.wrap)) : 0;
+      // A cut cap reflects sky all around the parapet. The face and
+      // bevel remain directional, even when the tower changes yaw.
+      const cap = look.FORTRESS.cap[kind];
+      const crown = trim ? smooth(cap - 0.09, cap + 0.48, y)*face : 0;
+      const edge = turret ? smooth(0.13,0.52,ao) : smooth(0.03,0.32,light);
+      const direct = Math.max(traced*exposed, crown*edge*look.FORTRESS.capLight);
       const warm = trim ? paint(L.trim) : mix(paint(L.stone[0]),paint(L.stone[1]),bid);
-      const lit = tint(mix(paint(L.mortar),warm,face),0.34+0.66*smooth(0.04,0.29,ao));
-      const air = mix(paint(0x9baaea),paint(0xbec6fd),sky);
+      const lit = tint(mix(paint(L.mortar),warm,face),0.34+0.66*Math.max(crown*edge, smooth(0.04,0.29,ao)));
       // The ramp and blue air are radiance in the web shader. Compensate
       // only the indirect band for the lighting pass on our masonry.
-      const bounce = trim ? [1.62, 2.03, 2.23] : [1.24, 1.57, 1.72];
-      const pigment = mix(mix(shade.map((v,j) => v*bounce[j]), lit, direct),air,0.026*(1-direct));
+      const bounce = trim ? [1.46, 1.81, 1.85] : [1.93, 1.95, 2.27];
+      const pigment = mix(shade.map((v,j) => v*bounce[j]), lit, direct);
       return (small ? tint(pigment,(0.92+0.08*bid)*(1-0.36*Math.exp(-y/0.13))) : pigment).map(linear);
     }
     const lit = light > 0.03 && (!unoccluded || unoccluded(p.position, k));

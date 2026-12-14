@@ -2,6 +2,8 @@ import { Vector3 } from 'three';
 import { ConvexHull } from 'three/addons/math/ConvexHull.js';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
+await MeshoptSimplifier.ready;
+
 // The live sun mask needs only the outside of each articulated piece.
 // Use the GLB's skin weights, including the shared vertices around the
 // elbows and knees. Weld seams and individual hairs before finding hulls.

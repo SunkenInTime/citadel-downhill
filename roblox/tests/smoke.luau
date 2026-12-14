@@ -628,20 +628,69 @@ local function trial()
 	local styles={}
 	for _,chunks in manifest.meshes do
 		for _,chunk in chunks do
-			if chunk.finish then styles[chunk.id]=chunk.finish.id end
+			if chunk.finish then styles[chunk.id]=chunk.finish end
 		end
 	end
-	local finishes=0
+	local finishes,litStone=0,0
 	for _,part in scene.root:GetDescendants() do
 		local style=styles[part.Name]
 		if style and part:IsA("MeshPart") then
 			local skin=part:FindFirstChildOfClass("SurfaceAppearance")
-			assert(skin and skin.Name==style,"Lost surface maps on "..part.Name)
+			if style.lightmap then
+				-- SurfaceAppearance masks the diffuse atlas on these parts.
+				assert(not skin and part.Material==Enum.Material.Limestone
+					and part.TextureContent.SourceType~=Enum.ContentSourceType.None,"Lost sun map on "..part.Name)
+				litStone+=1
+			else
+				assert(skin and skin.Name==style.id,"Lost surface maps on "..part.Name)
+			end
 			finishes+=1
 		end
 	end
 	assert(finishes>#scene.rider.parts,"No stone materials on the title screen")
+	assert(litStone>0,"No shaded arches in the valley")
 	report.surfaces=finishes
+	local function checkArches()
+		local structures=scene.structures
+		local distant=false
+		local near
+		for p,model in structures.visible do
+			if p.asset~="gate" then continue end
+			local veil=assert(model:FindFirstChild("Valley light"),"Missing atmospheric light at "..p.z)
+			assert(veil.DepthMode==Enum.HighlightDepthMode.Occluded and veil.OutlineTransparency==1,
+				"Distant arches must not show through hills or draw an outline")
+			local cloth=assert(model:FindFirstChild("Standards"),"Missing standards at "..p.z)
+			assert(cloth.TextureContent.SourceType~=Enum.ContentSourceType.None,"Undyed gate cloth")
+			if p.z < -365 then
+				local arch
+				for _,part in model:GetChildren() do
+					local style=styles[part.Name]
+					if style and style.lightmap then arch=part end
+				end
+				assert(arch and arch.TextureContent.SourceType~=Enum.ContentSourceType.None,
+					"Missing stone on the next arch")
+				distant=true
+			else
+				near=cloth
+				local verge=assert(require(script.Mesh).sunlight.verges[tostring(math.round(p.z))])
+				local part=assert(model:FindFirstChild(verge.."1"),"Missing grass at the first arch")
+				assert(part.DoubleSided and not part.CanCollide,"Incorrect grass on the riding line")
+			end
+		end
+		assert(near and distant,"Cannot see the next arch from the start")
+		local regalia=structures.regalia
+		local item=assert(regalia.flags[near])
+		local eye=near.Position/require(script.Units).studs
+		local mesh=item.mesh
+		assert(#mesh:GetVertices()==2*13*31,"Incomplete cloth on the first arch")
+		local function ends(t)
+			regalia:update(t,eye)
+			return mesh:GetPosition(item.vertices[7]),mesh:GetPosition(item.vertices[397])
+		end
+		local top,hem=ends(3.25)
+		local fixed,wave=ends(3.7)
+		assert(top==fixed and (hem-wave).Magnitude>0.001,"Expected a pinned seam and a free hem")
+	end
 	local gui=app.hud.gui
 	local origin=game:GetService("GuiService"):GetGuiInset()
 	assert((gui.AbsoluteSize-workspace.CurrentCamera.ViewportSize).Magnitude<2
@@ -728,6 +777,7 @@ local function trial()
 		app:start(mode)
 		checkMode()
 		assert(scene.lens.Enabled and not scene.blocks)
+		if mode=="timeAttack" then checkArches() end
 		if mode=="flowScore" then
 			controls:analog("rt",Vector3.new(0,0,1))
 			controls.source="key"

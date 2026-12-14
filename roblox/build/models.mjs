@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { output } from './compile.mjs';
 import { pack, web } from './data.mjs';
-import { readGLB, reduce, shadowMap } from './glb.mjs';
+import { readGLB, shadowMap } from './glb.mjs';
 import { shader } from './palette.mjs';
 import { rockTexture, massif } from './rock.mjs';
 import { scenery } from './scenery.mjs';
-import { surfaces, kitSurface, paving } from './surfaces.mjs';
-import { limestone } from './limestone.mjs';
+import { masonry } from './lightmap.mjs';
+import { surfaces, paving } from './surfaces.mjs';
+import { limestone, stoneRelief } from './limestone.mjs';
 import { riderCaster } from './caster.mjs';
 import { sunlight } from './sunlight.mjs';
 
@@ -38,7 +39,8 @@ function split(faces, emit, limit = 2000) {
   const k = size.indexOf(Math.max(...size));
   const average = face => face[0][k] + face[1][k] + face[2][k];
   faces.sort((a, b) => average(a) - average(b));
-  const mid = Math.floor(faces.length / 2);
+  const chunks = Math.ceil(faces.length / 19000);
+  const mid = Math.floor(faces.length * (chunks > 2 ? Math.floor(chunks / 2) / chunks : 0.5));
   split(faces.slice(0, mid), emit, limit);
   split(faces.slice(mid), emit, limit);
 }
@@ -47,11 +49,12 @@ function encode(id, faces, box, size, rigged, texture, finish) {
   const ids = new Map(), vertices = [], indices = [];
   for (const face of faces) for (const vertex of face) {
     if (!ids.has(vertex)) {
+      if (!vertex.every(Number.isFinite)) throw Error('Invalid vertex on ' + id);
       ids.set(vertex, vertices.length); vertices.push(vertex);
     }
     indices.push(ids.get(vertex));
   }
-  const stride = 9 + (rigged ? 8 : 0) + (texture || finish?.normal ? 4 : 0) + (finish ? 3 : 0);
+  const stride = 9 + (rigged ? 8 : 0) + (texture || finish?.normal || finish?.lightmap ? 4 : 0) + (finish ? 3 : 0);
   const joints = new Set();
   const bytes = Buffer.alloc(vertices.length * stride + indices.length * 2);
   let offset = 0;
@@ -62,7 +65,7 @@ function encode(id, faces, box, size, rigged, texture, finish) {
     }
     for (let i = 3; i < 6; i++) bytes[offset++] = byte(v[i]);
     let j = 6;
-    if (texture || finish?.normal) {
+    if (texture || finish?.normal || finish?.lightmap) {
       for (const value of [v[j++], v[j++]]) {
         if (rigged) bytes.writeInt16LE(Math.round(value * 1024), offset);
         else bytes.writeUInt16LE(Math.round(Math.min(1, Math.max(0, value)) * 65535), offset);
@@ -100,33 +103,35 @@ function strand(p, i, v, bones, look) {
   v.push(bones.indexOf('Head')+1, bones.indexOf('Lock'+lock)+1, 0, 0, 255-tip, tip, 0, 0);
 }
 
-function createAsset(name, primitives, ratio, look, bones, texture, outputName=name) {
+function createAsset(name, primitives, look, bones, texture, masonryKit) {
   const yaw = name === 'city' || name === 'meridian' ? look.CITADEL_PLACEMENT.rotY :
-    name === 'gateSun' ? 0.46 : name === 'gateShade' ? -0.42 : name === 'gateBright' ? 0.11 : 0;
+    name === 'gateSun' ? 0.5313 : name === 'gateShade' ? -0.43 : name === 'gateBright' ? 0.11 : 0;
   const [x, y, z] = look.SUN_DIR, s = Math.sin(yaw), c = Math.cos(yaw);
   const sun = [x * c - z * s, y, z * c + x * s];
   const city = name === 'city';
-  const shade = shader(name, look, sun, city || /^(gate|wall|parapet|cairn)/.test(name) || ['aqueduct', 'ramp', 'turretL', 'turretLB', 'turretS'].includes(name)
-    ? shadowMap(primitives, sun, city ? look.SHADOW.citadelSize : 768,
-      city ? { pad: 4/look.CITADEL_PLACEMENT.scale, taps: look.SHADOW.taps } : null) : null);
+  const shade = shader(name, look, sun, city || /^(gate|wall|parapet|cairn)/.test(name) || ['aqueduct', 'ramp'].includes(name)
+    ? shadowMap(primitives, sun, city ? look.SHADOW.citadelSize : masonryKit ? 1536 : 768,
+      city ? { pad: 4/look.CITADEL_PLACEMENT.scale, taps: look.SHADOW.taps } : null) : null, masonryKit?.grain);
   const faces = [], groups = new Map();
-  const kit = !outputName.startsWith('vista_') && /^(gate|aqueduct|ramp)/.test(name);
-  for (const p of primitives) {
-    if (city && p.material === 'Citadel_Limestone') {
+  if (masonryKit) masonryKit.build(name, shade, groups);
+  else for (const p of primitives) {
+    if (city && p.maps) {
       limestone(p, shade, sun, faces);
       continue;
     }
-    const finish = outputName === name ? p.finish : null;
-    // Keep UV islands and rig vertices intact at riding distance. The
-    // distant silhouettes have their own geometry budget and no maps.
-    const indices = reduce(p, finish?.normal ? 1 : ratio);
+    const { finish, indices } = p;
+    let batch = faces;
+    if (finish) {
+      if (!groups.has(finish.id)) groups.set(finish.id, { surface: finish, faces: [] });
+      batch = groups.get(finish.id).faces;
+    }
     const vertices = new Map();
     function vertex(i) {
       if (vertices.has(i)) return vertices.get(i);
       const rgb = texture ? [255, 255, 255] : p.colorAt ? p.colorAt(i) : shade(p, i);
       const v = [p.position[i * 3], p.position[i * 3 + 1], p.position[i * 3 + 2], ...rgb];
-      if (texture || finish?.normal) v.push(p.uv[i * 2], p.uv[i * 2 + 1]);
-      if (finish || kit) v.push(p.normals[i * 3], p.normals[i * 3 + 1], p.normals[i * 3 + 2]);
+      if (texture || finish?.normal || finish?.lightmap) v.push(p.uv[i * 2], p.uv[i * 2 + 1]);
+      if (finish) v.push(p.normals[i * 3], p.normals[i * 3 + 1], p.normals[i * 3 + 2]);
       if (p.binding) {
         v.push(p.binding.get(i), 0, 0, 0, 255, 0, 0, 0);
       } else if (bones && p.material === 'Rider_Hair' && p.tangent) {
@@ -148,17 +153,10 @@ function createAsset(name, primitives, ratio, look, bones, texture, outputName=n
         if (!joints[0]) throw Error('Missing bone on ' + p.node);
         v.push(...joints, ...weights);
       }
-      if (v.some(n => !Number.isFinite(n))) throw Error('Invalid color or position on ' + p.material);
       vertices.set(i, v);
       return v;
     }
     for (let i = 0; i < indices.length; i += 3) {
-      const surface = kit ? kitSurface(p, indices[i], look.CITADEL_KIT) : finish;
-      let batch = faces;
-      if (surface) {
-        if (!groups.has(surface.id)) groups.set(surface.id, { surface, faces: [] });
-        batch = groups.get(surface.id).faces;
-      }
       batch.push([vertex(indices[i]), vertex(indices[i + 1]), vertex(indices[i + 2])]);
     }
   }
@@ -170,11 +168,18 @@ function createAsset(name, primitives, ratio, look, bones, texture, outputName=n
   }
   for (const { surface, texture: map = texture, faces: group } of groups.values()) {
     split(group, (batch, box, size) => {
-      const id = outputName + (city ? 'Fine' : name.startsWith('alpine') ? '_' : '') + (chunks.length + 1);
+      const id = name + (city ? 'Fine' : name.startsWith('alpine') ? '_' : '') + (chunks.length + 1);
       chunks.push(encode(id, batch, box, size, !!bones, map, surface));
     }, name.startsWith('alpine') ? 320 : 2000);
   }
-  console.log(outputName, chunks.reduce((sum, c) => sum + c.triangles, 0), 'triangles,', chunks.length, 'chunks');
+  const count = chunks.reduce((sum, c) => sum + c.triangles, 0);
+  // A material boundary can split a chunk, but it must not drop a
+  // carving. Only the city adds triangles along its shadow boundaries.
+  const source = primitives.reduce((sum, p) => sum + p.indices.length / 3, 0);
+  if (city ? count < source : count !== source) {
+    throw Error(`${name} has ${count} output triangles for ${source} source triangles`);
+  }
+  console.log(name, count, 'triangles,', chunks.length, 'chunks');
   return chunks;
 }
 
@@ -335,12 +340,12 @@ function ships(manifest, [p], look) {
   }];
   const meshes = manifest.meshes;
   manifest.pennants = pins;
-  meshes.shipHull = createAsset('shipHull', geometry(hull, pigments[0]), 1, look);
+  meshes.shipHull = createAsset('shipHull', geometry(hull, pigments[0]), look);
   for (const [i, dye] of pigments.entries()) {
     const id = 'ship' + (i || '');
-    meshes[id] = createAsset(id, geometry(silk, dye), 1, look);
+    meshes[id] = createAsset(id, geometry(silk, dye), look);
     const flag = id + 'Flag';
-    meshes[flag] = createAsset(flag, geometry(tails, dye, { binding }), 1, look, pins);
+    meshes[flag] = createAsset(flag, geometry(tails, dye, { binding }), look, pins);
     const all = [...meshes.shipHull, ...meshes[id], ...meshes[flag]];
     if (all.reduce((sum, chunk) => sum + 3 * chunk.triangles, 0) !== p.indices.length) {
       throw Error('Missing skyship geometry for ' + id);
@@ -359,10 +364,11 @@ export async function models() {
   const stone = {};
   const blocks = await scenery(look, (name, geometry) => {
     if (geometry.blocks) road.set(name, geometry);
-    else manifest.meshes[name] = createAsset(name,[geometry],1,look);
+    else manifest.meshes[name] = createAsset(name,[geometry], look);
   });
   for (const [name, file] of Object.entries(sources)) {
     const { primitives, nodes } = await readGLB(file);
+    if (name === 'city') await stoneRelief(primitives, look);
     if (/^(wall|turret)/.test(name)) {
       blocks(name,primitives);
     }
@@ -378,7 +384,7 @@ export async function models() {
       for (const [id, p] of road) {
         stone[id] = [p];
         p.finish = limestone;
-        manifest.meshes[id] = createAsset(id, [p], 1, look);
+        manifest.meshes[id] = createAsset(id, [p], look);
       }
     }
     if (/^(gate|aqueduct|ramp|wall|turret)/.test(name))
@@ -393,11 +399,11 @@ export async function models() {
       manifest.collar = collar(primitives, nodes, look.cloth.cols);
       manifest.backs = ['Torso', 'Pelvis'].map(bone => backField(bone, primitives));
     }
-    if (name === 'gate') {
-      // The first two gates turn in opposite directions on the same slope.
-      // Keep their broad sunlit face and their blue returns as separate bakes.
-      for (const id of ['gate', 'gateSun', 'gateShade', 'gateBright'])
-        manifest.meshes[id] = createAsset(id, primitives, 1, look);
+    if (['gate','aqueduct','ramp'].includes(name)) {
+      const kit = await masonry(primitives, look);
+      const orientations = name === 'gate' ? ['gate', 'gateSun', 'gateShade', 'gateBright'] : [name];
+      for (const id of orientations)
+        manifest.meshes[id] = createAsset(id, primitives, look, null, null, kit);
     } else if (name === 'ship') {
       ships(manifest, primitives, look);
     } else if (name === 'alpine') {
@@ -405,36 +411,27 @@ export async function models() {
         const id = i ? name+i : name;
         const mountain = massif(primitives[0],look.ALPINE,i);
         const surface = await rockTexture(id,primitives[0],look,i,mountain);
-        manifest.meshes[id] = createAsset(id, [mountain],
-          1, look, null, surface);
+        manifest.meshes[id] = createAsset(id, [mountain], look, null, surface);
       }
     } else if (name.startsWith('cliff') && primitives.length===1 && primitives[0].tangent) {
       const surface = await rockTexture(name, primitives[0],look);
       // The fracture maps contain thousands of tiny UV islands. Simplifying
       // across those seams stretches the dark gutter across an entire face.
-      manifest.meshes[name] = createAsset(name, primitives, 1, look, null, surface);
-      const vista='vista_'+name;
-      manifest.meshes[vista]=createAsset(name,primitives,0.09,look,null,null,vista);
+      manifest.meshes[name] = createAsset(name, primitives, look, null, surface);
     } else if (name === 'pines') {
       for (const [i, p] of primitives.entries())
-        manifest.meshes['pine' + (i + 1)] = createAsset('pine' + (i + 1), [p], 1, look);
+        manifest.meshes['pine' + (i + 1)] = createAsset('pine' + (i + 1), [p], look);
     } else {
       // The mantle is only a source for the grass bank in Fortress.ts.
       const pieces = /^(wall|turret)/.test(name) ? primitives.filter(p => p.material !== 'Fortress_Moss') : primitives;
-      manifest.meshes[name] = createAsset(name, pieces, 1, look, name === 'rider' ? manifest.bones : null);
-    }
-    // The skyline keeps the original silhouettes beyond the detailed
-    // flags and ivy. Unrigged meshes stay inexpensive to move in batches.
-    if (/^(wall|turret|aqueduct|gate)/.test(name)) {
-      const id = 'vista_'+name;
-      const kit = primitives.filter(p=>p.material!=='Fortress_Moss');
-      const ratio = name==='gate' ? 0.23 : name==='aqueduct' ? 0.15 : 0.10;
-      manifest.meshes[id]=createAsset(name==='gate' ? 'gateBright' : name,kit,ratio,look,null,null,id);
+      manifest.meshes[name] = createAsset(name, pieces, look, name === 'rider' ? manifest.bones : null);
     }
   }
   await web(load => practiceItems(load, manifest));
   manifest.sunlight = await web(async load =>
-    sunlight((await load('world/course/descent')).buildDescent(), stone, look.SUN_DIR));
+    sunlight((await load('world/course/descent')).buildDescent(), stone, look.SUN_DIR, (key, grass) => {
+      manifest.meshes[key] = createAsset(key, [grass], look);
+    }));
   const ids = Object.values(manifest.meshes).flatMap(group => group.map(chunk => chunk.id));
   if (new Set(ids).size !== ids.length) throw Error("Duplicate mesh data key");
   fs.writeFileSync(path.join(output, 'generated/Manifest.txt'), JSON.stringify(manifest));
