@@ -4,9 +4,11 @@ import { grainMap, kitSurface } from './surfaces.mjs';
 
 // The prop GLBs reuse the same four palette swatches on every piece of
 // the carving. Make a second, non-overlapping unwrap for light. Large
-// surfaces get a texel bake. Tiny details keep the same light evaluated
-// at their vertices, through the white strip of the texture.
+// surfaces get a texel bake. All vertices also carry the same lighting
+// for clients without room for an editable image. Small details always
+// use their vertex colours through the white strip above the charts.
 const size = 1024;
+const firstChartRow = 16;
 const gutter = 3;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -101,7 +103,7 @@ function layout(charts, density) {
   // Place the longest side along each shelf. Leave the strip above the
   // first shelf clear for the vertex-lit details, including in the mips.
   let x = 0,
-    y = 16,
+    y = firstChartRow,
     row = 0;
   for (const c of charts) {
     const scale = density * c.density;
@@ -287,7 +289,7 @@ export async function masonry(primitives, look) {
           const key = brass ? finish.id : id;
           if (!groups.has(key))
             groups.set(key, {
-              surface: brass ? finish : { ...finish, lightmap: { id, size } },
+              surface: brass ? finish : { ...finish, lightmap: { id, size, chartV: firstChartRow / size } },
               faces: [],
             });
           const chart = charts[i / 3];
@@ -301,7 +303,7 @@ export async function masonry(primitives, look) {
               const pos = point(p.position, n),
                 normal = point(p.normals, n);
               const uv = brass ? [] : (chart?.get(n) ?? [0.5, 5 / size]);
-              const rgb = chart ? [255, 255, 255] : shade({ ...p, open: contact(...pos, ...normal) }, n);
+              const rgb = shade({ ...p, open: contact(...pos, ...normal) }, n);
               vertices.set(n, [...pos, ...rgb, ...uv, ...normal]);
             }
             face.push(vertices.get(n));

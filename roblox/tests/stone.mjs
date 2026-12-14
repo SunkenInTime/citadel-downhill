@@ -38,25 +38,26 @@ for (const [key, source] of Object.entries(sources)) {
       assert(chunk.triangles <= 20000 && chunk.vertices <= 60000, chunk.id + ' exceeds the mesh budget');
       const style = chunk.finish;
       if (!style?.lightmap) continue;
-      const { id, size } = style.lightmap;
+      const { id, size, chartV } = style.lightmap;
+      assert(chartV > 0 && chartV < 1, id + ' lost the white strip');
       const rgba = read(id);
       maps.push(rgba);
       assert.equal(rgba.length, size * size * 4);
       const bytes = read(chunk.id);
       assert.equal(bytes.length, vertexBytes * chunk.vertices + 6 * chunk.triangles, chunk.id);
-      let painted = 0;
+      const fallback = new Set();
       for (let i = 0; i < chunk.vertices; i++) {
         const offset = i * vertexBytes;
         const uv = k => Math.floor(bytes.readUInt16LE(offset + k) / 65535 * size);
         const x = uv(9), y = uv(11);
         const texel = rgba.readUInt32LE(4 * (y * size + x));
         assert.equal(texel >>> 24, 255, id + ' has a transparent seam');
-        if (y >= 16) {
+        if (bytes.readUInt16LE(offset + 11) / 65535 >= chartV) {
           assert.notEqual(texel, 0xffffffff, id + ' samples outside a chart');
-          painted++;
-        }
+          fallback.add(bytes.readUIntLE(offset + 6, 3));
+        } else assert.equal(texel, 0xffffffff, id + ' shades an ornament twice');
       }
-      assert(painted > 0, id + ' never reaches the stone');
+      assert(fallback.size > 1, chunk.id + ' lost its vertex lighting on the painted stone');
     }
     console.log(name, total);
   }

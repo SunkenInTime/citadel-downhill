@@ -1,9 +1,17 @@
 -- Run using the Studio CLI's RunScript task on a local copy of the place.
--- The two test-only scripts below are never saved into the exported game.
+-- These test-only scripts are never saved into the exported game.
 local test=game:GetService("StudioTestService")
 local root=game:GetService("StarterPlayer").StarterPlayerScripts.Citadel
-local hook,count=string.gsub(root.Source,"App%.new%(%)%:launch%(%)","local app=App.new();app:launch()")
+local hook,count=string.gsub(root.Source,"App%.new%(%)%:launch%(%)","local app")
 assert(count==1,"Expected the regular client startup")
+-- Give one loader its own empty cache and force the same nil result that
+-- Studio returns when an editable image won't fit. Keep mesh creation real.
+local starved=root.Mesh:Clone()
+starved.Name="StarvedMesh"
+local denied,replaced=starved.Source:gsub("assets:CreateEditableImage%([^%)]+%)","nil")
+assert(replaced==1,"Expected one editable image allocator")
+starved.Source=denied
+starved.Parent=root
 print("CitadelBench begin",version())
 local result=Instance.new("RemoteEvent",game:GetService("ReplicatedStorage"))
 result.Name="BenchResult"
@@ -199,10 +207,50 @@ end
 
 local function trial()
 	local storage=game:GetService("ReplicatedStorage")
+	-- Read back one gate at a time before the terrain workers start.
+	-- The second loader must not compete with the live streaming budget.
+	local manifest=game.HttpService:JSONDecode(storage:WaitForChild("Manifest").Value)
+	-- Read back the frozen gate. A mapped face needs a white multiplier
+	-- with the atlas, but its own sun and shade when allocation fails.
+	local function checkStone(loader,withAtlas)
+		local assets=game:GetService("AssetService")
+		local charts,ornaments=0,0
+		local low,high=1,0
+		local white=Color3.new(1,1,1)
+		for i,item in loader.prepare("gate") do
+			local part=item.part
+			local map=manifest.meshes.gate[i].finish.lightmap
+			if not map then continue end
+			assert((part.TextureContent.SourceType~=Enum.ContentSourceType.None)==withAtlas,"Unexpected gate texture")
+			if not withAtlas then assert(part.Material==Enum.Material.SmoothPlastic,"Coarse grain over the gate") end
+			local mesh=assert(assets:CreateEditableMeshAsync(part.MeshContent,{FixedSize=true}))
+			for _,face in mesh:GetFaces() do
+				local colours,uv=mesh:GetFaceColors(face),mesh:GetFaceUVs(face)
+				for i,id in colours do
+					local colour=mesh:GetColor(id)
+					if mesh:GetUV(uv[i]).Y>=map.chartV then
+						charts+=1
+						if withAtlas then assert(colour==white,"Double-lit gate") end
+						low,high=math.min(low,colour.R),math.max(high,colour.R)
+					elseif colour~=white then
+						ornaments+=1
+					end
+				end
+			end
+			mesh:Destroy()
+		end
+		assert(charts>0 and ornaments>0,"Missing gate charts or ornament colours")
+		if not withAtlas then assert(high-low>0.3,"Unshaded gate after image allocation failed") end
+		return charts
+	end
+	local chartCorners=checkStone(require(script.Mesh),true)
+	assert(checkStone(require(script.StarvedMesh),false)==chartCorners,"Missing gate faces under memory pressure")
+	app=App.new()
+	app:launch()
 	local Ride,Pose=require(storage.Race.Ride),require(storage.Race.Pose)
 	local Field=require(script.Field)
 	local r,controls,scene=app.run,app.controls,app.scene
-	local report={modes={},plots=0,lines=0,fields={}}
+	local report={modes={},plots=0,lines=0,fields={},gateCorners=chartCorners}
 	local function waitFor(name,fn)
 		local deadline=os.clock()+48
 		repeat
@@ -620,7 +668,6 @@ local function trial()
 		exposure.update(0)
 		assert(stem<petals and petals<disc and disc<alpha(15),"Flower disc and petals lost to shutter fade")
 	end
-	local manifest=game.HttpService:JSONDecode(storage.Manifest.Value)
 	for _,asset in {"parapet","cairn"} do
 		local stone=manifest.meshes[asset][1].finish
 		assert(stone and stone.normal and stone.overlay,"Missing relief on "..asset)

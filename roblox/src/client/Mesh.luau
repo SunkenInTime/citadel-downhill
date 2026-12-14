@@ -43,7 +43,7 @@ end
 -- one in the same frame. Share the staging slot and cache the frozen
 -- result. Other builders can keep decoding geometry while this yields.
 local staging = false
-function Mesh.image(id, size)
+local function tryImage(size)
 	-- A mesh conversion can temporarily hold both the working mesh
 	-- and its frozen copy. Let that slot drain before failing a load.
 	for _ = 1, 24 do
@@ -51,17 +51,26 @@ function Mesh.image(id, size)
 		if image then return image end
 		task.wait()
 	end
-	error("Cannot allocate texture " .. id)
+	return nil
+end
+
+function Mesh.image(id, size)
+	local image = tryImage(size)
+	if not image then error("Cannot allocate texture " .. id) end
+	return image
 end
 
 local function upload(id, size)
 	local bytes = Data.read(id)
-	local image = Mesh.image(id, size)
+	local image = tryImage(size)
+	if not image then return nil end
 	image:WritePixelsBuffer(Vector2.zero, size, bytes)
 	return Mesh.freeze(image)
 end
 
-function Mesh.texture(id, size, streaming)
+-- Only an exhausted editable image budget returns nil. Missing data,
+-- invalid pixels and failed content conversions still fail the load.
+local function tryTexture(id, size, streaming)
 	while staging and not maps[id] do
 		task.wait()
 	end
@@ -75,6 +84,12 @@ function Mesh.texture(id, size, streaming)
 		error(content)
 	end
 	if not streaming then maps[id] = content end
+	return content
+end
+
+function Mesh.texture(id, size, streaming)
+	local content = tryTexture(id, size, streaming)
+	if not content then error("Cannot allocate texture " .. id) end
 	return content
 end
 
@@ -247,11 +262,12 @@ end
 
 -- Positions are stored relative to the chunk centre. The original object
 -- origin remains the transform pivot, even when the city spans many chunks.
-local function decode(chunk)
+local function decode(chunk, lights)
 	local rigged = chunk.joints ~= nil
 	local pennant = rigged and chunk.id:match("^ship") ~= nil
 	local finish = chunk.finish
 	local lightmap = finish and finish.lightmap
+	local light = lightmap and lights[lightmap.id]
 	-- SurfaceAppearance masks opaque MeshPart textures. Baked limestone
 	-- uses its original normals and a local colour texture. Bronze and
 	-- the other PBR materials keep their own roughness and metal maps.
@@ -311,6 +327,17 @@ local function decode(chunk)
 		end
 		verts[i] = vertex
 		local rgb = bit32.band(buffer.readu32(bytes, k + 6), 0xffffff)
+		k += 9
+		if mapped then
+			local st = if rigged
+				then Vector2.new(buffer.readi16(bytes, k), buffer.readi16(bytes, k + 2)) / 1024
+				else Vector2.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2)) / 65535
+			uvs[i] = st
+			k += 4
+			-- The atlas multiplies the vertex colour. Use white only over
+			-- painted charts, leaving the small ornaments vertex-lit.
+			if light and st.Y >= lightmap.chartV then rgb = 0xffffff end
+		end
 		local id = if city then nil else palette[rgb]
 		-- The baked rock maps already contain their colours. Their GLB
 		-- chunks have a neutral white tint, which is also the mesh default.
@@ -329,14 +356,6 @@ local function decode(chunk)
 			end
 		end
 		colors[i] = id
-		k += 9
-		if mapped then
-			local st = if rigged
-				then Vector2.new(buffer.readi16(bytes, k), buffer.readi16(bytes, k + 2)) / 1024
-				else Vector2.new(buffer.readu16(bytes, k), buffer.readu16(bytes, k + 2)) / 65535
-			uvs[i] = st
-			k += 4
-		end
 		if finish then
 			local key = bit32.band(buffer.readu32(bytes, k), 0xffffff)
 			local normal = normalCache[key]
@@ -393,9 +412,11 @@ local function decode(chunk)
 		or string.match(chunk.id, "^pine") ~= nil
 	if skin then
 		skin:Clone().Parent = part
-	elseif lightmap then
+	elseif light then
+		-- Without the custom texture, native limestone adds coarse speckles
+		-- over the carvings. Leave the fallback on the neutral base material.
 		part.Material = Enum.Material.Limestone
-		part.TextureContent = pigment(lightmap)
+		part.TextureContent = light
 	elseif chunk.texture then
 		part.TextureContent = pigment(chunk.texture)
 	end
@@ -436,12 +457,21 @@ local function prepareChunks(name, result)
 	if chunks[1].texture and not chunks[1].finish then
 		pigment(chunks[1].texture)
 	end
+	-- Resolve each atlas before reserving any growable meshes. A failed
+	-- allocation must leave both halves of the aqueduct vertex-lit.
+	local lights = {}
+	for _, chunk in chunks do
+		local map = chunk.finish and chunk.finish.lightmap
+		if map and lights[map.id] == nil then
+			lights[map.id] = tryTexture(map.id, Vector2.new(map.size, map.size)) or false
+		end
+	end
 	local index, failure, remaining = 0, nil, math.min(3, #chunks)
 	local function cook()
 		while index < #chunks and not failure do
 			index += 1
 			local current = index
-			result[current] = decode(chunks[current])
+			result[current] = decode(chunks[current], lights)
 		end
 	end
 	local function worker()
