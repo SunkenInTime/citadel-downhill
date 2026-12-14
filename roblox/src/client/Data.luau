@@ -45,6 +45,11 @@ function Data.bake(field, route)
 		end
 		task.wait()
 	end
+	if route == "Descent" then
+		field.sun = Data.read("SunCoverage")
+		field.inset = Data.read("ValleyInset")
+		assert(buffer.len(field.sun) == field.nx * field.nz, "Corrupt sunlight field")
+	end
 	return true
 end
 return Data

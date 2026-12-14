@@ -171,16 +171,15 @@ local function pigment(x, z, t, slope, shade, flower, kind)
 		math.min(1, 0.25 + 0.87 * k + gleam),
 		math.min(1, 0.388 + 0.6 * k + gleam * 0.33)
 	)
-	local c = tint:Lerp(coolShade, shade)
 	-- A single shadow at the centre of a large patch should not tint
 	-- every seed head in it. Their roots already sample the light field.
 	if kind == "strokes" then
-		return c:Lerp(outerLight, 0.88)
+		return tint:Lerp(outerLight, 0.88)
 	end
 	if kind == "far" then
-		return c:Lerp(outerLight, 0.38)
+		return tint:Lerp(outerLight, 0.72)
 	end
-	return c
+	return tint:Lerp(coolShade, shade)
 end
 
 local function paint(patch, t, dist)
@@ -273,7 +272,8 @@ local function place(self, kind, x, z)
 			-- A distant mesh spans several arch shadows. The illuminated
 			-- seed heads give way to the baked shade under each arch,
 			-- even when the centre of the same tile is in full sun.
-			local occlusion = math.clamp((fastHeightAt(field, cover, px, pz) - 0.08) * 2, 0, 1)
+			local occlusion = if field.sun then Field.occlusion(field, px, pz)
+				else math.clamp((fastHeightAt(field, cover, px, pz) - 0.08) * 2, 0, 1)
 			local flowers = fastMapAt(field, mapData, px, pz, 1)
 			-- Carry the same open gaps and flower drifts through the
 			-- transition from individual petals to groups of flecks.

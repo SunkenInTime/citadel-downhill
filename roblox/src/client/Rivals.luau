@@ -7,7 +7,8 @@ local Rider = require(script.Parent.Rider)
 local UI = require(script.Parent.UI)
 local Rivals = {}
 Rivals.__index = Rivals
-local maxBikes = 5
+local Shadow = require(script.Parent.Shadow)
+local maxBikes = require(script.Parent.SunMask).slots - 1
 local nameOffset = Vector3.new(0, 2.18 * Units.studs, 0)
 
 function Rivals.new(parent)
@@ -17,7 +18,7 @@ function Rivals.new(parent)
 	)
 end
 
-local function makeBike()
+local function makeBike(practice, index)
 	local bike = Rider.new(nil, true)
 	local name = Instance.new("BillboardGui")
 	name.StudsOffsetWorldSpace = nameOffset
@@ -36,16 +37,17 @@ local function makeBike()
 	local label = UI.label(ribbon, "", 6, 0, 116, 22, 13, UI.ivory, true)
 	label.Size = UDim2.new(1, -12, 1, 0)
 	label.TextTruncate = Enum.TextTruncate.AtEnd
-	return { bike = bike, label = label, tag = name, anchor = anchor }
+	local shadow = Shadow.new(bike.model, practice, index)
+	return { bike = bike, label = label, tag = name, anchor = anchor, shadow = shadow }
 end
 
-function Rivals:build()
+function Rivals:build(practice)
 	-- Mesh creation yields. Keep it outside the render step, once per
 	-- simultaneous rider, and reuse rigs across retries and course changes.
 	if self.building or os.clock() < self.nextBuild or #self.pool >= maxBikes then return end
 	self.building = true
 	task.defer(function()
-		local ok, slot = pcall(makeBike)
+		local ok, slot = pcall(makeBike, practice, #self.pool + 1)
 		self.building = false
 		if ok then
 			table.insert(self.pool, slot)
@@ -81,7 +83,7 @@ function Rivals:receive(player, stamp, packet)
 end
 
 local function closer(a, b) return a.distance < b.distance end
-function Rivals:draw(s, elapsed, now)
+function Rivals:draw(s, elapsed, now, course, practice)
 	local here = Vector3.new(s.x, s.y, s.z)
 	local list = self.candidates
 	table.clear(list)
@@ -123,7 +125,7 @@ function Rivals:draw(s, elapsed, now)
 			end
 		end
 		if not r.slot then
-			self:build()
+			self:build(practice)
 			continue
 		end
 		local q = r.queue
@@ -141,7 +143,10 @@ function Rivals:draw(s, elapsed, now)
 		end
 		r.delta = (r.delta or 0) + elapsed
 		if gap > 42 and r.delta < 1 / 22 and bike.model.Parent then continue end
-		bike:update(pose, math.min(0.1, r.delta), not bike.model.Parent)
+		local dt, reset = math.min(0.1, r.delta), not bike.model.Parent
+		bike:shade(Shadow.occlusion(course.hf, pose), dt, reset)
+		bike:update(pose, dt, reset)
+		r.slot.shadow:visitor(course, practice, bike, pose, gap, now, reset)
 		r.slot.anchor.WorldPosition = bike.root.Position * Units.studs
 		if not bike.model.Parent then bike.model.Parent = self.parent end
 		r.delta = 0

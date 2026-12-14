@@ -8,6 +8,8 @@ import { rockTexture, massif } from './rock.mjs';
 import { scenery } from './scenery.mjs';
 import { surfaces, kitSurface, paving } from './surfaces.mjs';
 import { limestone } from './limestone.mjs';
+import { riderCaster } from './caster.mjs';
+import { sunlight } from './sunlight.mjs';
 
 const sources = {
   city: 'citadel', rider: 'rider_bike',
@@ -267,6 +269,7 @@ async function practiceItems(load, manifest) {
   const yard = await load('world/course/yard');
   const { ParkItems } = await load('render/ParkItems');
   const scene = new ParkItems(yard.buildYard(yard.defaults.map((_, i) => yard.defaultPlot(i))).course);
+  manifest.propBoxes = {};
   for (const [kind, geometry] of scene.shapes) {
     const { position, color } = geometry.attributes;
     const faces = [], chunks = [];
@@ -274,6 +277,23 @@ async function practiceItems(load, manifest) {
       ...[color.getX(i), color.getY(i), color.getZ(i)].map(v =>
         byte(255 * (v < 0.0031308 ? v * 12.92 : 1.055 * v ** (1/2.4) - 0.055)))];
     if (geometry.index) throw Error('Update the indexed park item exporter');
+    // ParkItems.model emits unindexed boxes. Retain the structural solids
+    // for the moving silhouettes, omitting the thin painted chevrons.
+    if (position.count % 36) throw Error('Update the park item shadow exporter');
+    const boxes = manifest.propBoxes[kind] = [];
+    for (let i = 0; i < position.count; i += 36) {
+      const b = bounds();
+      for (let j = i; j < i + 36; j++) extend(b, [position.getX(j), position.getY(j), position.getZ(j)]);
+      if (b[4] - b[1] <= 0.14 || b[5] - b[2] <= 0.14) continue;
+      // Thin trim around a post or across a tyre bump belongs to its
+      // parent solid. Don't cast two layers on the same patch of floor.
+      const parent = boxes.find(a => b.slice(0, 3).every((v, k) =>
+        v >= a[k] - 0.06 && b[k + 3] <= a[k + 3] + 0.06));
+      if (parent) {
+        extend(parent, b); extend(parent, b.slice(3));
+      } else boxes.push(b);
+    }
+    if (!boxes.length) throw Error(`No shadow geometry for ${kind}`);
     for (let i = 0; i < position.count; i += 3)
       faces.push([vertex(i), vertex(i+1), vertex(i+2)]);
     split(faces, (batch, b, size) => chunks.push(encode('prop_' + kind, batch, b, size, false)));
@@ -336,6 +356,7 @@ export async function models() {
   const surface = surfaces();
   const manifest = { meshes: {}, moss: look.MOSS_PROVINCE };
   const road = new Map();
+  const stone = {};
   const blocks = await scenery(look, (name, geometry) => {
     if (geometry.blocks) road.set(name, geometry);
     else manifest.meshes[name] = createAsset(name,[geometry],1,look);
@@ -355,16 +376,20 @@ export async function models() {
       await paving(rock);
       const limestone = rock.finish;
       for (const [id, p] of road) {
+        stone[id] = [p];
         p.finish = limestone;
         manifest.meshes[id] = createAsset(id, [p], 1, look);
       }
     }
+    if (/^(gate|aqueduct|ramp|wall|turret)/.test(name))
+      stone[name] = primitives.filter(p => p.material !== 'Fortress_Moss');
     if (name === 'rider') {
       for (let i=0; i<lockCount; i++)
         nodes['Lock'+i] = { parent:'Head', offset:nodes.Head.offset, phase:(i+0.5)/lockCount * 41.3 };
       nodes.Saddle = { parent: 'FrameGroup', offset: [0, 0.996, 0.252] };
       manifest.nodes = nodes;
       manifest.bones = Object.keys(nodes);
+      manifest.caster = riderCaster(primitives);
       manifest.collar = collar(primitives, nodes, look.cloth.cols);
       manifest.backs = ['Torso', 'Pelvis'].map(bone => backField(bone, primitives));
     }
@@ -408,6 +433,8 @@ export async function models() {
     }
   }
   await web(load => practiceItems(load, manifest));
+  manifest.sunlight = await web(async load =>
+    sunlight((await load('world/course/descent')).buildDescent(), stone, look.SUN_DIR));
   const ids = Object.values(manifest.meshes).flatMap(group => group.map(chunk => chunk.id));
   if (new Set(ids).size !== ids.length) throw Error("Duplicate mesh data key");
   fs.writeFileSync(path.join(output, 'generated/Manifest.txt'), JSON.stringify(manifest));

@@ -79,6 +79,23 @@ local function trial()
 		end
 	end
 	local furthest,viewed,peak,names=0,0,0,0
+	local shadowOnRamp,shadowOnGround=false,false
+	local function checkShadow(slot)
+		local cast=slot.shadow.cast
+		local remote,own=cast.mask,app.scene.shadow.cast.mask
+		assert(remote.image==own.image and remote.offset~=own.offset,"Riders share the same shadow pixels")
+		assert(cast.part:IsDescendantOf(workspace),"Other rider lost their shadow")
+		if cast.part.Transparency>=1 then return end
+		local deck=cast.hasDeck
+		if (deck and shadowOnRamp) or (not deck and shadowOnGround) then return end
+		local pixels=remote.image:ReadPixelsBuffer(remote.offset,remote.size)
+		local count=0
+		for i=3,buffer.len(pixels)-1,4 do
+			if buffer.readu8(pixels,i)>80 then count+=1 end
+		end
+		assert(count>70 and count<buffer.len(pixels)/8,"Remote rider's silhouette is missing or solid")
+		if deck then shadowOnRamp=true else shadowOnGround=true end
+	end
 	local untilTime=start+8
 	repeat
 		local now=workspace:GetServerTimeNow()
@@ -88,6 +105,7 @@ local function trial()
 		for _,slot in crew.rivals.pool do
 			if slot.bike.model.Parent and slot.current then
 				checkBounds(slot.bike)
+				checkShadow(slot)
 				assert((slot.anchor.WorldPosition/studs-slot.bike.root.Position).Magnitude<0.03,"Rider label detached")
 				assert(slot.label.Text==slot.current.player.DisplayName,"Rider name mismatch")
 				if slot.tag.Enabled then names+=1 end
@@ -100,6 +118,7 @@ local function trial()
 	until workspace:GetServerTimeNow()>=untilTime
 	assert(app.state=="ride" and furthest>2 and viewed>3,"Did not see another rider move")
 	assert(peak>5,"The other rider never rose above the ramp")
+	assert(shadowOnGround and shadowOnRamp,"Missing remote projection on the grid or the ramp")
 	if not first then
 		assert(names>0,"Could not see the lead rider’s name")
 		app:command("crew","key")

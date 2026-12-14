@@ -5,6 +5,8 @@ local E = game:GetService("ReplicatedStorage").Engine
 local geometry = require(E.render.Whitebox)
 local items = require(E.world.course.parkItems)
 local Mesh = require(script.Parent.Mesh)
+local YardShade = require(script.Parent.YardShade)
+local MovingShade = require(script.Parent.MovingShade)
 local Whitebox = {}
 Whitebox.__index = Whitebox
 
@@ -61,9 +63,10 @@ local function mover(node, parent)
 	local dynamic = node.position.z ~= 0 or node.position.x ~= 0
 	local origin = if dynamic then Vector3.zero else vector(node.faces[1][2])
 	local part = buildPart(node.faces, origin)
+	local shadow = if dynamic then MovingShade.boards(node.faces) else nil
 	node.faces = nil
 	part.Parent = parent
-	if dynamic then return { node = node, part = part, size = part.Size } end
+	if dynamic then return { node = node, part = part, size = part.Size, shadow = shadow } end
 end
 
 local function prop(name, parent) return Mesh.place("prop_" .. name, parent, CFrame.identity) end
@@ -74,6 +77,7 @@ function Whitebox.new(parent, course, spots, overhead)
 		{ parent = parent, course = course, props = {}, movers = {}, geometry = parts, batches = {}, shown = {} },
 		Whitebox
 	)
+	self.shades = if overhead then {} else YardShade.bake(course, parts.statics)
 	for _, b in parts.statics do
 		for _, face in b.faces do
 			bucket(self.batches, face)
@@ -88,13 +92,15 @@ function Whitebox.new(parent, course, spots, overhead)
 		local model = { item = item, main = prop(item.kind, parent), pitch = 0 }
 		if item.kind == "shutter" then
 			model.high, model.frame = prop("raised", parent), prop("frame", parent)
-			Mesh.move("prop_frame", model.frame, CFrame.new(item.x, course.hf:heightAt(item.x, item.z), item.z))
+			model.pivot = CFrame.new(item.x, course.hf:heightAt(item.x, item.z), item.z)
+			Mesh.move("prop_frame", model.frame, model.pivot)
 		elseif item.kind == "boost" or item.kind == "spring" then
 			local h = course.hf
 			model.pitch = -math.atan((h:heightAt(item.x, item.z + 2) - h:heightAt(item.x, item.z - 2)) / 4)
 		end
 		table.insert(self.props, model)
 	end
+	if not overhead then self.moving = MovingShade.new(self) end
 	return self
 end
 
@@ -114,6 +120,7 @@ function Whitebox:load(z)
 		end
 		self.batches[center] = nil
 	end
+	YardShade.load(self, z)
 	self.busy = false
 end
 
@@ -125,22 +132,31 @@ function Whitebox:update(t, z)
 		end
 	end
 	self.geometry:animate(t)
+	local shadows = self.moving
 	for _, m in self.movers do
 		local node = m.node
 		local pos, scale = node.position, node.scale
 		local on = node.visible and math.abs(pos.z - z) < 150
 		m.part.Transparency = if on then 0 else 1
 		if on then
-			m.part.CFrame = CFrame.new(Vector3.new(pos.x, pos.y, pos.z) * Units.studs)
-				* CFrame.Angles(node.rotation.x, 0, 0)
-			m.part.Size = m.size * Vector3.new(math.max(0.001, scale.x), scale.y, scale.z)
+			local cf = CFrame.new(pos.x, pos.y, pos.z) * CFrame.Angles(node.rotation.x, 0, 0)
+			local size = Vector3.new(math.max(0.001, scale.x), scale.y, scale.z)
+			m.part.CFrame = Units.frame(cf)
+			m.part.Size = m.size * size
+			if shadows then shadows:pose(m.shadow, cf, size) end
+		elseif shadows then
+			shadows:pose(m.shadow, nil)
 		end
 	end
 	for _, m in self.props do
 		local i = m.item
 		local on = math.abs(z - i.z) < 125
-		if m.frame then m.frame[1].Transparency = if on then 0 else 1 end
+		if m.frame then
+			m.frame[1].Transparency = if on then 0 else 1
+			if shadows then shadows:pose(m.stand, if on then m.pivot else nil) end
+		end
 		if not on then
+			if shadows then shadows:pose(m.shadow, nil) end
 			m.main[1].Transparency = 1
 			if m.high then m.high[1].Transparency = 1 end
 			continue
@@ -169,6 +185,7 @@ function Whitebox:update(t, z)
 		m.main[1].Transparency = if high then 1 else 0
 		if m.high then m.high[1].Transparency = if high then 0 else 1 end
 		Mesh.move(if high then "prop_raised" else "prop_" .. i.kind, if high then m.high else m.main, cf)
+		if shadows then shadows:pose(m.shadow, cf) end
 	end
 end
 

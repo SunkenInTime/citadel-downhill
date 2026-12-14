@@ -25,4 +25,18 @@ function Field.map(hf,data,x,z,ch)
 	return buffer.readu8(data,(v%hf.nz*hf.nx+u)*4+ch)/255
 end
 
+-- Fraction of the fixed descent's sunlight blocked at the ground. The
+-- rolling course has no fixed maps and still uses its moving sun ceiling.
+function Field.occlusion(hf, x, z)
+	local u = math.clamp((x - hf.x0) / hf.cell, 0, hf.nx - 1.001)
+	local v = math.clamp((hf.z0 - z) / hf.cell, 0, hf.nz - 1.001)
+	local i, j = math.floor(u), math.floor(v)
+	u, v = u - i, v - j
+	local a, b = j * hf.nx + i, (j + 1) * hf.nx + i
+	local data = hf.sun
+	local top = buffer.readu8(data, a) * (1 - u) + buffer.readu8(data, a + 1) * u
+	local bottom = buffer.readu8(data, b) * (1 - u) + buffer.readu8(data, b + 1) * u
+	return (top * (1 - v) + bottom * v) / 255
+end
+
 return Field

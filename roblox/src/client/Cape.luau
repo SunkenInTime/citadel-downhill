@@ -236,7 +236,8 @@ function Cape:update(s, root, rig, dt, reset)
 		ac = outside(f, cf, ac)
 		ar = outside(f, cf, ar)
 	end
-	self.part.CFrame = CFrame.new((ac + world) * Units.studs)
+	self.origin = ac + world
+	self.part.CFrame = CFrame.new(self.origin * Units.studs)
 	-- A hitch must slow the moving cloth frame by exactly as much as the
 	-- solver. Otherwise the collar advances further than the hem can follow.
 	local elapsed = math.min(dt, 4 * tickLength)
