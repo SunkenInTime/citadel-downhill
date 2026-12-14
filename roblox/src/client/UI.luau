@@ -1,9 +1,7 @@
 -- Native hit targets and text. The wordmark and the plan symbols are the
 -- game's own SVGs rasterized at build time, all in session-local content.
 local Players = game:GetService("Players")
-local Assets = game:GetService("AssetService")
 local Mesh = require(script.Parent.Mesh)
-local Data = require(script.Parent.Data)
 local yard = require(game:GetService("ReplicatedStorage").Engine.world.course.yard)
 local UI = {
 	white = Color3.fromHex("FFFFFF"), ivory = Color3.fromHex("FFF4D6"), gold = Color3.fromHex("FFDF99"),
@@ -15,18 +13,9 @@ local UI = {
 local icons = {"cube","map","edit","retry","close","lines","link","camera"}
 for _, name in yard.palette do table.insert(icons,name) end
 table.insert(icons,"star")
-local images = {}
 local dimensions = {Controller=Vector2.new(684,768),Logo=Vector2.new(910,392),Icons=Vector2.new(512,320),Wash=Vector2.new(256,144)}
 local function imageContent(name)
-	if not images[name] then
-		local size = dimensions[name]
-		local image = assert(Assets:CreateEditableImage({Size=size}))
-		image:WritePixelsBuffer(Vector2.zero,size,Data.read(name))
-		-- The loading screen itself needs the logo. Let it appear
-		-- immediately, before the asynchronous image conversions.
-		images[name] = if name=="Logo" then Content.fromObject(image) else Mesh.freeze(image)
-	end
-	return images[name]
+	return Mesh.texture(name,dimensions[name])
 end
 
 -- Finish converting remaining images before the menus become interactive.
@@ -36,6 +25,9 @@ function UI.prepare()
 end
 
 function UI.screen()
+	-- The first loading screen uses the wordmark. Freeze it before
+	-- binding render callbacks so resizes never wait on an upload.
+	imageContent("Logo")
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "Citadel"
 	-- Projected labels and controls use Camera.ViewportSize. Its origin

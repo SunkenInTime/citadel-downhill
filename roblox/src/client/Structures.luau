@@ -122,12 +122,7 @@ function Structures:build(point, streaming)
 			-- valley). Give each streamed rig a separate cluster. Rendering
 			-- only, with no state machine, joints, labels or character physics.
 			if folder:FindFirstChildWhichIsA("Bone", true) then
-				local rig = Instance.new("Humanoid")
-				rig.EvaluateStateMachine = false
-				rig.RequiresNeck = false
-				rig.BreakJointsOnDeath = false
-				rig.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-				rig.Parent = folder
+				Mesh.isolate(folder)
 			end
 			folder.Parent = self.parent
 		end

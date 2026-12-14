@@ -28,10 +28,38 @@ local function ridingPose()
 	local mesh=require(script.Mesh)
 	local studs=require(script.Units).studs
 	local function bind(name) return Vector3.new(unpack(mesh.nodes[name].offset)) end
+	local manifest=game.HttpService:JSONDecode(game.ReplicatedStorage.Manifest.Value)
+	local chunks=manifest.meshes.rider
+	assert(#chunks==#b.parts and #chunks>0)
+	-- A skinned bike sharing a spatial cluster with the course can lag
+	-- several metres behind its cape when the renderer rebuilds the cell.
+	local bound=assert(b.model:FindFirstChild("Rig"))
+	local cluster=bound:FindFirstChildOfClass("Humanoid")
+	assert(cape.part.Parent==b.model and not cape.part:IsDescendantOf(bound),"Silk invalidates the skinned cluster")
+	assert(cluster and not cluster.EvaluateStateMachine,"Rider should render independently of streamed scenery")
+	local anchors,counted,bindings={},{},{}
+	for i,part in b.parts do
+		local chunk=chunks[i]
+		assert(part.Parent==bound,"Detached rider material")
+		local center=Vector3.new(unpack(chunk.center))
+		assert(part.Name==chunk.id and chunk.finish and part:FindFirstChildOfClass("SurfaceAppearance"),"Missing rider material on "..part.Name)
+		for _,id in chunk.joints do
+			local name=mesh.bones[id]
+			local joint=part:FindFirstChild(name)
+			assert(joint and joint.CFrame==CFrame.identity,"Missing or shifted rest pose for "..part.Name.."."..name)
+			table.insert(anchors,{bone=joint,name=name,point=(bind(name)-center)*studs})
+			counted[name]=true
+			bindings[name]={bone=joint,center=center}
+		end
+	end
+	for _,name in {"Head","ForearmL","BootL","FrontWheel","RearWheel","Saddle","Lock0"} do
+		assert(counted[name],"No rider geometry attached to "..name)
+	end
 	local hand=bind("ForearmL")+Vector3.new(.00439379,-.08236206,-.2655265)
 	local grip=bind("ForkGroup")+Vector3.new(-.277,.153,-.078)
 	local ankle,spindle=bind("BootL"),bind("PedalLeft")
-	local t,span,count,fingers,feet=0,0,0,0,0
+	local t,span,count,fingers,feet,lap=0,0,0,0,0,0
+	assert(#mesh.collar==cape.cols)
 	s.speed,s.vz,s.pedal=30,-30,1
 	cape.surface,cape.drive.updraft,cape.drive.still=0,0,0
 	for i=1,144 do
@@ -46,12 +74,28 @@ local function ridingPose()
 		-- together, including when a frame spans a couple of metres.
 		for _,part in b.parts do
 			assert((part.Position/studs-b.root.Position).Magnitude<2,"Bike outside its mesh bounds")
-			for _,name in {"Head","ForearmL","BootL","FrontWheel","RearWheel"} do
-				local expected=b.root*rig[name]*bind(name)
-				local actual=part[name].TransformedWorldCFrame.Position/studs
-				assert((actual-expected).Magnitude<0.001,"Rider mesh separated at "..name)
-			end
 		end
+		-- The mesh's local coordinates, including its centre, are the
+		-- input to skinning. Inspect the transformed point on every piece.
+		for _,a in anchors do
+			local expected=b.root*rig[a.name]*bind(a.name)
+			local actual=(a.bone.TransformedWorldCFrame*a.point)/studs
+			assert((actual-expected).Magnitude<0.001,"Rider mesh separated at "..a.name)
+		end
+		-- The first render row must meet the jersey itself. The padded
+		-- collider can be more than a hand's breadth outside the shirt.
+		for k,stitch in mesh.collar do
+			local onShirt=Vector3.zero
+			for _,pin in stitch do
+				local at=bindings[pin[1]]
+				local localPos=(Vector3.new(pin[2],pin[3],pin[4])-at.center)*studs
+				onShirt+=at.bone.TransformedWorldCFrame*localPos*pin[5]
+			end
+			local vertex=cape.verts[1+(k-1)*cape.sub]
+			local sewn=cape.part.CFrame*(cape.mesh:GetPosition(vertex)*studs)
+			lap=math.max(lap,(sewn-onShirt).Magnitude/studs)
+		end
+		assert(lap<.004,"Cape pulled away from the jersey")
 		fingers=math.max(fingers,(rig.ForearmL*hand-rig.ForkGroup*grip).Magnitude)
 		feet=math.max(feet,(rig.BootL*ankle-(rig.CrankGroup*spindle+Vector3.new(0,.081,.08))).Magnitude)
 		if t>1 then
@@ -59,6 +103,15 @@ local function ridingPose()
 			count+=1
 		end
 		if i%12==0 then task.wait() end
+	end
+	assert(cape.skin and cape.skin.Parent==cape.part and cape.width==3*(cape.cols-1)+1)
+	assert(cape.height==3*(cape.rows-1)+1 and #cape.mesh:GetVertices()==cape.width*cape.height)
+	for row=0,cape.rows-1 do
+		for col=0,cape.cols-1 do
+			local id=cape.verts[row*3*cape.width+col*3+1]
+			local a=cape.mesh:GetPosition(id)
+			assert((a-cape.points[row*cape.cols+col+1]).Magnitude<.0001,"Silk lifted off the cloth simulation")
+		end
 	end
 	local fx=app.scene.spray.system
 	fx:clear()
@@ -79,7 +132,7 @@ local function ridingPose()
 	s.wallGrip=1
 	b:stone(fx,s,1/60)
 	assert(#fx.plumes>=14,"No dust burst on re-grip")
-	return {hand=fingers,boot=feet,span=span/count}
+	return {hand=fingers,boot=feet,span=span/count,attachments=#anchors,silk=#cape.verts,collar=lap}
 end
 
 -- Read back the actual moving mesh. The UV grid and the height window
@@ -116,6 +169,12 @@ local function groundCover()
 		for _,patch in patches do
 			if not patch then continue end
 			checkCell(patch)
+			if patch.sweep then
+				assert(patch.material:IsA("SurfaceAppearance") and patch.material.AlphaMode==Enum.AlphaMode.Transparency,
+					"Missing the soft edge on "..patch.kind)
+			else
+				assert(patch.part.TextureContent.SourceType~=Enum.ContentSourceType.None,"Missing grass shells")
+			end
 			local sign=if patch.flipped then -1 else 1
 			for j,bone in patch.bones do
 				-- The ends of a moving blade sweep either side of its root.
@@ -155,8 +214,99 @@ local function trial()
 	local function ready(state)
 		waitFor(state,function() return app.state==state and app.hud.gui:GetAttribute("State")==state end)
 	end
+	-- Reuse the real tile editor twice and read back both baked surfaces
+	-- after the second write. Frozen content may renumber vertices, so
+	-- compare the UV, tint and height at each physical corner.
+	local function checkTileSnapshots()
+		local grid=require(script.TileGrid)
+		local assets=game:GetService("AssetService")
+		local function build(n,split)
+			local positions,colours,uv,weights={},{},{},{}
+			for i=0,8 do
+				local x,z=i%3,math.floor(i/3)
+				positions[i+1]=Vector3.new(x,x*z*n,-z)
+				colours[i+1]=Color3.new(x/2,n/2,z/2)
+				uv[i+1]=Vector2.new(x/2,z/n)
+				weights[i+1]=x/2
+			end
+			local spec=grid.new(3,3,false)
+			if split then return grid.partition(spec,positions,colours,uv,weights,8) end
+			return grid.part(spec,"Readback",positions,colours,uv)
+		end
+		local tiles={build(1),build(2)}
+		local meadow,stone=build(1,true)
+		assert(meadow and stone,"Missing side of the causeway")
+		tiles[3],tiles[4]=meadow,stone
+		local original={}
+		for index,tile in tiles do
+			local n=if index==2 then 2 else 1
+			local mesh=assert(assets:CreateEditableMeshAsync(tile.MeshContent,{FixedSize=true}))
+			local faces=mesh:GetFaces()
+			assert(#faces==(if index>2 then 4 else 8),"Terrain lost a triangle")
+			for _,face in faces do
+				local key=0
+				local colours,uv=mesh:GetFaceColors(face),mesh:GetFaceUVs(face)
+				for i,id in mesh:GetFaceVertices(face) do
+					local p=mesh:GetPosition(id)
+					local x,z=math.round(p.X),-math.round(p.Z)
+					assert(math.abs(p.Y-x*z*n)<.003,"Terrain snapshot changed under the rider")
+					local expected=if tile==stone then Vector2.new(x/8,-z/8) else Vector2.new(x/2,z/n)
+					assert((mesh:GetUV(uv[i])-expected).Magnitude<.002,"Terrain UVs shifted")
+					key+=2^(x+3*z)
+					local col=mesh:GetColor(colours[i])
+					assert(math.abs(col.R-x/2)+math.abs(col.G-n/2)+math.abs(col.B-z/2)<.02,"Terrain colours shifted")
+				end
+				if index==1 then
+					original[key]=true
+				elseif index>2 then
+					assert(original[key],"Replaced or doubled a triangle at the causeway seam")
+					original[key]=nil
+				end
+			end
+			mesh:Destroy()
+			tile:Destroy()
+		end
+		assert(not next(original),"Hole at the causeway seam")
+	end
+	local function checkStationaryStream()
+		-- Finish one real outer tile after the rider reaches its centre.
+		-- Once it upgrades, the worker must stop without another plan.
+		local shelf=Instance.new("Folder")
+		local parent=Instance.new("Folder",shelf)
+		local ground=require(script.Terrain).new(parent,r.course,false)
+		ground:plan(Vector3.new(r.s.x,r.s.y,r.s.z))
+		local job
+		for _,candidate in ground.queue do
+			if not candidate.distant and candidate.level==4 then job=candidate;break end
+		end
+		assert(job,"No coarse terrain to approach")
+		ground.pending[job.key]=job
+		ground:plan(Vector3.new(job.x*64+32,0,job.z*64+32))
+		assert(ground.want[job.key].level==1,"Nearby tile did not request full detail")
+		ground.pending[job.key]=nil
+		ground.queue={job}
+		task.spawn(function() ground:fill() end)
+		waitFor("stationary terrain upgrade",function() return not ground.busy end)
+		assert(not ground.failure and #ground.queue==0 and not next(ground.pending))
+		assert(ground.tiles[job.key].level==1 and #parent:GetChildren()==1)
+		shelf:Destroy()
+	end
+	local function skyCheck()
+		local light=game.Lighting
+		local matchSun=Vector3.new(unpack(require(storage.Engine.config.look).SUN_DIR)).Unit
+		assert(light.GlobalShadows and light.Brightness>0 and light:GetSunDirection():Dot(matchSun)>.9999,
+			"The rider and baked landscape use different suns")
+		local sky=scene.sky.sky
+		local yard=r.mode=="park"
+		assert(sky.Parent==light and sky.Name==(if yard then "YardSky" else "ValleySky"))
+		for _,side in {"Front","Left","Back","Right","Up","Down"} do
+			assert(sky["Skybox"..side.."Content"].SourceType~=Enum.ContentSourceType.None,"Missing sky face "..side)
+		end
+		assert(scene.colour.Enabled~=yard and scene.bloom.Enabled~=yard,"Valley lighting applied to practice grid")
+	end
 	local function checkMode()
 		ready("ride")
+		skyCheck()
 		local group=Ride.pack(r)
 		local course=Ride.unpack(group)
 		assert(course and not Ride.unpack(group.."!") and not Ride.unpack(group:sub(1,-2)))
@@ -252,9 +402,23 @@ local function trial()
 		assert(jump>5 and tyre.marks[2].time==last,"Tyre drew across a jump")
 		report.trailGap=jump
 	end
+	local function riderShadow()
+		local cast=scene.shadow.cast
+		assert(cast.part.Transparency<1 and cast.part:IsDescendantOf(workspace),"Missing ground shadow")
+		local pixels=cast.image:ReadPixelsBuffer(Vector2.zero,cast.image.Size)
+		local coverage,soft=0,0
+		for i=3,buffer.len(pixels)-1,4 do
+			local a=buffer.readu8(pixels,i)
+			if a>32 then coverage+=1 end
+			if a>0 and a<255 then soft+=1 end
+		end
+		assert(coverage>100 and coverage<buffer.len(pixels)/8 and soft>40,"Missing or solid shadow silhouette")
+		return buffer.tostring(pixels)
+	end
 	-- Pedal from rest just like a first ride. Cross the fixed measurement
 	-- line used by the web test instead of estimating time to touchdown.
 	local function measureJump()
+		local rest=riderShadow()
 		local start=r.s.z
 		local airborne=false
 		controls:down("W","up","key")
@@ -268,12 +432,116 @@ local function trial()
 		assert(airborne and r.s.mode=="ground" and distance and distance>10,
 			"No completed jump at "..r.s.z.." in "..r.s.mode.." ("..app.feedback.readout..")")
 		assert(app.feedback.readout==string.format("Last jump  %.1f m",distance))
+		assert(riderShadow()~=rest,"Shadow did not follow rider and cape through the jump")
 		print("CitadelBench landing",distance,r.s.runTime)
 		return distance
 	end
 
 	ready("title")
+	skyCheck()
+	assert(scene.world:FindFirstChild("Meadow grain",true),"Missing terrain finish")
+	assert(scene.clouds and scene.world:FindFirstChild("Passing light",true),"Missing moving light on the meadow")
+	checkTileSnapshots()
+	-- Both the airship fabric and the water use geometry animated by the
+	-- regular draw path. Catch a detached rig or a failed material upload.
+	do
+		local mesh=require(script.Mesh)
+		local flag
+		for _,ship in scene.sky.ships do
+			if not ship.shown then continue end
+			assert(ship.body:IsDescendantOf(workspace) and ship.body:FindFirstChildOfClass("Humanoid"))
+			assert(#ship.parts==#mesh.prepare("shipHull")+#mesh.prepare(ship.name)+#mesh.prepare(ship.name.."Flag"))
+			for id,station in mesh.pennants do
+				if station[1]<=0 then continue end
+				assert(ship.pins[id] and ship.pins[id]:IsDescendantOf(ship.body),"Detached airship ribbon")
+				flag=ship.pins[id]
+			end
+			break
+		end
+		assert(flag,"No moving pennants over the valley")
+		local start=flag.Transform
+		waitFor("airship flags",function() return flag.Transform~=start end)
+		local water=scene.root:FindFirstChild("Bridal falls",true)
+		assert(water and water:FindFirstChild("Whitewater"),"Missing waterfall material")
+		assert(water.Whitewater.AlphaMode==Enum.AlphaMode.Transparency and water.Whitewater.EmissiveStrength>0)
+	end
+	-- Exercise a dense fly-by, the next wingbeat and a sudden turn away.
+	-- Read the live mesh, including the last slot and a retired pose.
+	do
+		local birds=scene.flocks
+		local view={CFrame=CFrame.identity,ViewportSize=Vector2.new(1600,900),FieldOfView=60}
+		local poses={}
+		for i=1,300 do
+			poses[i]={i%20-10,math.floor(i/20)-7,if i<=150 then -80 else -400,0,0,0,1,0,1}
+		end
+		local first,final=birds.batches[1],birds.batches[#birds.batches]
+		local last=final.verts[#final.verts]
+		birds:draw(view,poses,#poses)
+		assert(final.mesh:GetPosition(last).Z < -79,"Dense flock lost its last bird")
+		local w=assert(table.find(birds.ptX,1))
+		local wing=first.verts[w]
+		local start=first.mesh:GetPosition(wing)
+		poses[300][8]=0.5
+		poses[300][9]=0.4
+		birds:draw(view,poses,#poses)
+		local moved=first.mesh:GetPosition(wing)
+		assert(moved.Y>start.Y+0.3 and moved.X==start.X,"Distant wing skipped a beat or shrank while fading")
+		assert(math.abs(first.mesh:GetColorAlpha(first.colors[1][1])-0.4)<0.01,"Wing did not fade")
+		birds:draw(view,poses,1)
+		assert(first.mesh:GetPosition(wing).Z < -79,"Lost the last visible bird")
+		assert(first.mesh:GetPosition(first.verts[w+birds.nPts])==Vector3.zero,"Left a retired wing in a partial batch")
+		assert(final.mesh:GetPosition(last)==Vector3.zero,"Left a retired batch in view")
+		view.CFrame=CFrame.Angles(0,math.pi,0)
+		birds:draw(view,poses,#poses)
+		assert(first.mesh:GetPosition(wing)==Vector3.zero and final.mesh:GetPosition(last)==Vector3.zero,"Old flock left in view")
+		birds:draw(workspace.CurrentCamera,birds.flock.poses,birds.flock.count)
+	end
+	local shutter=require(script.Shutter).new()
+	local actor={x=0,y=-.9,z=-5,vx=0,vy=0,vz=-31}
+	assert(shutter:frame(CFrame.identity,actor,60)>0)
+	local close,keep=shutter:stroke(Vector3.new(.2,0,-5))
+	local below,far=shutter:stroke(Vector3.new(.2,-1,-13))
+	local corners=shutter:stroke(Vector3.new(4,-1,-1))
+	local limit=require(storage.Engine.config.giLook).MOTION_BLUR.maxFrac*2*math.tan(math.rad(30))
+	assert(keep==0 and close.Magnitude==0 and far==1 and below.Magnitude>0,"Shutter follows an airborne rider onto the ground")
+	assert(corners.Magnitude>0 and corners.Magnitude<limit and corners.Z==0,"Shutter extends outside the image plane cap")
+	actor.vz=0
+	assert(shutter:frame(CFrame.Angles(0,1,0),actor,60)==0,"Turning in place blurred the meadow")
 	local grass=assert(scene.grass,"Missing title meadow")
+	do
+		local exposure=require(script.Exposure)
+		local template=require(script.Blades).template("flower",1)
+		local image=template:FindFirstChildOfClass("SurfaceAppearance").ColorMapContent.Object
+		local function alpha(y)
+			return buffer.readu8(image:ReadPixelsBuffer(Vector2.new(4,y),Vector2.one),3)
+		end
+		exposure.update(1)
+		local stem,disc,petals=alpha(5),alpha(15),alpha(26)
+		exposure.update(0)
+		assert(stem<petals and petals<disc and disc<alpha(15),"Flower disc and petals lost to shutter fade")
+	end
+	local manifest=game.HttpService:JSONDecode(storage.Manifest.Value)
+	for _,asset in {"parapet","cairn"} do
+		local stone=manifest.meshes[asset][1].finish
+		assert(stone and stone.normal and stone.overlay,"Missing relief on "..asset)
+	end
+	local styles={}
+	for _,chunks in manifest.meshes do
+		for _,chunk in chunks do
+			if chunk.finish then styles[chunk.id]=chunk.finish.id end
+		end
+	end
+	local finishes=0
+	for _,part in scene.root:GetDescendants() do
+		local style=styles[part.Name]
+		if style and part:IsA("MeshPart") then
+			local skin=part:FindFirstChildOfClass("SurfaceAppearance")
+			assert(skin and skin.Name==style,"Lost surface maps on "..part.Name)
+			finishes+=1
+		end
+	end
+	assert(finishes>#scene.rider.parts,"No stone materials on the title screen")
+	report.surfaces=finishes
 	local gui=app.hud.gui
 	local origin=game:GetService("GuiService"):GetGuiInset()
 	assert((gui.AbsoluteSize-workspace.CurrentCamera.ViewportSize).Magnitude<2
@@ -399,6 +667,7 @@ local function trial()
 		else
 			assert(scene.meadow.pools==grass,"Returning to the descent rebuilt the meadow")
 			report.cover=groundCover()
+			checkStationaryStream()
 			testTrail()
 		end
 	end

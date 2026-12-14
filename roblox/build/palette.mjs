@@ -1,5 +1,5 @@
-// Fixed lighting in sRGB, baked into the source normals. Neutral light in the
-// place keeps these pigments independent of the player's shadow resolution.
+// Bake the web materials' colour bands and occlusion into vertex pigment.
+// Moving surfaces leave headroom for the native key light and reflection.
 const rgb = hex => [hex >> 16, (hex >> 8) & 255, hex & 255];
 const clamp = n => Math.min(1, Math.max(0, n));
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * clamp(t));
@@ -29,6 +29,13 @@ export function shader(asset, look, sun, unoccluded) {
     }
     return courses.at(-1)[1];
   };
+  // The chase view looks down over the back. Match the sky sample at
+  // RiderMaterial's low clamp, between the 1.2 and 2.5 degree stops.
+  const stops = look.SKY_STOPS;
+  const hi = stops.findIndex(([angle]) => angle >= 2);
+  const [a0, c0] = stops[hi-1], [a1, c1] = stops[hi];
+  const skyShade = mix(paint(c0),paint(c1),(2-a0)/(a1-a0));
+  const suitShade = mix(paint(r.suitShade),skyShade,r.suitShadeSkyMix);
   const turn = r.suitKeyTurn * Math.PI / 180;
   const suitX = sun[0] * Math.cos(turn) + sun[2] * Math.sin(turn);
   const suitZ = sun[2] * Math.cos(turn) - sun[0] * Math.sin(turn);
@@ -46,19 +53,28 @@ export function shader(asset, look, sun, unoccluded) {
     const light = nx * sun[0] + ny * sun[1] + nz * sun[2];
     const ao = a ? a[4 * i] : 1, sky = ny * 0.5 + 0.5;
     if (asset.startsWith('ship')) {
-      const blue = a[i*4+2];
-      const canvas = smooth(0.036,0.21,blue-ao)*(1-smooth(0.16,0.44,ao));
-      const pigment = mix([ao,a[i*4+1],blue],p.dye.map(v=>v*blue+ao*0.37),canvas).map(linear);
-      const amount = smooth(-0.2, 0.6, light);
-      const lit = mix([0.42, 0.52, 0.84], [1.13, 1.08, 1.03], amount);
-      return mix(pigment.map((v, j) => v * lit[j]), rgb(0x9bb6ed), 0.09);
+      const sails = look.REGALIA, blue = a[i * 4 + 2];
+      const canvas = smooth(0.036, 0.21, blue - ao) * (1 - smooth(0.16, 0.44, ao));
+      const pigment = mix([ao, a[i * 4 + 1], blue], p.dye.map(v => v * blue + ao * 0.37), canvas);
+      // Tint the underside with the original skylight. The live normal
+      // rotates with the ship, so leave the moving highlight to the sun.
+      const wrap = smooth(-0.21, 0.55, light);
+      const fill = mix(paint(sails.sailShade), paint(sails.sailSky), sky);
+      const lit = mix(fill, tint(paint(sails.sailSun), 1.24), wrap);
+      const silk = pigment.map((v, j) => linear(v * lit[j]) * (1.19 - wrap * 0.24));
+      return mix(silk, rgb(0xa6c6f4), 0.08);
     }
     if (asset === 'rider') {
       const [shade, lit] = rider[m];
-      if (m.includes('Hair')) {
-        const f = 0.3 * sky + 0.4 * smooth(-0.3, 0.6, light) + 0.45 * (a[i * 4 + 1] || 0);
-        return mix(rgb(shade), rgb(lit), f);
+      if (m === 'Rider_Hair' && p.tangent) {
+        const t = a[i*4+1], id = a[i*4+2];
+        const strand = mix(paint(r.hairRoot), paint(r.hairTip), t**0.85);
+        return tint(strand, (0.58 + 0.42*sky) * (0.92 + id * 0.16) * (0.78 + 0.22*ao)).map(linear);
       }
+      if (m === 'Rider_HairCap') return mix(rgb(r.hairShade), rgb(r.hairRoot), 1-sky);
+      if (m === 'Rider_Hair') return mix(rgb(r.hairRoot), rgb(r.hairLit), 0.45);
+      if (m === 'Rider_Skin') return tint(mix(rgb(shade),rgb(lit),0.58+0.22*sky),0.73+0.25*ao);
+      if (m === 'Bike_MetalAlloy') return tint(rgb(lit),0.66+0.34*ao);
       if (m === 'Rider_SuitWhite') {
         // RiderMaterial's turned key, fold occlusion and three-value paint.
         // Preserve the broad lilac band across the trousers at chase distance.
@@ -68,14 +84,17 @@ export function shader(asset, look, sun, unoccluded) {
           * (1-fold*r.suitFoldDepth) * r.suitUnderCape;
         const [a,b,c] = r.suitHalfBand;
         const half = paint(r.suitHalf);
-        let base = mix(paint(shade),paint(r.suitFold),fold*0.75+clamp(-ny)*0.3);
+        let base = mix(suitShade,paint(r.suitFold),fold*0.75+clamp(-ny)*0.3);
         base = mix(base,half,clamp(ny)*0.3*(1-fold));
         const full = paint(lit).map((v,j) => v*paint(look.SUN_COLOR)[j]);
         const tone = mix(base,mix(half,full,smooth(b,c,D)),smooth(a,b,D));
         const facing = clamp(0.34*ny+0.94*nz);
-        return mix(tone,half,(1-facing)**3.2*0.35*(1-D)).map(linear);
+        const cloth = mix(tone,half,(1-facing)**3.2*0.35*(1-D));
+        // The moving normal map supplies the last highlight. Reserving
+        // it here keeps the knit visible on the sleeve in direct sun.
+        return tint(cloth, 1.06-0.44*smooth(0.12,0.68,key)).map(linear);
       }
-      return tint(mix(rgb(shade), rgb(lit), smooth(-0.04, 0.36, light)), 0.8 + ao * 0.24);
+      return tint(mix(rgb(shade), rgb(lit), 0.53+0.34*sky), 0.71 + ao * 0.25);
     }
     if (asset.startsWith('pine')) {
       const peak = smooth(0.5, 18, y);
@@ -117,7 +136,10 @@ export function shader(asset, look, sun, unoccluded) {
       fill = mix(fill, half, K.bounce * open * (1 - Math.abs(ny)*0.6));
       fill = mix(fill, paint(K.meadowBounce), smooth(0.25, 0.9, -ny) * open * K.meadowMix);
       const foot = asset === 'aqueduct' ? 1 : 1 - K.contact * Math.exp(-Math.max(0, y)/K.contactH);
-      return fill.map((v, j) => linear(foot * (cream[j]*a + half[j]*(0.65 + 0.35*open)*b + v*(1-a-b))));
+      // Reserve the direct specular highlight for the live sun. On the
+      // shaded faces restore the skylight lost to the native diffuse pass.
+      return fill.map((v, j) => linear(foot * (cream[j]*a*0.86 + half[j]*(0.74 + 0.38*open)*b
+        + v*(1-a-b)*[1.12, 1.23, 1.26][j])));
     }
     if (asset === 'meridian') return mix(paint(look.REGALIA.amber), tint(paint(look.REGALIA.gold), 2.2),
       smooth(-0.45, 0.58, light)).map(linear);
@@ -178,14 +200,22 @@ export function shader(asset, look, sun, unoccluded) {
       shade = tint(shade,1-(1-Sh.underside)*smooth(0.12,0.55,-ny));
       const contact = Math.exp(-Math.max(0,y)/Sh.contactH);
       shade = mix(shade,paint(Sh.contact),contact*contact*Sh.contactMix);
-      const shoulder = smooth(G.walkwayH-0.6,G.walkwayH+0.4,y);
-      const sample = [x+0.09*nx,y+0.09*ny,z+0.09*nz];
-      const vis = light > -0.2 ? unoccluded(sample,0,look.SHADOW.penumbra) : 0;
+      // A freestanding cairn or parapet has no rampart behind it.
+      // The wide-map normal offset would jump across its mortar gaps.
+      const small = asset === 'parapet' || asset === 'cairn';
+      const shoulder = small ? 1 : smooth(G.walkwayH-0.6,G.walkwayH+0.4,y);
+      const bias = small ? 0.003 : 0.09;
+      const sample = [x+bias*nx,y+bias*ny,z+bias*nz];
+      const vis = light > -0.2 ? unoccluded(sample,0,small ? 0.006 : look.SHADOW.penumbra) : 0;
       const direct = shoulder*vis*smooth(...S.roll,(light+S.wrap)/(1+S.wrap));
       const warm = trim ? paint(L.trim) : mix(paint(L.stone[0]),paint(L.stone[1]),bid);
       const lit = tint(mix(paint(L.mortar),warm,face),0.34+0.66*smooth(0.04,0.29,ao));
       const air = mix(paint(0x9baaea),paint(0xbec6fd),sky);
-      return mix(mix(shade,lit,direct),air,0.026*(1-direct)).map(linear);
+      // The ramp and blue air are radiance in the web shader. Compensate
+      // only the indirect band for the lighting pass on our masonry.
+      const bounce = trim ? [1.62, 2.03, 2.23] : [1.24, 1.57, 1.72];
+      const pigment = mix(mix(shade.map((v,j) => v*bounce[j]), lit, direct),air,0.026*(1-direct));
+      return (small ? tint(pigment,(0.92+0.08*bid)*(1-0.36*Math.exp(-y/0.13))) : pigment).map(linear);
     }
     const lit = light > 0.03 && (!unoccluded || unoccluded(p.position, k));
     const moss = m === 'Fortress_Moss';

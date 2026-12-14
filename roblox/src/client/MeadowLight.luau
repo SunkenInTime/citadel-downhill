@@ -58,6 +58,25 @@ function MeadowLight.tone(x,z,t)
 	return smooth(0.32,0.57,value),smooth(0.44,0.64,(value+sun)*0.5)
 end
 
+-- Travelling glints on bent grass tips from windBand. The fast ripple
+-- shares the crest's direction but breaks it into shorter runs.
+function MeadowLight.gust(x,z,t)
+	local along = x*wind.X + z*wind.Y - t*config.windSpeed
+	local across = -x*wind.Y + z*wind.X
+	local a,b = along/config.swell[1], across/config.swell[2]
+	local roller = noise(a,b)
+	local ripple = noise(a/0.42+9.1,b*2+3.3)
+	return smooth(0.5,0.88,roller*0.7+ripple*0.3)*config.gustGain
+end
+
+function MeadowLight.mottle(x,z)
+	local u,v = x/config.mottleScale,z/config.mottleScale
+	local a = noise(u+41.3,v+8.9)
+	local b = noise(u/0.42+3.7,v/0.42+27.1)
+	local raw = smooth(0.25,0.75,a*0.62+b*0.38)
+	return config.mottle[1]+(config.mottle[2]-config.mottle[1])*raw
+end
+
 -- flowerDrift, bloomRaw and bloomIn from src/render/tsl/wind.ts.
 -- The original shader groups the violet flowers into drifts.
 function MeadowLight.violet(x,z)

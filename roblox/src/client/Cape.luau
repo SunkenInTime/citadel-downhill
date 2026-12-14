@@ -3,7 +3,7 @@
 -- Solve the web cloth in a frame that follows the bike. The solver keeps
 -- world axes and air speed, even if a long frame skips some simulation time.
 local Units = require(script.Parent.Units)
-local Assets = game:GetService("AssetService")
+local Finish = require(script.Parent.Finish)
 local E = game:GetService("ReplicatedStorage").Engine
 local wind = require(E.config.tuning).CAPE_SIM
 local cut = require(E.sim.cape.ClothSim).CAPE_CLOTH
@@ -13,50 +13,17 @@ local Mesh = require(script.Parent.Mesh)
 local Cape = {}
 Cape.__index = Cape
 
--- Gold thread and red wool respond differently in the blue shade of
--- the wall. A 2x2 atlas lets them change colour independently without
--- another layer of triangles or a second cloth simulation.
-local embroidery
-local patchSize = 384
-local function atlas(u, v, tile)
-	local side = patchSize - 6
-	return Vector2.new((3 + u * side) / patchSize + tile % 2, (3 + v * side) / patchSize + math.floor(tile / 2))
-		* 0.5
-end
-
-local function fabric()
-	if embroidery then return embroidery end
-	local n = patchSize * 2
-	local image = assert(Assets:CreateEditableImage({ Size = Vector2.new(n, n) }))
-	local pixels = buffer.create(n * n * 4)
-	for i = 0, patchSize - 1 do
-		local v = math.clamp((i - 2.5) / (patchSize - 6), 0, 1)
-		local width = cut.widthTop + (cut.widthBottom - cut.widthTop) * v ^ cut.yoke
-		local y = math.abs((v - 0.61) * cut.length)
-		for j = 0, patchSize - 1 do
-			local x = math.abs(math.clamp((j - 2.5) / (patchSize - 6), 0, 1) - 0.5) * width
-			local r = math.sqrt(x * x + y * y)
-			local point = math.min(x + 0.215 * y, y + 0.31 * x)
-			local edge = math.min(width * 0.5 - x, (1 - v) * cut.length)
-			local gold = (point < 0.061 and r > 0.024)
-				or math.abs(r - 0.155) < 0.007
-				or math.abs(edge - 0.035) < 0.011
-				or math.abs(edge - 0.06) < 0.0035
-			local k = (i * n + j) * 4
-			local cord = if (i + j) % 4 < 2 then 3 else -2
-			local thread = math.clamp(math.floor(6 * v + math.noise(j * 0.25, i * 0.25) * 5 + cord), -10, 8)
-			local step = patchSize * 4
-			local weave = thread * 257
-			buffer.writeu32(pixels, k, if gold then 0xffbdf4ff else 0xff273ff7 + weave)
-			buffer.writeu32(pixels, k + step, if gold then 0xffadeeff else 0xff3033de + weave)
-			buffer.writeu32(pixels, k + step * n, if gold then 0xff9ce8ff else 0xff3925c6 + weave)
-			buffer.writeu32(pixels, k + step * (n + 1), if gold then 0xff8ce2ff else 0xff4017af + weave)
-		end
-	end
-	image:WritePixelsBuffer(Vector2.zero, image.Size, pixels)
-	embroidery = Mesh.freeze(image)
-	return embroidery
-end
+-- The flat cut uses the web twill, the corded hem and the damask crest.
+-- Wool leaves the vertex dye visible. Gold thread takes its own colour
+-- and a much narrower highlight on the same deforming mesh.
+local clothFinish = {
+	id = "Damask",
+	roughness = 0.91,
+	transmission = Color3.fromRGB(255, 147, 99),
+	overlay = { id = "Twill", size = 768 },
+	normal = { id = "TwillRelief", size = 768 },
+	gloss = { id = "TwillRoughness", size = 768 },
+}
 
 local function panel(m, verts, uv, colors, a, b, c)
 	local face = m:AddTriangle(verts[a], verts[b], verts[c])
@@ -69,17 +36,17 @@ local function dorsalFields()
 	local fields = {}
 	for i, field in Mesh.backs do
 		local f = table.clone(field)
-		if not heights[i] then heights[i] = require(E.Compat).dense(field.z) end
+		if not heights[i] then
+			heights[i] = require(E.Compat).dense(field.z)
+		end
 		f.z = heights[i]
 		fields[i] = f
 	end
 	return fields
 end
 
--- MeshPart.Color has no effect on this textured cloth. Paint the smooth
--- transition into the wall shadow, including its embroidery, in the vertex
--- colours. The signed light term keeps the glowing back of a fold distinct
--- from its directly lit face (CapeView's wrapped lobe and transmittance).
+-- The signed light term separates a glowing backlit fold from a deep
+-- trough. The material takes care of the small threads over that dye.
 local look = require(E.config.look)
 local dye = look.CAPE
 local sun = Vector3.new(unpack(look.SUN_DIR))
@@ -87,9 +54,7 @@ local function smooth(a, b, x)
 	local t = math.clamp((x - a) / (b - a), 0, 1)
 	return t * t * (3 - 2 * t)
 end
-local function color(hex)
-	return Color3.fromRGB(bit32.rshift(hex, 16), bit32.extract(hex, 8, 8), bit32.band(hex, 255))
-end
+local function color(hex) return Color3.fromRGB(bit32.rshift(hex, 16), bit32.extract(hex, 8, 8), bit32.band(hex, 255)) end
 local levels = 64
 local stride = levels * 5
 local shadeLUT = {}
@@ -110,11 +75,12 @@ do
 				local c = shadow:Lerp(mid, smooth(0.16, 0.5, d)):Lerp(lit, smooth(0.5, 0.8, d))
 				c = c:Lerp(hem, 0.4 * smooth(0.8, 1, d)):Lerp(glow, smooth(0.12, 0.72, -dot) * dye.transGain)
 				c = c:Lerp(deep, trough * 0.6 * (1 - d * 0.6))
-				local light = (0.99 + dot * 0.06 + crest * 0.04 - trough * 0.09) * occluded
+				local light = (0.96 + dot * 0.09 + crest * 0.06 - trough * 0.14) * occluded
+				local lane = color(dye.laneTint)
 				shadeLUT[stride * band + levels * shape + i] = Color3.new(
-					math.min(1, (c.R * 1.12 + d * 0.03) * vis + (dye.laneDim + 0.04) * light),
-					math.min(1, (0.425 + c.G * 2.22) * vis + 0.66 * light),
-					math.min(1, (0.51 + c.B * 1.78) * vis + 0.72 * light)
+					math.min(1, c.R * 1.04 * vis + lane.R * light),
+					c.G * 0.91 * vis + lane.G * light,
+					c.B * 0.98 * vis + lane.B * light
 				)
 			end
 		end
@@ -140,46 +106,65 @@ local skinHalf = wind.skin * 0.5
 function Cape.new(parent, simple)
 	local cloth = if simple then nil else CapeCloth.new()
 	local cols, rows = if cloth then cloth.cols else 7, if cloth then cloth.rows else 10
-	local total = cols * rows
+	local sub = if simple then 1 else 3
+	local width, height = (cols - 1) * sub + 1, (rows - 1) * sub + 1
+	local total = width * height
 	local m = Mesh.editable()
 	local verts, uv, colors = table.create(total), table.create(total), table.create(total)
-	for j = 0, rows - 1 do
-		local v = j / (rows - 1)
-		for i = 0, cols - 1 do
-			local u = i / (cols - 1)
-			local k = j * cols + i + 1
+	for j = 0, height - 1 do
+		local v = j / (height - 1)
+		for i = 0, width - 1 do
+			local u = i / (width - 1)
+			local k = j * width + i + 1
 			verts[k] = m:AddVertex(Vector3.new((u - 0.5) * 0.94, -v, v))
-			uv[k] = m:AddUV(atlas(u, v, 0))
+			uv[k] = m:AddUV(Vector2.new((8 + u * 752) / 768, (8 + v * 752) / 768))
 			colors[k] = m:AddColor(Color3.new(1, 1, 1), 1)
 			if i > 0 and j > 0 then
-				panel(m, verts, uv, colors, k - cols - 1, k - 1, k)
-				panel(m, verts, uv, colors, k - cols - 1, k, k - cols)
+				panel(m, verts, uv, colors, k - width - 1, k - 1, k)
+				panel(m, verts, uv, colors, k - width - 1, k, k - width)
 			end
 		end
 	end
 	local part, packed = Mesh.animated(m, "Damask")
-	part.TextureContent = fabric()
+	local finish = Finish.template(clothFinish)
+	local skin = if finish then finish:Clone() else nil
+	if skin then
+		skin.Parent = part
+	end
+	part.CastShadow = not simple
 	part.Parent = parent
 
-	local stitchOff = table.create(cols)
+	local seam = table.create(cols)
 	for i = 1, cols do
-		local x = (2 * (i - 1) / (cols - 1) - 1) * 0.129
-		stitchOff[i] = offsets.CapeAnchorCenter + Vector3.new(x, 0, 0.006)
+		local anchors = {}
+		local j = 1 + math.round((i - 1) / (cols - 1) * (#Mesh.collar - 1))
+		for _, bind in Mesh.collar[j] do
+			-- A three millimetre tuck hides the edge between the stitches.
+			table.insert(anchors, {
+				joint = bind[1],
+				point = Vector3.new(bind[2], bind[3], bind[4] - 0.003),
+				weight = bind[5],
+			})
+		end
+		seam[i] = anchors
 	end
-
 	return setmetatable({
 		mesh = packed,
 		part = part,
 		cloth = cloth,
 		verts = verts,
-		uv = uv,
-		tile = 0,
+		skin = skin,
+		width = width,
+		height = height,
+		sub = sub,
+		fine = if simple then nil else table.create(total, Vector3.zero),
+		cross = if simple then nil else table.create(width * rows, Vector3.zero),
 		colors = colors,
 		cols = cols,
 		rows = rows,
-		points = table.create(total, Vector3.zero),
-		lastShade = table.create(total, -1),
-		stitchOff = stitchOff,
+		points = table.create(cols * rows, Vector3.zero),
+		tints = table.create(total),
+		seam = seam,
 		timer = 0,
 		drive = {
 			wind = Vector3.zero,
@@ -224,10 +209,14 @@ local function outside(f, cf, anchor)
 	local p = cf:PointToObjectSpace(anchor)
 	local invCell = 1 / f.cell
 	local x, y = (p.X - f.x0) * invCell, (p.Y - f.y0) * invCell
-	if x < -1 or x > f.nx or y < -1 or y > f.ny then return anchor end
+	if x < -1 or x > f.nx or y < -1 or y > f.ny then
+		return anchor
+	end
 	local i = math.clamp(math.round(y), 0, f.ny - 1) * f.nx + math.clamp(math.round(x), 0, f.nx - 1)
 	local push = f.z[i] + skinHalf - p.Z
-	if push > 0 then return anchor + cf.ZVector * push end
+	if push > 0 then
+		return anchor + cf.ZVector * push
+	end
 	return anchor
 end
 
@@ -241,6 +230,7 @@ function Cape:update(s, root, rig, dt, reset)
 	for i = 1, #backs do
 		local f = backs[i]
 		local cf = root * rig[f.name]
+		f.frame = cf
 		f.o, f.ax, f.ay, f.az = cf.Position, cf.XVector, cf.YVector, cf.ZVector
 		al = outside(f, cf, al)
 		ac = outside(f, cf, ac)
@@ -290,7 +280,8 @@ function Cape:update(s, root, rig, dt, reset)
 		capA[2], capB[2] = body * offsets.UpperArmL, root * rig.ForearmL * offsets.ForearmL
 		capA[3], capB[3] = body * offsets.UpperArmR, root * rig.ForearmR * offsets.ForearmR
 		local bike = root * rig.FrameGroup
-		capA[4], capB[4] = bike * bikeCapA, bike * bikeCapB
+		local seat = root * rig.Saddle
+		capA[4], capB[4] = seat * bikeCapA, seat * bikeCapB
 		d.elPos = root * rig.RearWheel * offsets.RearWheel
 		d.elAx, d.elAy, d.elAz = bike.XVector, bike.YVector, bike.ZVector
 		if reset or not self.lastX then
@@ -337,14 +328,19 @@ function Cape:update(s, root, rig, dt, reset)
 			end
 		end
 	end
-	-- The physical constraints have skin clearance. Sew the visible top
-	-- edge directly to the jersey, including when the rider folds forward.
-	local stitchOff = self.stitchOff
-	for i = 1, cols do
-		local stitch = body * stitchOff[i] - ac
+	-- The conservative collider keeps loose cloth out of the rider. It
+	-- cannot locate the sewn edge. Follow the jersey's actual skinned
+	-- triangle at each stitch and ease the first folds into the solver.
+	for i, anchors in self.seam do
+		local stitch = Vector3.zero
+		for _, a in anchors do
+			stitch += (rig[a.joint] * a.point) * a.weight
+		end
+		stitch = root * stitch - ac
 		local delta = stitch - points[i]
 		points[i] = stitch
-		points[i + cols] += delta * 0.48
+		points[i + cols] += delta * 0.61
+		points[i + 2 * cols] += delta * 0.23
 	end
 	-- The last centimetre of silk moves below the resolution of the
 	-- simulation. Use CapeView's two waves, following the actual fold.
@@ -371,18 +367,47 @@ function Cape:update(s, root, rig, dt, reset)
 	self:paint(world + ac)
 end
 
+-- CapeView subdivides each simulated cell in thirds. These are its
+-- Catmull-Rom weights at 1/3 and 2/3 with clamped end samples. Run the
+-- two one-dimensional passes into persistent arrays before uploading.
+local function refine(points, out, count, first, dest, delta, strideOut)
+	local a, b = points[first], points[first]
+	for i = 1, count - 1 do
+		local c = points[first + i * delta]
+		local d = points[first + math.min(count - 1, i + 1) * delta]
+		out[dest] = b
+		out[dest + strideOut] = (b * 21 + c * 9 - a * 2 - d) * (1 / 27)
+		out[dest + strideOut * 2] = (c * 21 + b * 9 - d * 2 - a) * (1 / 27)
+		dest += strideOut * 3
+		a, b = b, c
+	end
+	out[dest] = b
+end
+
 function Cape:paint(origin)
-	local m, points, cols, rows = self.mesh, self.points, self.cols, self.rows
-	local verts, colors, lastShade = self.verts, self.colors, self.lastShade
-	local lane = self.lane or 0
-	local lightBand = stride * math.clamp(math.round(lane * 16), 0, 16)
-	local tile = math.clamp(math.round(lane * 3), 0, 3)
-	if self.tile ~= tile then
-		self.tile = tile
-		for k, id in self.uv do
-			m:SetUV(id, atlas((k - 1) % cols / (cols - 1), math.floor((k - 1) / cols) / (rows - 1), tile))
+	local m, points, cols, rows = self.mesh, self.points, self.width, self.height
+	if self.fine then
+		local cross = self.cross
+		for j = 0, self.rows - 1 do
+			refine(points, cross, self.cols, j * self.cols + 1, j * cols + 1, 1, 1)
+		end
+		points = self.fine
+		for i = 1, cols do
+			refine(cross, points, self.rows, i, i, cols, cols)
 		end
 	end
+	m:BatchSetValues(self.verts, points)
+	local tints = self.tints
+	local lane = self.lane or 0
+	local lightBand = stride * math.clamp(math.round(lane * 16), 0, 16)
+	if self.skin and self.band ~= lightBand then
+		self.skin.Color = Color3.new(1 - lane * 0.09, 1 - lane * 0.13, 1 - lane * 0.19)
+		-- The coloured light coming through the thin silk is strongest
+		-- out in the sun and vanishes under the wall.
+		self.skin.EmissiveStrength = dye.transGain * (1 - lane)
+		self.band = lightBand
+	end
+	local curve = 3.2 * self.sub
 	local toEye = workspace.CurrentCamera.CFrame.Position / Units.studs - origin
 	for r = 0, rows - 1 do
 		local base = r * cols
@@ -391,7 +416,6 @@ function Cape:paint(origin)
 		for c = 1, cols do
 			local i = base + c
 			local p = points[i]
-			m:SetPosition(verts[i], p)
 			-- CapeView measures a trough from its four neighbours, in
 			-- units of local stitch spacing. Use the same coarse cell here.
 			local l = if c > 1 then points[i - 1] - p else vector.zero
@@ -402,16 +426,14 @@ function Cape:paint(origin)
 			local side = if vector.dot(n, toEye - p) < 0 then -1 else 1
 			n *= side / math.max(0.0001, vector.magnitude(n))
 			local span = vector.magnitude(l) + vector.magnitude(h) + vector.magnitude(u) + vector.magnitude(v)
-			local cavity = vector.dot(n, l + h + u + v) * 3.2 / math.max(0.0001, span)
+			local cavity = vector.dot(n, l + h + u + v) * curve / math.max(0.0001, span)
 			local shape = math.clamp(2 + math.round(cavity * 2), 0, 4)
 			local sunIndex = math.clamp(math.floor(32 + vector.dot(n, sun) * 31.5), 0, levels - 1)
 			local idx = lightBand + shape * levels + sunIndex
-			if idx ~= lastShade[i] then
-				lastShade[i] = idx
-				m:SetColor(colors[i], shadeLUT[idx])
-			end
+			tints[i] = shadeLUT[idx]
 		end
 	end
+	m:BatchSetValues(self.colors, tints)
 end
 
 function Cape:destroy()

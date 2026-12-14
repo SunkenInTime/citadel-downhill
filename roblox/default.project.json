@@ -18,22 +18,18 @@
       "$className": "Lighting",
       "$properties": {
         "Technology": "Future",
-        "Ambient": [
-          1,
-          1,
-          1
-        ],
-        "OutdoorAmbient": [
-          1,
-          1,
-          1
-        ],
-        "GlobalShadows": false,
-        "Brightness": 0,
-        "FogEnd": 100000,
-        "EnvironmentDiffuseScale": 0,
-        "EnvironmentSpecularScale": 0,
-        "ExposureCompensation": -0.04
+        "GeographicLatitude": 46.48938,
+        "ClockTime": 8.05011,
+        "Ambient": [0.6431373, 0.6823529, 0.7686275],
+        "OutdoorAmbient": [0.7490196, 0.7725490, 0.8392157],
+        "GlobalShadows": true,
+        "ShadowSoftness": 0.32,
+        "Brightness": 1.66,
+        "FogStart": 19.5,
+        "FogEnd": 19250,
+        "EnvironmentDiffuseScale": 0.088,
+        "EnvironmentSpecularScale": 0.072,
+        "ExposureCompensation": -0.05
       }
     },
     "ReplicatedStorage": {

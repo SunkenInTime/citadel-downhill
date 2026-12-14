@@ -4,9 +4,12 @@ local Units = require(script.Parent.Units)
 local Undergrowth = require(script.Parent.Undergrowth)
 local Furrow = require(script.Parent.Furrow)
 local Light = require(script.Parent.MeadowLight)
+local meadowLook = require(game.ReplicatedStorage.Engine.config.look).MEADOW
+local lensClear, lensFull = unpack(meadowLook.flowerLensClear)
+local edgeDensity, coreDensity = unpack(meadowLook.heartDensity)
 local Exposure = require(script.Parent.Exposure)
 local Blades = require(script.Parent.Blades)
-local shutter = require(game:GetService("ReplicatedStorage").Engine.config.giLook).MOTION_BLUR
+local Shutter = require(script.Parent.Shutter)
 local Terrain = require(script.Parent.Terrain)
 local Meadow = {}
 Meadow.__index = Meadow
@@ -15,7 +18,7 @@ local white = Color3.new(1, 1, 1)
 local outerLight = Color3.fromRGB(245, 239, 214)
 local coolShade = Color3.fromRGB(88, 162, 255)
 local flowerShade = Color3.fromRGB(142, 158, 255)
-local flowerBase = Color3.fromRGB(172, 179, 193)
+local flowerBase = Color3.fromRGB(223, 228, 246)
 local KINDS = { "near", "middle", "flower", "buttercup", "far", "strokes" }
 local Trail = require(script.Parent.TyreTrail)
 local Field = require(script.Parent.Field)
@@ -43,7 +46,9 @@ function Meadow.pool(parent)
 	-- travel, never the skinned parts or their transparency.
 	local slot = 0
 	local cell = 128 -- studs
-	local counts = { near = 32, middle = 32, flower = 16, other = 16, buttercup = 10, far = 28, strokes = 32 }
+	-- Keep the lowest layer at -448, above FallenPartsDestroyHeight.
+	local columns, rows = 8, 6
+	local counts = { near = 34, middle = 32, flower = 16, other = 16, buttercup = 10, far = 34, strokes = 32 }
 	for _, pool in { "near", "middle", "flower", "other", "buttercup", "far", "strokes" } do
 		local count = counts[pool]
 		local template = if pool == "other" then Blades.template("flower", 2) else Blades.template(pool, 1)
@@ -52,7 +57,11 @@ function Meadow.pool(parent)
 		local animated = pool ~= "far" and pool ~= "strokes"
 		for idx = 1, count do
 			local item = template:Clone()
-			local origin = Vector3.new(slot % 7 - 3, -0.5 - slot // 42, 0.5 + slot // 7 % 6) * cell
+			local origin = Vector3.new(
+				slot % columns - (columns - 1) / 2,
+				-0.5 - slot // (rows * columns),
+				0.5 + slot // columns % rows
+			) * cell
 			slot += 1
 			item.CFrame = CFrame.new(origin)
 			item.Parent = model
@@ -66,7 +75,9 @@ function Meadow.pool(parent)
 			for i = 1, nBones do
 				local b = if animated then item["Root" .. (i - 1)] else children[i]
 				bones[i] = b
-				if sweep then sweep[i] = item["SweepRoot" .. (i - 1)] end
+				if sweep then
+					sweep[i] = item["SweepRoot" .. (i - 1)]
+				end
 				local pos = b.CFrame.Position / Units.studs
 				bx[i], bz[i] = pos.X, pos.Z
 			end
@@ -123,6 +134,7 @@ function Meadow.new(parent, course, pools)
 		pools = pools,
 		track = {},
 		tyre = Trail.new(),
+		shutter = Shutter.new(),
 		trackMinZ = math.huge,
 		trackMaxZ = -math.huge,
 		hasTrack = false,
@@ -147,31 +159,45 @@ end
 -- stationary rider. Grass and its flowers use the same wind coordinates.
 local function pigment(x, z, t, slope, shade, flower, kind)
 	local lawn, crest = Light.tone(x, z, t)
-	local light = (0.48 + 0.63 * Terrain.cloud(x, z, t)) * slope * (0.76 + 0.2 * lawn + 0.17 * crest)
+	local sun = Terrain.cloud(x, z, t)
+	local light = (0.48 + 0.63 * sun) * slope * (0.76 + 0.2 * lawn + 0.17 * crest)
 	local k = math.clamp((light - 0.72) * 1.16 + 0.75, 0, 1)
-	if flower then return flowerBase:Lerp(white, k):Lerp(flowerShade, shade) end
-	local tint =
-		Color3.new(math.min(1, 0.25 + 0.99 * k), math.min(1, 0.25 + 0.87 * k), math.min(1, 0.388 + 0.6 * k))
+	if flower then
+		return flowerBase:Lerp(white, k):Lerp(flowerShade, shade)
+	end
+	local gleam = Light.gust(x, z, t)
+	local tint = Color3.new(
+		math.min(1, 0.25 + 0.99 * k + gleam),
+		math.min(1, 0.25 + 0.87 * k + gleam),
+		math.min(1, 0.388 + 0.6 * k + gleam * 0.33)
+	)
 	local c = tint:Lerp(coolShade, shade)
 	-- A single shadow at the centre of a large patch should not tint
 	-- every seed head in it. Their roots already sample the light field.
-	return if kind == "strokes" then c:Lerp(outerLight, 0.63) else c
+	if kind == "strokes" then
+		return c:Lerp(outerLight, 0.88)
+	end
+	if kind == "far" then
+		return c:Lerp(outerLight, 0.38)
+	end
+	return c
 end
 
 local function paint(patch, t, dist)
 	local flower = patch.kind == "flower" or patch.kind == "buttercup"
-	if t >= patch.nextLight then
+	if t >= patch.nextLight or t + 0.36 < patch.nextLight then
 		patch.nextLight = t + 0.14
 		patch.tint = pigment(patch.x, patch.z, t, patch.slope, patch.shadow, flower, patch.kind)
 		patch.lastShade = -1
 	end
-	local shade = if flower then 0 else math.clamp((9 - dist) * 0.2, 0, 1)
+	local shade = math.clamp((11 - dist) * 0.14, 0, 1)
 	if math.abs(shade - patch.lastShade) > 0.002 then
 		patch.lastShade = shade
 		local c = patch.tint
 		patch.material.Color = if shade == 0
 			then c
-			else Color3.new(c.R * (1 - 0.065 * shade), c.G * (1 - 0.021 * shade), c.B * (1 - 0.12 * shade))
+			elseif flower then c:Lerp(flowerBase, shade * 0.38)
+			else Color3.new(c.R * (1 - 0.113 * shade), c.G * (1 - 0.075 * shade), c.B * (1 - 0.16 * shade))
 	end
 end
 
@@ -192,21 +218,36 @@ local function place(self, kind, x, z)
 		end
 	else
 		local crop = fastMapAt(field, mapData, x, z, 0)
-		if crop < 0.12 then return false end
+		if crop < 0.12 then
+			return false
+		end
 	end
 
 	local flower = kind == "flower" or kind == "buttercup"
 	local random = math.noise(x * 0.069, z * 0.073, 0.5)
-	local variant = if kind == "flower" and Light.violet(x, z) > 0.5 then 2 else 1
+	local variant = 1
+	if kind == "flower" then
+		-- Sample the area covered by the stems. A single point could
+		-- turn a diagonal boundary into a solid eight-metre square.
+		local mix = Light.violet(x - 2, z - 2)
+			+ Light.violet(x + 2, z - 2)
+			+ Light.violet(x - 2, z + 2)
+			+ Light.violet(x + 2, z + 2)
+		variant = if mix > 1.54 then 2 else 1
+	end
 	local pool = if variant == 2 then "other" else kind
 	local entry = table.remove(self.pools[pool])
 	if not entry and flower then
 		pool = if pool == "other" then "flower" else "other"
 		entry = table.remove(self.pools[pool])
 	end
-	if not entry then return nil end
+	if not entry then
+		return nil
+	end
 
-	local flipped = (not flower) and (math.floor(random * 50) % 2 == 1)
+	-- Petals face the valley approach. Flipping them around would
+	-- make them disappear edge-on in alternating squares.
+	local flipped = not flower and math.floor(random * 50) % 2 == 1
 	local shade, _, slope = Terrain.light(field, x, z, self.course:wallX(z))
 	local tint = pigment(x, z, self.t, slope, shade, flower, kind)
 
@@ -214,7 +255,7 @@ local function place(self, kind, x, z)
 	local cover = field.ceil.data
 	local isMiddle = kind == "middle"
 	local flowerCh = if kind == "flower" then 1 else 2
-	local bones, bx, bz, nBones = entry.bones, entry.bx, entry.bz, entry.boneCount
+	local bx, bz, nBones = entry.bx, entry.bz, entry.boneCount
 	local axArr, ayArr, azArr = entry.ax, entry.ay, entry.az
 	local origin = entry.origin
 	local phaseArr, noiseArr, fadeArr, keyArr = entry.phase, entry.noise, entry.fadeAmp, entry.rkey
@@ -233,12 +274,21 @@ local function place(self, kind, x, z)
 			-- seed heads give way to the baked shade under each arch,
 			-- even when the centre of the same tile is in full sun.
 			local occlusion = math.clamp((fastHeightAt(field, cover, px, pz) - 0.08) * 2, 0, 1)
-			drop += 0.012 + scatter * 0.105 + occlusion * 0.4
+			local flowers = fastMapAt(field, mapData, px, pz, 1)
+			-- Carry the same open gaps and flower drifts through the
+			-- transition from individual petals to groups of flecks.
+			local fill, heart = Light.bloom(px, pz, flowers)
+			local drift = math.min(1, fill + heart * 0.5 + flowers * 0.38)
+			drop += 0.062 + scatter * 0.09 + occlusion * 0.32 - drift * 0.098
 		elseif flower then
 			local mass = fastMapAt(field, mapData, px, pz, flowerCh)
 			local fill, heart = Light.bloom(px, pz, mass)
-			local density = math.max(fill, mass * 0.49)
-			drop += (1 - density) * 0.225 - heart * density * 0.078 + math.max(0, scatter * 0.23)
+			-- The web renderer decides which sites carry flowers. Here a
+			-- low stem disappears inside the sward while its neighbours
+			-- take the same wind and tyre pressure as the blades.
+			local keep = fill * (edgeDensity + (coreDensity - edgeDensity) * heart)
+			local density = math.min(1, keep + mass * 0.32)
+			drop += (1 - density) * 0.267 - 0.036 - heart * density * 0.088 + scatter * 0.16
 		elseif isMiddle then
 			drop -= 0.012
 		end
@@ -249,23 +299,19 @@ local function place(self, kind, x, z)
 			-- Set once in farRoots, after the distance fade is known.
 			fadeArr[i] = -1
 		else
-			local frame = if flipped
-				then CFrame.new(ax, ay, az, -1, 0, 0, 0, 1, 0, 0, 0, -1)
-				else CFrame.new(ax, ay, az)
-			bones[i].Transform = frame
-			entry.sweep[i].Transform = frame
-		end
-		axArr[i], ayArr[i], azArr[i] = ax, ay, az
-		if not isFar then
 			local ns = 0.72 * pz - px
 			phaseArr[i] = 0.58 * px + 0.32 * pz
 			noiseArr[i] = ns
-			fadeArr[i] = 0.18 + 0.08 * math.sin(ns * 0.58)
+			-- Vary the start of the fade in world space. Adjacent patches
+			-- share their border roots, even when one is turned around.
+			fadeArr[i] = scatter * 1.8 + 0.42 * math.sin(ns * 0.58)
 			keyArr[i] = hash(math.round(px), math.round(pz))
 		end
+		axArr[i], ayArr[i], azArr[i] = ax, ay, az
 	end
 
 	entry.released = false
+	entry.fresh = true
 	entry.material.Color = tint
 	entry.slope, entry.shadow = slope, shade
 	-- The wind and the wheels push the stems toward -X. On an uphill
@@ -297,9 +343,9 @@ local function farRoots(patch, eyeX, eyeZ)
 	local xx, zz = patch.x - eyeX, patch.z - eyeZ
 	local flipped = patch.flipped
 	local dir = if flipped then -1 else 1
-	local inner, full, roll, outer = 20, 30, 45, 60
+	local inner, full, roll, outer = 7, 21, 36, 53
 	if patch.kind == "strokes" then
-		inner, full, roll, outer = 40, 58, 139, 186
+		inner, full, roll, outer = 33, 52, 133, 182
 	end
 	local in2, full2, roll2, out2 = inner * inner, full * full, roll * roll, outer * outer
 	local bx, bz, fadeAmp = patch.bx, patch.bz, patch.fadeAmp
@@ -315,9 +361,11 @@ local function farRoots(patch, eyeX, eyeZ)
 			local fade = if d < full then (full - d) / (full - inner) else (d - roll) / (outer - roll)
 			level = math.round(fade * fade * (3 - 2 * fade) * 96)
 		end
-		if fadeAmp[i] == level then continue end
+		if fadeAmp[i] == level then
+			continue
+		end
 		fadeAmp[i] = level
-		local y = patch.ay[i] - (0.49 * Units.studs / 96) * level
+		local y = patch.ay[i] - (0.71 * Units.studs / 96) * level
 		if flipped then
 			patch.bones[i].Transform = CFrame.new(patch.ax[i], y, patch.az[i], -1, 0, 0, 0, 1, 0, 0, 0, -1)
 		else
@@ -330,7 +378,9 @@ local function park(patch)
 	local bones, sweep = patch.bones, patch.sweep
 	for i = 1, patch.boneCount do
 		bones[i].Transform = CFrame.identity
-		if sweep then sweep[i].Transform = CFrame.identity end
+		if sweep then
+			sweep[i].Transform = CFrame.identity
+		end
 	end
 end
 
@@ -377,9 +427,13 @@ function Meadow:plan(view)
 			local x = x0 + 8 * i + 4
 			local dx = x - eyeX
 			local dist2 = dx * dx + dz2
-			if dist2 >= 1024 then continue end -- 32^2
+			if dist2 >= 1024 then
+				continue
+			end -- 32^2
 			local distance = math.sqrt(dist2)
-			if dx * dirX + dzDir < distance * cosCone - 7 then continue end
+			if dx * dirX + dzDir < distance * cosCone - 7 then
+				continue
+			end
 			local h = hash(x, z)
 			stMid[h] = stamp
 			if actMid[h] == nil then
@@ -432,8 +486,8 @@ function Meadow:plan(view)
 		end
 	end
 
-	-- A 16 m square can reach 11.31 m beyond its centre. Remove it only
-	-- once even its far corner sits inside the 32 m middle ring.
+	-- A 16 m square can reach 11.31 m beyond its centre. Keep it until
+	-- the last corner has passed through the overlap with the close grass.
 	local fx0, fz0 = math.floor(eyeX / 16) * 16, math.floor(eyeZ / 16) * 16
 	for j = -4, 4 do
 		local z = fz0 + 16 * j + 8
@@ -444,9 +498,13 @@ function Meadow:plan(view)
 			local x = fx0 + 16 * i + 8
 			local dx = x - eyeX
 			local dist2 = dx * dx + dz2
-			if dist2 < 400 or dist2 > 4356 then continue end -- 20^2 .. 66^2
+			if dist2 > 4356 then
+				continue
+			end -- 66^2
 			local distance = math.sqrt(dist2)
-			if dx * dirX + dzDir < distance * cosCone - 12 then continue end
+			if dx * dirX + dzDir < distance * cosCone - 12 then
+				continue
+			end
 			local h = hash(x, z)
 			stFar[h] = stamp
 			if actFar[h] == nil then
@@ -467,8 +525,12 @@ function Meadow:plan(view)
 			local x = u0 + i * span
 			local dx = x - eyeX
 			local dist2 = dx * dx + dz * dz
-			if dist2 > (4 * span) ^ 2 then continue end
-			if dx * dirX + dz * dirZ < math.sqrt(dist2) * cosCone - 0.75 * span then continue end
+			if dist2 > (4 * span) ^ 2 then
+				continue
+			end
+			if dx * dirX + dz * dirZ < math.sqrt(dist2) * cosCone - 0.75 * span then
+				continue
+			end
 			local h = hash(x, z)
 			stOuter[h] = stamp
 			if actOuter[h] == nil then
@@ -512,14 +574,20 @@ function Meadow:plan(view)
 	-- A patch normally leaves one edge of the view and re-enters at
 	-- the other in this same call. Only park roots that stayed unused.
 	for _, patch in retired do
-		if patch.released then park(patch) end
+		if patch.released then
+			park(patch)
+		end
 	end
 	table.clear(retired)
 	for _, patch in actFar do
-		if patch then farRoots(patch, eyeX, eyeZ) end
+		if patch then
+			farRoots(patch, eyeX, eyeZ)
+		end
 	end
 	for _, patch in actOuter do
-		if patch then farRoots(patch, eyeX, eyeZ) end
+		if patch then
+			farRoots(patch, eyeX, eyeZ)
+		end
 	end
 end
 
@@ -536,9 +604,15 @@ function Meadow:land(s, t, force)
 				local id = hash(x, z)
 				local stamp = t + force * k * 3.2
 				local prev = track[id]
-				if not prev or stamp > prev then track[id] = stamp end
-				if z < self.trackMinZ then self.trackMinZ = z end
-				if z > self.trackMaxZ then self.trackMaxZ = z end
+				if not prev or stamp > prev then
+					track[id] = stamp
+				end
+				if z < self.trackMinZ then
+					self.trackMinZ = z
+				end
+				if z > self.trackMaxZ then
+					self.trackMaxZ = z
+				end
 				self.hasTrack = true
 			end
 		end
@@ -565,12 +639,16 @@ function Meadow:update(view, rider, t, sample, reset)
 			self.trackMinZ, self.trackMaxZ = math.huge, -math.huge
 		end
 	end
-	local blend = math.clamp((rider.speed - shutter.speedLo) / (shutter.speedHi - shutter.speedLo), 0, 1)
-	local open = shutter.enabled * blend * blend * (3 - 2 * blend)
+	local cam = workspace.CurrentCamera
+	local shutter = self.shutter
+	local open = shutter:frame(view, sample or rider, if cam then cam.FieldOfView else 60)
 	self.furrow:update(self, sample or rider, t, open)
 	self.roots:update(self.course, sample or rider, t, open)
-	if t < self.nextWind then return end
-	self.nextWind = t + 1 / 35
+	if t < self.nextWind and self.windPlan == self.stamp then
+		return
+	end
+	self.windPlan = self.stamp
+	self.nextWind = t + 1 / 72
 	-- Distant, static geometry still catches wind-driven light.
 	for _, kind in { "far", "strokes" } do
 		for _, patch in self.active[kind] do
@@ -589,22 +667,14 @@ function Meadow:update(view, rider, t, sample, reset)
 	local eyeX, eyeZ = eye.X, eye.Z
 	local lookX, lookZ = look.X, look.Z
 	local rightX, rightZ = right.X, right.Z
-	local cam = workspace.CurrentCamera
 	local tanH = 1.65
 	if cam then
 		local vp = cam.ViewportSize
 		tanH = math.tan(math.rad(cam.FieldOfView * 0.5)) * (vp.X / math.max(1, vp.Y)) * 1.18
 	end
 
-	-- Share the web shutter curve. Bend the leading and trailing edges
-	-- about the root so the whole patch stays put. Preserve the cut
-	-- made by the wheels and the edge of the rider's silhouette.
-	local exposure = shutter.shutter * open * Units.studs
 	Exposure.update(open)
-
-	local inner = shutter.riderInner ^ 2
-	local inverse = 1 / (shutter.riderOuter ^ 2 - inner)
-	local velocity = Vector3.new(-rider.vx, -math.clamp(rider.vy, -8, 8), -rider.vz)
+	local scale = Units.studs
 	local tWave = t * 2.6
 	local tFlut = t * 5.1
 	local hasTrack = self.hasTrack
@@ -615,82 +685,84 @@ function Meadow:update(view, rider, t, sample, reset)
 		local patch = animList[pi]
 		local dx, dz = patch.x - eyeX, patch.z - eyeZ
 		local d2 = dx * dx + dz * dz
-		if d2 > 1156 then continue end -- 34^2
 		local kind = patch.kind
 		local isNear = kind == "near"
 		local halfDiag = if isNear then 3.5 else 6.2
-		-- Frustum cull behind camera and outside horizontal FOV
-		local fwd = dx * lookX + dz * lookZ
-		if fwd < -halfDiag then continue end
-		local side = dx * rightX + dz * rightZ
-		if math.abs(side) > (if fwd > 0 then fwd * tanH else 0) + halfDiag then continue end
-
 		local checkTrack = hasTrack and patch.z >= trMinZ and patch.z <= trMaxZ
-		-- Beyond 16m with no active bike tracks, alternate even/odd wind ticks (~17.5 Hz, <0.35 px/step).
-		if d2 > 256 and not checkTrack and patch.parity ~= tickParity then continue end
+		-- A reused patch has no bind pose at the new location. Place it
+		-- directly in the current wind and shutter on its first frame,
+		-- before culling, so no stem is left at its previous location.
+		if not patch.fresh then
+			if d2 > 1156 then
+				continue
+			end
+			local fwd = dx * lookX + dz * lookZ
+			if fwd < -halfDiag then
+				continue
+			end
+			local side = dx * rightX + dz * rightZ
+			if math.abs(side) > math.max(0, fwd) * tanH + halfDiag then
+				continue
+			end
+			if d2 > 256 and not checkTrack and patch.parity ~= tickParity then
+				continue
+			end
+		end
+		patch.fresh = false
 
 		local dist = math.sqrt(d2)
 		paint(patch, t, dist)
 
-		local fade = if isNear then math.clamp((dist - 9) * 0.25, 0, 1) else math.clamp((dist - 22) * 0.1, 0, 1)
+		-- A corner can be much closer than the patch centre. Sink each
+		-- root below the terrain before the streaming window reaches it.
+		local start = if isNear then 5.7 elseif kind == "middle" then 12.5 else 14.5
+		local endAt = if isNear then 10.1 elseif kind == "middle" then 24 else 26
+		local invFade = 1 / (endAt * endAt - start * start)
+		local fall = if kind == "middle" or isNear then 0.53 else 0.61
 
 		local bones = patch.bones
 		local axArr, ayArr, azArr = patch.ax, patch.ay, patch.az
 		local phaseArr, noiseArr, fadeArr, keyArr = patch.phase, patch.noise, patch.fadeAmp, patch.rkey
 		local nBones = patch.boneCount
 		local sweep = patch.sweep
-		local proportion = if isNear then -0.88 elseif kind == "middle" then -0.64 else 0.69
-		local offset = velocity * (exposure * proportion * math.min(1, 0.4 + dist * 0.09))
-		local press = if isNear or kind == "middle" then open * Units.studs else 0
+		local flowers = kind == "flower" or kind == "buttercup"
+		local halfStroke = (if flowers then -0.5 else 0.5) * scale
+		local y0 = patch.origin.Y / scale - eye.Y + (if flowers then 0.36 else 0.18)
 		local bx, bz = patch.bx, patch.bz
-		local x0, z0 = patch.x - rider.x, patch.z - rider.z
 		local sign = if patch.flipped then -1 else 1
 		for i = 1, nBones do
 			local pushed = 0
 			if checkTrack then
 				local ts = track[keyArr[i]]
-				if ts then pushed = math.clamp((ts - t) * 0.75, 0, 1) end
+				if ts then
+					pushed = math.clamp((ts - t) * 0.75, 0, 1)
+				end
 			end
 			local flutter = math.sin(tFlut + noiseArr[i])
 			local rz = 0.13 + 0.11 * math.sin(tWave + phaseArr[i]) + 0.048 * flutter + pushed * 0.65
 			local rx = 0.075 * flutter
 			local cx, sx = math.cos(rx), math.sin(rx)
 			local cz, sz = math.cos(rz), math.sin(rz)
-			local dy = -patch.press * pushed - fadeArr[i] * fade
-			local x, z = x0 + sign * bx[i], z0 + sign * bz[i]
-			local k = math.clamp((x * x + z * z - inner) * inverse, 0, 1)
-			local stroke = offset * (0.5 * k)
-			local ax, ay, az = axArr[i], ayArr[i] + dy * Units.studs, azArr[i]
+			local ex, ez = dx + sign * bx[i], dz + sign * bz[i]
+			local fade = math.clamp((ex * ex + ez * ez - start * start) * invFade + fadeArr[i] * 0.08, 0, 1)
+			local dy = -patch.press * pushed - fall * fade * fade * (3 - 2 * fade)
+			if flowers then
+				-- Retreat below the canopy at the near end of the lens.
+				local clear = math.clamp((lensFull - math.sqrt(ex * ex + ez * ez)) / (lensFull - lensClear), 0, 1)
+				dy -= fall * clear * clear * (3 - 2 * clear)
+			end
+			local stroke = vector.zero
+			if open > 0 then
+				local ray = vector.create(ex, y0 + ayArr[i] / scale + dy, ez)
+				stroke = shutter:stroke(ray) * halfStroke
+			end
+			local ax, ay, az = axArr[i], ayArr[i] + dy * scale, azArr[i]
 			local r00, r01, r10, r11 = sign * cz, -sign * sz, cx * sz, cx * cz
 			local r20, r21, r22 = sign * sx * sz, sign * sx * cz, sign * cx
-			bones[i].Transform = CFrame.new(
-				ax - stroke.X,
-				ay - stroke.Y + 0.033 * press * k,
-				az - stroke.Z,
-				r00,
-				r01,
-				0,
-				r10,
-				r11,
-				-sx,
-				r20,
-				r21,
-				r22
-			)
-			sweep[i].Transform = CFrame.new(
-				ax + stroke.X,
-				ay + stroke.Y - 0.087 * press * k,
-				az + stroke.Z,
-				r00,
-				r01,
-				0,
-				r10,
-				r11,
-				-sx,
-				r20,
-				r21,
-				r22
-			)
+			bones[i].Transform =
+				CFrame.new(ax - stroke.X, ay - stroke.Y, az - stroke.Z, r00, r01, 0, r10, r11, -sx, r20, r21, r22)
+			sweep[i].Transform =
+				CFrame.new(ax + stroke.X, ay + stroke.Y, az + stroke.Z, r00, r01, 0, r10, r11, -sx, r20, r21, r22)
 		end
 	end
 end

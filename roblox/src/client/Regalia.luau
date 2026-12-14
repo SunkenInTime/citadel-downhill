@@ -2,23 +2,15 @@
 -- mesh. A pinned edge and six moving cross-sections serve all three cuts.
 local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
-local Data = require(script.Parent.Data)
 local rng = require(game:GetService("ReplicatedStorage").Engine.core.rng)
 local Regalia = {}
 Regalia.__index = Regalia
 local cloth = {}
-local patterns = {}
 local strips = 6
 local sides = 12
 
 local function texture(lane)
-	if not patterns[lane] then
-		local image =
-			assert(game:GetService("AssetService"):CreateEditableImage({ Size = Vector2.new(256, 1024) }))
-		image:WritePixelsBuffer(Vector2.zero, image.Size, Data.read("Regalia" .. lane))
-		patterns[lane] = Mesh.freeze(image)
-	end
-	return patterns[lane]
+	return Mesh.texture("Regalia" .. lane, Vector2.new(256, 1024))
 end
 
 local function silk(cut)

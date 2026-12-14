@@ -36,8 +36,19 @@ async function masonry(load, emit) {
   const {damask} = await load('render/objects/GateStandards');
   for (const [name, fn] of [['parapet',parapetPrims],['cairn',cairnPrims]]) {
     const [{geo,mat}]=fn();
-    const {position,normal,color}=geo.attributes;
-    emit(name, {material:mat, position:position.array, normals:normal.array, colors:color.array, indices:geo.index.array});
+    const {position,normal,color,blockId,uv}=geo.attributes;
+    // Each box spans [0,1]. The fortress atlas has twelve individual
+    // limestone samples above the brick strip. Pick one per block and
+    // crop the short faces so the chisel marks keep their proportions.
+    for (let i=0; i<uv.count; i++) {
+      const swatch = Math.floor(blockId.getX(i) * 12) % 12;
+      const w = Math.abs(normal.getZ(i)) > 0.65 ? 0.15 : 0.24;
+      const h = Math.abs(normal.getY(i)) > 0.65 ? 0.21 : 0.092;
+      uv.setXY(i, (swatch%4 + 0.5)/4 + (uv.getX(i)-0.5)*w,
+        (Math.floor(swatch/4)+0.5)/4 + (uv.getY(i)-0.5)*h);
+    }
+    emit(name, {material:mat, position:position.array, normals:normal.array, colors:color.array,
+      blocks:blockId.array, uv:uv.array, indices:geo.index.array});
   }
   for (const [name,mesh,attribute] of [['grille',culvertGrilles(),'metal'],['lamp',beacon(),'lacquer']]) {
     const geo = mesh.geometry;

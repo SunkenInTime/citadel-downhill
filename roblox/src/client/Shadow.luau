@@ -2,7 +2,7 @@
 -- and lifts on takeoff. The second projects the articulated pose along the sun.
 local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
-local sun = Vector3.new(unpack(require(game:GetService("ReplicatedStorage").Engine.config.look).SUN_DIR))
+local Silhouette = require(script.Parent.Silhouette)
 local textures = {}
 local Shadow = {}
 Shadow.__index = Shadow
@@ -50,12 +50,7 @@ end
 
 function Shadow.new(parent, practice)
 	return setmetatable({
-		cast = decals(
-			8,
-			parent,
-			if practice then Color3.fromHex("436399") else Color3.fromHex("101A28"),
-			if practice then 0x84391a else 0x633517
-		),
+		cast = Silhouette.new(parent, practice),
 		base = decals(
 			if practice then 1 else 1 + treadSteps,
 			parent,
@@ -104,9 +99,9 @@ function Shadow:update(course, rider, s, meadow)
 	local cast, base = self.cast, self.base
 	local grounded = s.air < 0.5 and s.wallRoll < 0.5
 	base.part.Transparency = if self.practice then (if grounded then 0.6 else 1) else 0.36
-	cast.part.Transparency = math.clamp((if self.practice then 0.785 else 0.72) + 0.024 * height, 0, 1)
 	if height >= 12 or math.abs(h - s.y) > 17 then
 		base.part.Transparency = 1
+		cast.part.Transparency = 1
 		return
 	end
 	local origin = Vector3.new(x, h, z)
@@ -117,7 +112,7 @@ function Shadow:update(course, rider, s, meadow)
 	local n = back:Cross(right).Unit
 	local ground = CFrame.new(origin + n * (if self.practice then 0.046 else 0.175))
 	local placement = Units.frame(ground)
-	cast.part.CFrame, base.part.CFrame = placement, placement
+	base.part.CFrame = placement
 	local sn, cs = math.sin(s.heading), math.cos(s.heading)
 	local along, across = back * cs + right * sn, right * cs - back * sn
 	if grounded then
@@ -126,36 +121,11 @@ function Shadow:update(course, rider, s, meadow)
 		disc(base, 1, Vector3.zero, Vector3.zero, Vector3.zero)
 	end
 	if meadow then track(self, meadow, ground) end
-	local light = sun / math.max(0.26, sun:Dot(n))
-	local function project(p)
-		local rel = p - origin
-		local v = rel - light * rel:Dot(n)
-		return right * v.X + back * v.Z
-	end
-	local function span(i, a, b, r)
-		local delta = b - a
-		local axis = if delta.Magnitude < 0.0001 then right.Unit else delta.Unit
-		local radius = r + height * 0.038
-		disc(cast, i, (a + b) / 2, delta / 2 + axis * radius, axis:Cross(n) * radius)
-	end
-	local root, rig = rider.root, rider.rig
-	local rear = project(root * Vector3.new(0, 0, 0.52))
-	local front = project(root * Vector3.new(0, 0, -0.52))
-	local hips = project(root * rig.Pelvis * Vector3.new(0, 1.04, 0.22))
-	local head = project(root * rig.Head * Vector3.new(0, 1.64, -0.18))
-	local bars = project(root * rig.ForkGroup * Vector3.new(0, 1.02, -0.43))
-	local crank = project(root * rig.CrankGroup * Vector3.new(0, 0.28, 0.06))
-	span(1, rear, project(root * Vector3.new(0, 0.64, 0.52)), 0.22)
-	span(2, front, project(root * Vector3.new(0, 0.64, -0.52)), 0.22)
-	span(3, crank, bars, 0.18)
-	span(4, crank, hips, 0.24)
-	span(5, hips, head, 0.34)
-	span(6, head, head, 0.265)
-	span(7, head, bars, 0.22)
-	span(8, rear, front, 0.135)
+	cast:update(rider, course, origin, n, height)
 end
 
 function Shadow:destroy()
+	self.cast.image:Destroy()
 	for _, batch in { self.cast, self.base } do
 		batch.part:Destroy()
 		batch.m:Destroy()

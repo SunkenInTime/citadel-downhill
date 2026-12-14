@@ -5,6 +5,7 @@ local Horizon = require(script.Parent.Horizon)
 local Terrain = require(script.Parent.Terrain)
 local Basin = require(script.Parent.Basin)
 local Meadow = require(script.Parent.Meadow)
+local CloudShade = require(script.Parent.CloudShade)
 local Structures = require(script.Parent.Structures)
 local Whitebox = require(script.Parent.Whitebox)
 local Rider = require(script.Parent.Rider)
@@ -27,9 +28,13 @@ function Scene.new()
 	local grade = Instance.new("ColorGradingEffect")
 	grade.TonemapperPreset = Enum.TonemapperPreset.Retro
 	grade.Parent = Lighting
+	local colour = Instance.new("ColorCorrectionEffect")
+	colour.Name = "Valley colour"
+	colour.Saturation = 0.03
+	colour.Parent = Lighting
 	local bloom = Instance.new("BloomEffect")
 	bloom.Name = "Sun bloom"
-	bloom.Intensity, bloom.Size, bloom.Threshold = 0.18, 16, 0.82
+	bloom.Intensity, bloom.Size, bloom.Threshold = 0.133, 16, 0.866
 	bloom.Parent = Lighting
 	local lens = Instance.new("DepthOfFieldEffect")
 	lens.Name = "Chase focus"
@@ -37,25 +42,45 @@ function Scene.new()
 	lens.Enabled = false
 	lens.Parent = Lighting
 	return setmetatable(
-		{ bloom = bloom, lens = lens, root = folder("Citadel Downhill", workspace), skies = {} },
+		{ colour = colour, bloom = bloom, lens = lens, root = folder("Citadel Downhill", workspace), skies = {} },
 		Scene
 	)
 end
 
 local function setSky(self, practice)
 	local layer = self.skies[practice]
-	if self.sky then self.sky.parent.Parent = nil end
+	if self.sky and self.sky ~= layer then
+		self.sky.parent.Parent = nil
+		self.sky.sky.Parent = nil
+	end
 	if not layer then
 		layer = Horizon.new(folder(if practice then "Studio" else "Valley"), practice)
 		self.skies[practice] = layer
 	end
 	layer.parent.Parent = self.root
 	self.sky = layer
+	layer.sky.Parent = Lighting
+	-- The web sun is 28 degrees above the cliff. Roblox's solar path also
+	-- depends on latitude. These angles reproduce SUN_DIR in world space.
+	Lighting.GeographicLatitude = 46.48938
+	Lighting.ClockTime = 8.05011
+	Lighting.GlobalShadows = true
+	Lighting.ShadowSoftness = 0.32
+	Lighting.Brightness = if practice then 0.92 else 1.66
+	Lighting.Ambient = if practice then Color3.fromRGB(202, 213, 237) else Color3.fromRGB(164, 174, 196)
+	Lighting.OutdoorAmbient = if practice then Color3.fromRGB(222, 230, 247) else Color3.fromRGB(191, 197, 214)
+	Lighting.EnvironmentDiffuseScale = if practice then 0.06 else 0.088
+	-- The grass and the solid ground cover the same grazing angles.
+	-- Keep their combined sky reflection below the pigment of the shade.
+	Lighting.EnvironmentSpecularScale = if practice then 0.15 else 0.072
+	self.colour.Enabled = not practice
 	self.bloom.Enabled = not practice
 	Lighting.ExposureCompensation = if practice then -0.04 else -0.05
-	Lighting.FogColor = Color3.fromHex("DDEAFA")
-	Lighting.FogStart = if practice then 43 * Units.studs else 5000
-	Lighting.FogEnd = if practice then 145 * Units.studs else 100000
+	-- Aerial and the alpine maps supply their own height fog. A second
+	-- dense fog pass here turns the high cobalt shadows lavender.
+	Lighting.FogColor = Color3.fromHex(if practice then "DDEAFA" else "BDC9FF")
+	Lighting.FogStart = (if practice then 43 else 156) * Units.studs
+	Lighting.FogEnd = (if practice then 145 else 154000) * Units.studs
 end
 
 -- Mesh conversion yields while Roblox freezes each piece. Keep the sky,
@@ -66,7 +91,9 @@ local function prepare(jobs, progress)
 	local finished, failure = 0, nil
 	local function build(job)
 		local ok, err = xpcall(job[2], debug.traceback)
-		if not ok then failure = failure or err end
+		if not ok then
+			failure = failure or err
+		end
 		job.done = true
 		finished += 1
 	end
@@ -86,7 +113,30 @@ local function prepare(jobs, progress)
 		end
 		task.wait()
 	end
-	if failure then error(failure) end
+	if failure then
+		error(failure)
+	end
+end
+
+-- Studio binds skinned parts and uploads large clusters over several
+-- renders after parenting. Keep the loading cover until the submitted
+-- geometry settles. Bound the wait for a minimized or throttled window.
+local function settle(firstLoad)
+	local stats = game:GetService("Stats")
+	local render = game:GetService("RunService").PreRender
+	local last, stable, started = 0, 0, os.clock()
+	local minimum = if firstLoad then 0.73 else 0.16
+	local frames = if firstLoad then 14 else 8
+	for frame = 1, 240 do
+		render:Wait()
+		local count = stats.SceneTriangleCount
+		stable = if count > 0 and math.abs(last - count) < 512 then stable + 1 else 0
+		local elapsed = os.clock() - started
+		if (stable >= 6 and frame >= frames and elapsed >= minimum) or elapsed > 3 then
+			return
+		end
+		last = count
+	end
 end
 
 -- A reset normally shares the visible course, even in a new practice spot.
@@ -101,12 +151,21 @@ function Scene:load(run, progress)
 			self.nextGround.parent:Destroy()
 			self.nextGround = nil
 		end
-		if self.meadow then self.meadow:destroy() end
-		if self.world then self.world:Destroy() end
+		if self.clouds then
+			self.clouds:clear()
+		end
+		if self.meadow then
+			self.meadow:destroy()
+		end
+		if self.world then
+			self.world:Destroy()
+		end
 		self.world = folder("Course", self.root)
 		self.ground = Terrain.new(folder("Slopes", self.world), c, practice)
 		self.meadow, self.structures, self.blocks = nil, nil, nil
-		if self.shadow then self.shadow:destroy() end
+		if self.shadow then
+			self.shadow:destroy()
+		end
 		self.shadow = Shadow.new(self.root, practice)
 		self.course = c
 	elseif self.nextGround and run.mode ~= "title" then
@@ -115,7 +174,16 @@ function Scene:load(run, progress)
 		self.nextGround = nil
 		self.ground.parent.Parent = self.world
 	end
+	local kit
 	prepare({
+		{
+			"Fitting the bike",
+			function()
+				if not self.rider then
+					kit = Rider.fit(self.root, point)
+				end
+			end,
+		},
 		{
 			if practice then "Laying out the grid" else "Raising the citadel",
 			function()
@@ -131,7 +199,9 @@ function Scene:load(run, progress)
 		{
 			"Carving the lower valley",
 			function()
-				if changed and not practice then Basin.place(self.world, c) end
+				if changed and not practice then
+					Basin.place(self.world, c)
+				end
 			end,
 		},
 		{
@@ -147,8 +217,7 @@ function Scene:load(run, progress)
 			function()
 				if practice then
 					if not self.blocks then
-						self.blocks =
-							Whitebox.new(self.world, c, if run.route == "yard" then run.grid.spots else {})
+						self.blocks = Whitebox.new(self.world, c, if run.route == "yard" then run.grid.spots else {})
 					end
 					while self.blocks.busy do
 						task.wait()
@@ -168,19 +237,33 @@ function Scene:load(run, progress)
 		{
 			"Growing the meadow",
 			function()
-				if practice then return end
+				if practice then
+					return
+				end
 				self.grass = self.grass or Meadow.pool(self.root)
 				self.meadow = self.meadow or Meadow.new(self.world, c, self.grass)
 				self.meadow:update(Units.metres(view.CFrame), s, run.t)
 			end,
 		},
 	}, progress)
-	if self.flocks then self.flocks.part.Parent = if practice then nil else self.root end
-	progress(0.9, "Fitting the bike")
-	self.rider = self.rider or Rider.new(self.root)
+	if self.flocks then
+		self.flocks.root.Parent = if practice then nil else self.root
+	end
+	Mesh.reserveForRide()
+	-- The weave, gloss and thread normals stay live. Allocate them after
+	-- the six sky faces and mountain pigments have left editable memory.
+	local firstLoad = self.rider == nil
+	self.rider = self.rider or Rider.new(self.root, false, false, kit)
 	self.spray = self.spray or Spray.new(self.root)
-	if run.ghost and not self.ghost then self.ghost = Rider.new(nil, true, true) end
+	if not practice and self.clouds == nil then
+		self.clouds = CloudShade.new() or false
+	end
+	if run.ghost and not self.ghost then
+		self.ghost = Rider.new(nil, true, true)
+	end
+	progress(0.94, if practice then "Checking the line" else "Lighting the valley")
 	self:draw(run, 1 / 60, view, false)
+	settle(firstLoad)
 	progress(1, "")
 	-- The title camera is more than two kilometres from the start. Use
 	-- idle title frames to stream the opening under a detached parent.
@@ -212,9 +295,14 @@ function Scene:draw(run, delta, view, showGhost)
 	if self.blocks then
 		self.blocks:update(run.s.runTime, sample.z)
 	else
+		if self.clouds then
+			self.clouds:update(self.ground, point, view.CFrame.LookVector, run.t, run.snap)
+		end
 		self.meadow:update(Units.metres(view.CFrame), run.s, run.t, sample, run.snap)
 		self.structures:update(point, run.s, eye, run.t)
-		if run.snap then self.flocks.flock:reset() end
+		if run.snap then
+			self.flocks.flock:reset()
+		end
 		self.flocks:update(view, run, delta)
 	end
 	local cape = self.rider.cape
