@@ -398,14 +398,49 @@ local function trial()
 			return tyre.touching
 		end)
 		controls:reset()
-		local jump=(tyre.marks[1].center-takeoff).Magnitude
-		assert(jump>5 and tyre.marks[2].time==last,"Tyre drew across a jump")
+		-- The test coroutine can resume after more than one ground
+		-- frame. Check the two stamps on either side of the actual gap.
+		local jump=0
+		for i=2,#tyre.marks do
+			if tyre.marks[i].time==last and tyre.marks[i-1].time>last then
+				jump=(tyre.marks[i-1].center-takeoff).Magnitude
+				break
+			end
+		end
+		assert(jump>5,string.format("Tyre gap %.2f m at %.3f (last %.3f, newest %.3f, prior %.3f)",
+			jump,r.s.runTime,last,tyre.marks[1].time,tyre.marks[2].time))
 		report.trailGap=jump
+	end
+	local function gateShadow()
+		assert(r.course.hf.sun and scene.world:FindFirstChild("Cast stone",true),"Missing detailed valley shadows")
+		local receivers={}
+		for _,p in scene.world:GetDescendants() do
+			if p.Name=="Cast stone" then
+				local tile=p.Parent
+				assert(tile.Name=="Ground" or tile.Name=="Causeway","Shadow detached from the ground")
+				assert(not p.Archivable and not receivers[tile],"Duplicate shadow on one tile")
+				receivers[tile]=true
+			end
+		end
+		-- The shadow of the first arch crosses z = -320 m. Both mesh
+		-- textures must see the same penumbra within the filtering margin.
+		local sun=require(script.Mesh).sunlight
+		local data=require(script.Data)
+		local left,right=data.read("Sun_-2_-5"),data.read("Sun_-2_-6")
+		local stride=sun.side*4
+		local offset=(sun.side-2*sun.border)*stride
+		local dark,light=0,0
+		for i=3,2*sun.border*stride-1,4 do
+			local a=buffer.readu8(left,i+offset)
+			assert(a==buffer.readu8(right,i),"Split in the arch shadow")
+			if a>120 then dark+=1 elseif a==0 then light+=1 end
+		end
+		assert(dark>sun.side and light>sun.side,"Lost the shadow or the opening beneath the first arch")
 	end
 	local function riderShadow()
 		local cast=scene.shadow.cast
 		assert(cast.part.Transparency<1 and cast.part:IsDescendantOf(workspace),"Missing ground shadow")
-		local pixels=cast.image:ReadPixelsBuffer(Vector2.zero,cast.image.Size)
+		local pixels=cast.image:ReadPixelsBuffer(cast.mask.offset,cast.mask.size)
 		local coverage,soft=0,0
 		for i=3,buffer.len(pixels)-1,4 do
 			local a=buffer.readu8(pixels,i)
@@ -415,19 +450,83 @@ local function trial()
 		assert(coverage>100 and coverage<buffer.len(pixels)/8 and soft>40,"Missing or solid shadow silhouette")
 		return buffer.tostring(pixels)
 	end
+	local function checkRims()
+		local mask=require(script.SunMask)
+		local mesh=require(script.Mesh)
+		local rider=scene.rider
+		local localMask=scene.shadow.cast.mask
+		local pixels=localMask.image:ReadPixelsBuffer(localMask.offset,localMask.size)
+		local size=localMask.size.X
+		local center=rider.root*Vector3.new(0,0.92,0)
+		-- The live wheel should be hollow, even after texture filtering.
+		-- Sample both rings in the same world pose as the displayed skin.
+		for _,name in {"RearWheel","FrontWheel"} do
+			local hub=Vector3.new(unpack(mesh.nodes[name].offset))
+			local frame=rider.root*rider.rig[name]
+			local function ring(radius)
+				local sum=0
+				for i=1,32 do
+					local a=i*math.pi/16
+					local p=frame*(hub+Vector3.new(0,math.sin(a),math.cos(a))*radius)-center
+					local x=math.floor((0.5+p:Dot(mask.east)/mask.span)*size)
+					local y=math.floor((0.5-p:Dot(mask.up)/mask.span)*size)
+					sum+=buffer.readu8(pixels,4*(y*size+x)+3)
+				end
+				return sum/32
+			end
+			local rim,inside=ring(0.32),ring(0.19)
+			assert(rim>115 and rim>inside+25,string.format("%s lost its spokes and rim (%.1f, %.1f)",name,rim,inside))
+		end
+	end
+	local function checkBar()
+		local blocks=scene.blocks
+		assert(blocks.parent:FindFirstChild("Practice shadows"),"No projected ramp shadows")
+		local moving=assert(blocks.moving,"No moving practice shadows")
+		local model
+		for _,p in blocks.props do if p.item.kind=="hurdle" then model=p break end end
+		local item=assert(model,"Missing hurdle").item
+		local hit,success=item.hit,item.success
+		local function extent(t)
+			blocks:update(t,item.z)
+			local left=math.huge
+			for _,id in model.shadow.ids do
+				local p=moving.mesh:GetPosition(id)
+				assert(math.abs(p.Y-blocks.course.hf:heightAt(p.X,p.Z))<0.09,"Floating hurdle shadow")
+				left=math.min(left,p.X)
+			end
+			return item.x-left
+		end
+		item.hit,item.success=0,false
+		local upright,fallen=extent(0),extent(0.2)
+		item.hit,item.success=hit,success
+		assert(upright>5 and upright>fallen+0.55 and math.abs(extent(0)-upright)<0.01,"Bar shadow missed a hit or reset")
+		blocks:update(r.s.runTime,r.s.z)
+	end
 	-- Pedal from rest just like a first ride. Cross the fixed measurement
 	-- line used by the web test instead of estimating time to touchdown.
 	local function measureJump()
 		local rest=riderShadow()
+		checkRims()
 		local start=r.s.z
-		local airborne=false
+		local airborne,onRamp=false,false
 		controls:down("W","up","key")
 		waitFor("landing",function()
 			airborne=airborne or r.s.mode=="air"
+			local shadow=scene.shadow
+			if shadow.cast.hasDeck and shadow.hit.deck then
+				onRamp=true
+				local cast=shadow.cast
+				local base=cast.part.Position/require(script.Units).studs
+				local high=-math.huge
+				for _,id in cast.deck.ids do high=math.max(high,base.Y+cast.m:GetPosition(id).Y) end
+				assert(high>shadow.hit.h-0.3,"Shadow sank below the ramp")
+			end
+			if r.draw.air>0.5 then assert(shadow.base.part.Transparency==1,"Contact shadow stuck in the air") end
 			assert(r.s.runTime<10,"Ramp not reached at "..r.s.z.." in "..r.s.mode)
 			return start-r.s.z>=61
 		end)
 		controls:up("W")
+		assert(onRamp,"No shadow on ramp")
 		local distance=r.jumps[r.spot]
 		assert(airborne and r.s.mode=="ground" and distance and distance>10,
 			"No completed jump at "..r.s.z.." in "..r.s.mode.." ("..app.feedback.readout..")")
@@ -439,6 +538,7 @@ local function trial()
 
 	ready("title")
 	skyCheck()
+	gateShadow()
 	assert(scene.world:FindFirstChild("Meadow grain",true),"Missing terrain finish")
 	assert(scene.clouds and scene.world:FindFirstChild("Passing light",true),"Missing moving light on the meadow")
 	checkTileSnapshots()
@@ -551,6 +651,7 @@ local function trial()
 	app:command("confirm","key")
 	checkMode()
 	assert(r.spot==2 and r.waiting and r.route=="yard" and not scene.lens.Enabled)
+	checkBar()
 	-- Track and lighting data must retire with the hill. Keep just
 	-- the skins, with both ends of every moving blade off the grid.
 	assert(not scene.meadow and scene.grass==grass)

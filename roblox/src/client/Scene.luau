@@ -312,7 +312,7 @@ function Scene:draw(run, delta, view, showGhost)
 	cape.drive.still = if run.s.stillness > 0 then 1 else 0
 	cape.drive.updraft = if run.course:updraftAt(sample.x, sample.y, sample.z) then 1 else 0
 	cape.drive.chargeLeft = run.s.glideCharge / (1.6 + 0.2 * run.s.tier)
-	self.rider:shade(run.s.shadowed, delta, run.snap)
+	self.rider:shade(Shadow.occlusion(run.course.hf, sample, run.s.shadowed), delta, run.snap)
 	self.rider:update(sample, delta, run.snap)
 	self.shadow:update(run.course, self.rider, sample, self.meadow)
 	self.spray:update(run, view, delta, self.rider)

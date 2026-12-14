@@ -143,8 +143,7 @@ local plain = Color3.new(1, 1, 1)
 -- The real sun also falls away in shade. A light cool tint here lets
 -- the folds keep their blue without tinting skin and hair twice.
 local shaded = Color3.fromRGB(226, 232, 251)
-function Rider:shade(covered, dt, snap)
-	local target = if covered then 1 else 0
+function Rider:shade(target, dt, snap)
 	local old = self.lane or 0
 	if old == target then
 		return

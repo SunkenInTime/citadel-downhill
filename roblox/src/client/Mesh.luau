@@ -13,6 +13,9 @@ local catalogue = game:GetService("HttpService"):JSONDecode(storage:WaitForChild
 local Mesh = {
 	nodes = catalogue.nodes,
 	bones = catalogue.bones,
+	caster = catalogue.caster,
+	propBoxes = catalogue.propBoxes,
+	sunlight = catalogue.sunlight,
 	backs = catalogue.backs,
 	collar = catalogue.collar,
 	moss = catalogue.moss,
@@ -28,14 +31,25 @@ local loading = {}
 -- one in the same frame. Share the staging slot and cache the frozen
 -- result. Other builders can keep decoding geometry while this yields.
 local staging = false
+function Mesh.image(id, size)
+	-- A mesh conversion can temporarily hold both the working mesh
+	-- and its frozen copy. Let that slot drain before failing a load.
+	for _ = 1, 24 do
+		local image = assets:CreateEditableImage({ Size = size })
+		if image then return image end
+		task.wait()
+	end
+	error("Cannot allocate texture " .. id)
+end
+
 local function upload(id, size)
 	local bytes = Data.read(id)
-	local image = assert(assets:CreateEditableImage({ Size = size }), "Cannot allocate texture " .. id)
+	local image = Mesh.image(id, size)
 	image:WritePixelsBuffer(Vector2.zero, size, bytes)
 	return Mesh.freeze(image)
 end
 
-function Mesh.texture(id, size)
+function Mesh.texture(id, size, streaming)
 	while staging and not maps[id] do
 		task.wait()
 	end
@@ -48,7 +62,7 @@ function Mesh.texture(id, size)
 	if not ok then
 		error(content)
 	end
-	maps[id] = content
+	if not streaming then maps[id] = content end
 	return content
 end
 

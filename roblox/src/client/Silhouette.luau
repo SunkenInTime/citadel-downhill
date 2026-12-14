@@ -1,37 +1,26 @@
 --!native
 --!optimize 2
--- Short-range sun shadow. At the valley scale the entire wheel is a
--- fraction of a stud. Draw one coverage mask in the plane of the sun:
--- the rims, joints and cloth can overlap without darkening one another.
+-- A parallel ray per sample. The field and upper surface have separate
+-- vertices so no triangle can stretch from a takeoff lip to the floor.
 local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
 local Field = require(script.Parent.Field)
-local sun = Vector3.new(unpack(require(game.ReplicatedStorage.Engine.config.look).SUN_DIR)).Unit
-local east = Vector3.new(sun.Z, 0, -sun.X).Unit
-local up = sun:Cross(east)
-local size, span, cells = 80, 3.6, 8
-local density, mid = size / span, size / 2
-local maxReach = 9
-local padding = maxReach * 2
-local pitch = size + 2 * padding
-local originIndex = padding * (pitch + 1)
+local SunMask = require(script.Parent.SunMask)
+local Course = require(game.ReplicatedStorage.Engine.world.Track).Course
+local sun, east, up, span = SunMask.sun, SunMask.east, SunMask.up, SunMask.span
+local cells = 12
 local Silhouette = {}
 Silhouette.__index = Silhouette
-local bind = {}
-for name, node in Mesh.nodes do
-	bind[name] = Vector3.new(unpack(node.offset))
-end
 
-local rim = {}
-for i = 0, 16 do
-	local angle = i * math.pi / 8
-	rim[i] = vector.create(0, 0.32 * math.sin(angle), 0.32 * math.cos(angle))
-end
-
-function Silhouette.new(parent, practice)
-	local m = Mesh.editable()
-	local ids, uv, plane = {}, {}, {}
-	local function face(a, b, c) m:SetFaceUVs(m:AddTriangle(ids[a], ids[b], ids[c]), { uv[a], uv[b], uv[c] }) end
+local function grid(m, floor, slot)
+	local ids, uv, plane, colors = {}, {}, {}, {}
+	local function face(a, b, c)
+		local f = m:AddTriangle(ids[a], ids[b], ids[c])
+		m:SetFaceUVs(f, { uv[a], uv[b], uv[c] })
+		if floor then
+			m:SetFaceColors(f, { colors[a], colors[b], colors[c] })
+		end
+	end
 	for j = 0, cells do
 		for i = 0, cells do
 			local u, v = i / cells, j / cells
@@ -39,196 +28,230 @@ function Silhouette.new(parent, practice)
 			local n = #ids + 1
 			plane[n] = p
 			ids[n] = m:AddVertex(p)
-			uv[n] = m:AddUV(Vector2.new(u, v))
+			uv[n] = m:AddUV(Vector2.new(u, (slot + v) / SunMask.slots))
+			if floor then
+				colors[n] = m:AddColor(Color3.new(1, 1, 1), 1)
+			end
 			if i > 0 and j > 0 then
 				face(n - cells - 2, n - 1, n - cells - 1)
 				face(n - cells - 1, n - 1, n)
 			end
 		end
 	end
+	return {
+		ids = ids,
+		uv = uv,
+		colors = colors,
+		pos = table.clone(plane),
+		plane = plane,
+		alpha = table.create(#ids, 1),
+		texels = table.create(#ids),
+	}
+end
+
+function Silhouette.new(parent, practice, slot)
+	local m = Mesh.editable()
+	local field, deck = grid(m, true, slot), grid(m, false, slot)
 	local part, mesh = Mesh.animated(m, "Rider shadow")
-	local image = assert(game.AssetService:CreateEditableImage({ Size = Vector2.new(size, size) }))
-	local blank = buffer.create(size * size * 4)
-	local tint = if practice then 0x84391a else 0x4b2809
-	for i = 0, size * size - 1 do
-		buffer.writeu32(blank, i * 4, tint)
-	end
-	part.TextureContent = Content.fromObject(image)
+	local mask = SunMask.new(practice, slot)
+	part.TextureContent = Content.fromObject(mask.image)
+	part.Material = Enum.Material.Plastic
 	part.Transparency = 1
 	part.Parent = parent
 	return setmetatable({
 		part = part,
 		m = mesh,
-		ids = ids,
-		plane = plane,
-		pos = table.clone(plane),
-		image = image,
-		mask = buffer.create(pitch * pitch),
-		rows = buffer.create(pitch * pitch),
-		pixels = buffer.create(size * size * 4),
-		blank = blank,
+		field = field,
+		deck = deck,
+		mask = mask,
+		image = mask.image,
 		practice = practice,
+		hasDeck = true,
+		slot = slot,
 	}, Silhouette)
 end
 
-local function stamp(mask, a, b, r)
-	local x, y = a.X, a.Y
-	local dx, dy = b.X - x, b.Y - y
-	local inv = 1 / math.max(0.0001, dx * dx + dy * dy)
-	local lo = math.max(1, math.floor(math.min(x, b.X) - r))
-	local hi = math.min(size - 2, math.ceil(math.max(x, b.X) + r))
-	local top = math.max(1, math.floor(math.min(y, b.Y) - r))
-	local bottom = math.min(size - 2, math.ceil(math.max(y, b.Y) + r))
-	local limit = (r + 0.5) ^ 2
-	for j = top, bottom do
-		local v = j - y
-		for i = lo, hi do
-			local u = i - x
-			local k = math.clamp((u * dx + v * dy) * inv, 0, 1)
-			local d2 = (u - k * dx) ^ 2 + (v - k * dy) ^ 2
-			if d2 < limit then
-				local a = math.min(255, math.floor((r + 0.5 - math.sqrt(d2)) * 255))
-				local index = originIndex + j * pitch + i
-				if a > buffer.readu8(mask, index) then
-					buffer.writeu8(mask, index, a)
-				end
-			end
+-- Solve for distance along the light ray, in metres. A ray can land a long
+-- way downhill during a jump. Re-sample the slope there instead of extending
+-- the tangent at the tyres across the valley.
+local function landing(hf, p)
+	local h = hf.h.data
+	local t, scale = 0, 1 / sun.Y
+	for _ = 1, 5 do
+		local a = p - sun * t
+		local floor = Field.height(hf, h, a.X, a.Z)
+		local dx = (Field.height(hf, h, a.X + 0.5, a.Z) - floor) * 2
+		local dz = (Field.height(hf, h, a.X, a.Z + 0.5) - floor) * 2
+		scale = 1 / math.max(0.16, sun.Y - sun.X * dx - sun.Z * dz)
+		local error = a.Y - floor
+		if math.abs(error) < 0.012 then
+			break
 		end
+		t += math.clamp(error * scale, -12, 12)
+	end
+	return p - sun * t, scale
+end
+
+-- A rider can cross a very narrow cast. Test the sunlight reaching the
+-- chest, not the ground directly under the wheels. Above a walkway or in
+-- flight the course's volumetric ceiling still determines the light.
+function Silhouette.occlusion(hf, sample, covered)
+	if not hf.sun and covered ~= nil then
+		return if covered then 1 else 0
+	end
+	local height = sample.y - Field.height(hf, hf.h.data, sample.x, sample.z)
+	if hf.sun and math.abs(height) < 0.55 then
+		local p = landing(hf, vector.create(sample.x, sample.y + 0.9, sample.z))
+		return Field.occlusion(hf, p.X, p.Z)
+	end
+	-- The network pose contains no lighting flags. Use the same chest
+	-- height test as the local simulation for walls, jumps and Endless.
+	if covered == nil then
+		covered = height + 0.9 < hf:ceilingAt(sample.x, sample.z)
+	end
+	return if covered then 1 else 0
+end
+
+local function opacity(self, i, value)
+	local field = self.field
+	if field.alpha[i] ~= value then
+		field.alpha[i] = value
+		self.m:SetColorAlpha(field.colors[i], value)
 	end
 end
 
--- The light reaches bare stone at a single height. In the meadow
--- the same shadow lands at the tips, along the stems and at the roots.
--- Spread it across the blade height before compositing with the grass.
--- A tent filter has a second difference of [1, -2, 1] at -r, 0, r.
--- Integrating twice gives a constant number of reads per output pixel
--- even for the wide penumbra. Padded texels are always transparent.
-local function feather(self, reach, left, right, top, bottom)
-	local src, tmp, rgba = self.mask, self.rows, self.pixels
-	buffer.fill(tmp, 0, 0)
-	buffer.copy(rgba, 0, self.blank)
-	local x0, x1 = math.max(1, math.floor(left)), math.min(size - 2, math.ceil(right))
-	local y0, y1 = math.max(1, math.floor(top)), math.min(size - 2, math.ceil(bottom))
-	local scale = 1 / (reach * reach)
-	for y = y0, y1 do
-		local base = originIndex + y * pitch
-		local slope, value = 0, 0
-		for i = base + x0 - reach, base + x1 + reach - 2 do
-			slope += buffer.readu8(src, i - reach) + buffer.readu8(src, i + reach) - 2 * buffer.readu8(src, i)
-			value += slope
-			buffer.writeu8(tmp, i + 1, math.round(value * scale))
+-- Forward and lateral axes match Course.deckHeight. Eliminate lateral
+-- position: even on a curved kicker the intersection is a 1-D solve.
+local function deckPoint(d, ray, df, du)
+	local x, z = ray.X - d.x, ray.Z - d.z
+	local u, f = x * d.cos - z * d.sin, -x * d.sin - z * d.cos
+	local slope, len = d.slope, d.len
+	local rate = sun.Y - df * slope
+	local t = (ray.Y - d.y0 - f * slope) / math.max(0.12, rate)
+	local ramp = d.kind == "ramp"
+	if ramp then
+		for _ = 1, 3 do
+			local p = math.clamp((f - t * df) / len, 0, 1)
+			local rise = d.rampH * p ^ d.rampExp
+			local gradient = d.rampExp * rise / math.max(0.001, len * p)
+			t += (ray.Y - d.y0 - f * slope - t * rate - rise) / math.max(0.12, rate - df * gradient)
 		end
 	end
-	local offset = reach * pitch
-	for x = math.max(1, x0 - reach + 1), math.min(size - 2, x1 + reach - 1) do
-		local slope, value = 0, 0
-		for y = y0 - reach, math.min(size - 3, y1 + reach - 2) do
-			local i = originIndex + x + y * pitch
-			slope += buffer.readu8(tmp, i - offset) + buffer.readu8(tmp, i + offset) - 2 * buffer.readu8(tmp, i)
-			value += slope
-			if y >= 0 then
-				buffer.writeu8(rgba, ((y + 1) * size + x) * 4 + 3, math.round(value * scale))
-			end
-		end
-	end
-	self.image:WritePixelsBuffer(Vector2.zero, self.image.Size, rgba)
+	f, u = f - t * df, u - t * du
+	local edge = math.min(d.halfW - math.abs(u), len - f, if ramp then f else len + f)
+	f, u = math.clamp(f, if ramp then 0 else -len, len), math.clamp(u, -d.halfW, d.halfW)
+	local y = d.y0 + f * slope + (if ramp then d.rampH * (f / len) ^ d.rampExp else 0)
+	return vector.create(d.x + u * d.cos - f * d.sin, y, d.z - u * d.sin - f * d.cos), edge
 end
 
-local function paint(self, rider, center, cover)
-	local mask = self.mask
-	buffer.fill(mask, 0, 0)
-	local function project(world)
-		local d = world - center
-		return vector.create(mid + vector.dot(d, east) * density, mid - vector.dot(d, up) * density, 0)
+local function receiver(course, origin, center, floor)
+	local nearby = Course:get(course.deckB, center.Z)
+	if not nearby then
+		return nil
 	end
-	local root, rig = rider.root, rider.rig
-	local function joint(name, offset) return project(root * (rig[name] * (bind[name] + (offset or vector.zero)))) end
-	local left, right, top, bottom = size, 0, size, 0
-	local function line(a, b, width)
-		local r = density * width
-		left = math.min(left, math.min(a.X, b.X) - r)
-		right = math.max(right, math.max(a.X, b.X) + r)
-		top = math.min(top, math.min(a.Y, b.Y) - r)
-		bottom = math.max(bottom, math.max(a.Y, b.Y) + r)
-		stamp(mask, a, b, r)
-	end
-	local function wheel(name)
-		local frame, hub = root * rig[name], bind[name]
-		local start = project(frame * (hub + rim[0]))
-		for i = 1, 16 do
-			local finish = project(frame * (hub + rim[i]))
-			line(start, finish, 0.033)
-			start = finish
+	local best, closest = nil, 4
+	for _, d in nearby do
+		if math.abs(d.x - origin.X) > d.halfW + d.len + 32 then
+			continue
 		end
-		return project(frame * hub)
-	end
-	local rear, front = wheel("RearWheel"), wheel("FrontWheel")
-	local crank, fork = joint("CrankGroup"), joint("ForkGroup")
-	local hips, neck = joint("Pelvis"), joint("Head")
-	line(rear, crank, 0.035)
-	line(rear, hips, 0.036)
-	line(crank, hips, 0.044)
-	line(hips, fork, 0.045)
-	line(crank, fork, 0.048)
-	line(fork, front, 0.043)
-	line(hips, neck, 0.18)
-	line(neck, joint("Head", vector.create(0, 0.16, -0.06)), 0.115)
-	for _, side in { "L", "R" } do
-		local elbow, shoulder = joint("Forearm" .. side), joint("UpperArm" .. side)
-		local ankle, knee = joint("Boot" .. side), joint("Shin" .. side)
-		line(shoulder, elbow, 0.076)
-		line(elbow, joint("Forearm" .. side, vector.create(0, -0.08, -0.27)), 0.048)
-		line(joint("Thigh" .. side), knee, 0.103)
-		line(knee, ankle, 0.074)
-		line(ankle, joint("Boot" .. side, vector.create(0, -0.055, -0.147)), 0.064)
-	end
-	local cape = rider.cape
-	local origin = cape.part.Position / Units.studs
-	for j = 0, cape.rows - 1 do
-		local first = j * cape.cols + 1
-		local a = project(origin + cape.points[first])
-		for k = 3, cape.cols - 1, 3 do
-			local b = project(origin + cape.points[first + k])
-			line(a, b, 0.043)
-			a = b
+		local p, edge = deckPoint(d, center, -sun.X * d.sin - sun.Z * d.cos, sun.X * d.cos - sun.Z * d.sin)
+		if p.Y > center.Y + 0.45 or p.Y < floor.Y - 1 then
+			continue
+		end
+		local gap = math.max(-edge, 0)
+		if gap < closest then
+			best, closest = d, gap
 		end
 	end
-	feather(self, 2 + math.round((maxReach - 2) * cover), left, right, top, bottom)
+	return best
 end
 
-function Silhouette:update(rider, course, origin, normal, height)
-	local lane = rider.lane or 0
-	local gain = if self.practice then 0.28 else 0.51 * (1 - lane * 0.95)
-	gain *= 1 - math.clamp(height / 9, 0, 1)
-	local incidence = sun:Dot(normal)
-	if incidence <= 0.12 or gain < 0.025 then
+local function onDeck(self, d, center, base)
+	local deck = self.deck
+	local df, du = -sun.X * d.sin - sun.Z * d.cos, sun.X * d.cos - sun.Z * d.sin
+	for i, v in deck.plane do
+		local p, edge = deckPoint(d, center + v, df, du)
+		local offset = p - center
+		-- Re-project after clipping to the sides and lip. This preserves
+		-- the scale of the part of the wheel still touching the ramp.
+		deck.texels[i] = Vector2.new(
+			math.clamp(0.5 + vector.dot(offset, east) / span, 0, 1),
+			(self.slot + math.clamp(0.5 - vector.dot(offset, up) / span, 0, 1)) / SunMask.slots
+		)
+		deck.pos[i] = p - base + Vector3.yAxis * (if self.practice then 0.062 else 0.08)
+		opacity(self, i, math.clamp(0.5 - edge * 3, 0, 1))
+	end
+	self.m:BatchSetValues(deck.uv, deck.texels)
+	self.m:BatchSetValues(deck.ids, deck.pos)
+	self.hasDeck = true
+end
+
+function Silhouette:update(rider, course, origin, hit, height, visibility, repaint)
+	local hf, field = course.hf, self.field
+	local lane = if hf.sun and not hit.walkway and not hit.deck then 0 else rider.lane or 0
+	local gain = if self.practice then 0.43 else 0.66 * (1 - lane * 0.95)
+	gain *= visibility * (1 - math.clamp((height - 2) / 15, 0, 1))
+	if gain < 0.025 then
 		self.part.Transparency = 1
 		return
 	end
 	local center = rider.root * Vector3.new(0, 0.92, 0)
-	local light = sun / math.max(0.23, incidence)
-	local offset = center - origin
-	local hf = course.hf
-	local onField = not self.practice and math.abs(origin.Y - Field.height(hf, hf.h.data, origin.X, origin.Z)) < 0.25
-	local cover = if onField
-		then Field.map(hf, hf.map.data, origin.X, origin.Z, 0) * (1 - Field.map(hf, hf.map.data, origin.X, origin.Z, 3))
-		else 0
-	local lift = 0.026 + 0.209 * cover
-	local base = offset - light * (offset:Dot(normal) - lift)
-	for i, vertex in self.plane do
-		local d = vertex - light * vertex:Dot(normal)
-		if onField then
-			-- Follow the actual receiver when rolling over a crest.
-			local p = origin + base + d
-			local ground = Field.height(hf, hf.h.data, p.X, p.Z) + lift
-			d += light * math.clamp(ground - p.Y, -0.8, 0.8)
+	local base, scale = landing(hf, center)
+	local d = hit.deck or receiver(course, origin, center, base)
+	local stone = not d
+		and (hit.walkway or hit.stone and math.abs(origin.Y - Field.height(hf, hf.h.data, origin.X, origin.Z)) > 0.25)
+	local cover = 0
+	if stone then
+		local n = vector.create(hit.nx, hit.ny, hit.nz)
+		local ray = sun / math.max(0.16, vector.dot(n, sun))
+		base = center - ray * vector.dot(center - origin, n) + n * 0.056
+		for i, v in field.plane do
+			field.pos[i] = v - ray * vector.dot(v, n)
+			opacity(self, i, 1)
 		end
-		self.pos[i] = d
+	else
+		if not self.practice then
+			cover = Field.map(hf, hf.map.data, base.X, base.Z, 0) * (1 - Field.map(hf, hf.map.data, base.X, base.Z, 3))
+		end
+		local h = hf.h.data
+		local lift = if self.practice then 0.054 else 0.036 + 0.239 * cover
+		for i, v in field.plane do
+			local p = base + v
+			for _ = 1, 3 do
+				local delta = Field.height(hf, h, p.X, p.Z) + lift - p.Y
+				p += sun * math.clamp(delta * scale, -5, 5)
+				if math.abs(delta) < 0.018 then
+					break
+				end
+			end
+			field.pos[i] = vector.create(p.X, Field.height(hf, h, p.X, p.Z) + lift, p.Z) - base
+			-- When the wheel is in sun and the cape is in shade, darken
+			-- only the part of the ground still receiving direct light.
+			if hf.sun and not d then
+				opacity(self, i, 1 - Field.occlusion(hf, p.X, p.Z) * 0.96)
+			end
+		end
 	end
-	self.m:BatchSetValues(self.ids, self.pos)
-	self.part.CFrame = CFrame.new((base + origin) * Units.studs)
+	self.m:BatchSetValues(field.ids, field.pos)
+	if d then
+		onDeck(self, d, center, base)
+	elseif self.hasDeck then
+		for i in self.deck.ids do
+			self.deck.pos[i] = vector.zero
+			if not hf.sun then
+				opacity(self, i, 1)
+			end
+		end
+		self.m:BatchSetValues(self.deck.ids, self.deck.pos)
+		self.hasDeck = false
+	end
+	-- The last occupant of a pooled slot may have left the ground out
+	-- of view. Refresh the first visible frame even between pose ticks.
+	if repaint or self.part.Transparency == 1 then
+		self.mask:paint(rider, center, 2 + math.round(cover * 1.25 + height * 0.51))
+	end
+	self.part.CFrame = CFrame.new(base * Units.studs)
 	self.part.Transparency = 1 - gain
-	paint(self, rider, center, cover)
 end
 
 return Silhouette

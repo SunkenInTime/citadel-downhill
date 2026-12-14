@@ -138,7 +138,7 @@ function Crew:update(elapsed)
 		self.stream:FireServer(self.serial,self.sequence,Pose.pack(s))
 		self.sent=now+Pose.interval
 	end
-	self.rivals:draw(s,elapsed,now)
+	self.rivals:draw(s,elapsed,now,app.run.course,app.run.mode=="park")
 end
 
 function Crew:toggle()

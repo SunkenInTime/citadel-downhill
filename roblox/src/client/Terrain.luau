@@ -6,7 +6,8 @@ local Units = require(script.Parent.Units)
 local Mesh = require(script.Parent.Mesh)
 local Finish = require(script.Parent.Finish)
 local Light = require(script.Parent.MeadowLight)
-local fieldSample = require(script.Parent.Field).height
+local Field = require(script.Parent.Field)
+local fieldSample = Field.height
 local Forest = require(script.Parent.Forest)
 local Grid = require(script.Parent.TileGrid)
 local Terrain = {}
@@ -105,9 +106,9 @@ function Terrain.cloud(x, z, t)
 	return smooth(0.59, 0.79, (r0 + (r1 - r0) * dz) / 255)
 end
 
-local function surface(x, z, wall, facing, ceiling, cloud, cover)
+local function surface(x, z, wall, facing, occlusion, cloud, cover)
 	local spur = Light.spur(x, z, wall, cover)
-	local shade = 1 - (1 - smooth(0.13, 0.6, ceiling)) * (1 - spur)
+	local shade = 1 - (1 - occlusion) * (1 - spur)
 	local slope = 0.74 + 0.26 * smooth(0.17, 0.37, facing)
 	local gain = slope + (1.1 - slope) * smooth(wall + 2, wall + 7, x)
 	local dome, tall = Terrain.stand(x, z)
@@ -166,19 +167,24 @@ function Terrain.light(field, x, z, wall)
 	local gx, gz = du / cell, -dv / cell
 	local facing = (-gx * 0.79 + 0.47 - gz * 0.39) / math.sqrt(gx * gx + 1 + gz * gz)
 	local ceilData = field.ceil.data
-	local a = buffer.readf32(ceilData, k00)
-	local b = buffer.readf32(ceilData, k10)
-	local d = buffer.readf32(ceilData, k01)
-	local e = buffer.readf32(ceilData, k11)
-	local ceiling = (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v
+	local sun = field.sun
+	local occlusion
+	if sun then
+		occlusion = Field.occlusion(field, x, z)
+	else
+		local a, b = buffer.readf32(ceilData, k00), buffer.readf32(ceilData, k10)
+		local d, e = buffer.readf32(ceilData, k01), buffer.readf32(ceilData, k11)
+		occlusion = smooth(0.13, 0.6, (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v)
+	end
 	local cover = if x > wall + 8 then fieldSample(field, ceilData, wall - 0.6, z) else 0
-	return surface(x, z, wall, facing, ceiling, Terrain.cloud(x, z, 0), cover)
+	return surface(x, z, wall, facing, occlusion, Terrain.cloud(x, z, 0), cover)
 end
 
-local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover)
+local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover, sun, gain)
 	local facing = (0.47 - dx * 0.79 - dz * 0.39) / math.sqrt(dx * dx + 1 + dz * dz)
+	local occlusion = if sun then buffer.readu8(sun, offset / 4) * gain else smooth(0.13, 0.6, buffer.readf32(ceilData, offset))
 	local shade, value, slope =
-		surface(x, z, wall, facing, buffer.readf32(ceilData, offset), Terrain.cloud(x, z, 0), cover)
+		surface(x, z, wall, facing, occlusion, Terrain.cloud(x, z, 0), cover)
 	local crop = buffer.readu8(mapData, offset) * (1 / 255)
 	local flowers = buffer.readu8(mapData, offset + 1) * (1 / 255)
 	local lane = buffer.readu8(mapData, offset + 2) * (1 / 255)
@@ -219,15 +225,16 @@ local function groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cov
 	ug += (blueG - ug) * stone
 	ub += (blueB - ub) * stone
 
-	return sr + (ur - sr) * shade, sg + (ug - sg) * shade, sb + (ub - sb) * shade, shade, slope, crop, stone
+	local contact = if x > wall - 10 then 1 - math.exp(-math.max(wall - x, 0) / 1.25) * smooth(4, 9, cover) * look.MEADOW.contactWall else 1
+	return (sr + (ur - sr) * shade) * contact, (sg + (ug - sg) * shade) * contact, (sb + (ub - sb) * shade) * contact, shade, slope, crop, stone
 end
 
 -- These samples use the exact same diagonal, dye and UVs as the 64 m
 -- ground tiles. The root layer can therefore fade back to the baked hill.
 function Terrain.turf(hf, x, z, wall)
 	local h, dx, dz, offset = sample(hf, hf.h.data, x, z)
-	local cover = if x > wall + 8 then fieldSample(hf, hf.ceil.data, wall - 0.6, z) else 0
-	local r, g, b, shade, slope, crop = groundColorRGB(hf.ceil.data, hf.map.data, x, z, wall, dx, dz, offset, cover)
+	local cover = if x > wall - 10 then fieldSample(hf, hf.ceil.data, wall - 0.6, z) else 0
+	local r, g, b, shade, slope, crop = groundColorRGB(hf.ceil.data, hf.map.data, x, z, wall, dx, dz, offset, cover, hf.sun, 0.25 / 255)
 	return h, Color3.new(r, g, b), shade, slope, crop, Vector2.new((cs * x - sn * z) / 96, (sn * x + cs * z) / 96)
 end
 
@@ -252,6 +259,43 @@ local function skyline(profile, hf, x, z, wall, depth)
 	local _, value = surface(x, z, wall, 0.31, 0, Terrain.cloud(x, z, 0), 0)
 	local tint = cool:Lerp(hot, value):Lerp(Color3.new(0.79, 0.78, 0.95), smooth(0, 576, depth) * 0.95)
 	return h - 0.54, tint.R, tint.G, tint.B
+end
+
+-- The ground has already been frozen. Reuse its positions, closing
+-- the skirts onto the surface, and keep the UVs on the packed grid.
+-- Otherwise an extra 65 × 65 editor competes with the alpine textures.
+local function stoneShadow(part, grid, positions, key, prior)
+	local dim, border = Mesh.sunlight.side, Mesh.sunlight.border
+	local count = grid.width * grid.rows
+	local coords = grid.shadowUV
+	if not coords then
+		local extent = 1 - 2 * border / dim
+		coords = table.create(#positions)
+		for i = 1, count do
+			local a = positions[i]
+			coords[i] = Vector2.new(0.5 + a.X / tile * extent, 0.5 - a.Z / tile * extent)
+		end
+		grid.shadowUV = coords
+		grid.white = table.create(#positions, Color3.new(1, 1, 1))
+	end
+	for _, edge in grid.skirt do
+		for _, top in edge do
+			count += 1
+			positions[count], coords[count] = positions[top], coords[top]
+		end
+	end
+	-- The resolution of the receiving hill changes during the ride.
+	-- Only the geometry needs replacing. Retain the immutable light map.
+	local texture = if prior then prior.TextureContent else Mesh.texture("Sun_" .. key, Vector2.new(dim, dim), true)
+	local shade = Grid.part(grid, "Cast stone", positions, grid.white, coords)
+	shade.TextureContent = texture
+	shade.CFrame = part.CFrame + Vector3.yAxis * (0.106 * Units.studs)
+	shade.Material = Enum.Material.Plastic
+	shade.Transparency = 0.22
+	-- CloudShade clones the ground to draw the moving sky. The
+	-- architecture is stationary and must be applied only once.
+	shade.Archivable = false
+	shade.Parent = part
 end
 
 local function tilePart(self, tx, tz, stride, distant, ridge)
@@ -284,6 +328,9 @@ local function tilePart(self, tx, tz, stride, distant, ridge)
 	local extra = if ridge then #beyond else 0
 	local rows = count + extra + 1
 	local grid = Grid.new(width, rows, not yard and not distant)
+	local key = if hf.sun and not distant then tx .. "_" .. tz else nil
+	local detail = if key and Mesh.sunlight.tiles[key] then key else nil
+	local gain = (if detail then 0.25 else 1) / 255
 	local estVerts = width * rows + (if grid.skirt then 2 * (width + rows) else 0)
 	local positions, colors, uv = table.create(estVerts), table.create(estVerts), table.create(estVerts)
 	local vy = if distant then table.create(estVerts) else nil
@@ -294,7 +341,7 @@ local function tilePart(self, tx, tz, stride, distant, ridge)
 		local depth = beyond[j - count]
 		local z = if depth then z0 - depth else z0 + span - j * stride
 		local wall = c:wallX(z)
-		local cover = if not yard and not depth and endX > wall + 8 then fieldSample(hf, ceilData, wall - 0.6, z) else 0
+		local cover = if not yard and not depth and endX > wall - 10 then fieldSample(hf, ceilData, wall - 0.6, z) else 0
 		local base = if distant then c:wallBase(z) else 0
 		if self.streaming and os.clock() - started > 0.0012 then
 			task.wait()
@@ -315,6 +362,13 @@ local function tilePart(self, tx, tz, stride, distant, ridge)
 				-- Recess only the bedding under the wall. The hill behind
 				-- its walkway rises another fifty metres in the heightfield.
 				h -= 0.54
+				if hf.inset then
+					local fit = Mesh.sunlight.valley
+					local i, j = (x - fit.x0) / fit.step, (fit.z0 - z) / fit.step
+					if i >= 0 and j >= 0 and i < fit.nx and j < fit.nz then
+						h -= buffer.readu8(hf.inset, j * fit.nx + i) / 16
+					end
+				end
 				if x > wall - 8 and x < wall + 12 then
 					h = math.min(h, base + math.max(x - wall - 2, 0) * 0.86)
 				end
@@ -331,7 +385,7 @@ local function tilePart(self, tx, tz, stride, distant, ridge)
 			elseif not depth then
 				local shade, slope, crop, stone
 				r, g, b, shade, slope, crop, stone =
-					groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover)
+					groundColorRGB(ceilData, mapData, x, z, wall, dx, dz, offset, cover, hf.sun, gain)
 				if stone > 0 and not distant then
 					weights = weights or table.create(estVerts)
 					weights[n + 1] = stone
@@ -373,9 +427,8 @@ local function tilePart(self, tx, tz, stride, distant, ridge)
 			return nil
 		end
 	end
-	local part
+	local part, stone
 	if weights then
-		local stone
 		-- Eight metres divides both the tile width and its half-width,
 		-- keeping the joints in register across tile and LOD boundaries.
 		part, stone = Grid.partition(grid, positions, colors, uv, weights, 8)
@@ -385,21 +438,29 @@ local function tilePart(self, tx, tz, stride, distant, ridge)
 			if finish then
 				finish:Clone().Parent = stone
 			end
-			if not part then
-				return stone
+			if part then
+				-- CloudShade clones only the moving grass, never the stone.
+				stone.Archivable = false
+				stone.Parent = part
+			else
+				-- A fully paved tile still receives the arch above it.
+				part = stone
 			end
-			-- CloudShade clones only the moving grass, never the stone.
-			stone.Archivable = false
-			stone.Parent = part
 		end
 	else
 		part = Grid.part(grid, if distant then "Valley" else "Ground", positions, colors, uv)
 	end
 	part.CFrame = CFrame.new(origin * Units.studs)
 	if yard then
+		part.Material = Enum.Material.Plastic
 		part.TextureContent = texture("Grid")
-	else
+	elseif part ~= stone then
 		Terrain.dress(part)
+	end
+	if detail then
+		local current = self.tiles[tx .. ":" .. tz]
+		local prior = current and current.part:FindFirstChild("Cast stone")
+		stoneShadow(part, grid, positions, detail, prior)
 	end
 	if ridge then
 		part.Name = "Horizon meadow"
@@ -591,6 +652,8 @@ local function assemble(self, job)
 	part.Parent = self.parent
 	if old then
 		if self.streaming and not self.yard and not job.distant and self.parent:IsDescendantOf(workspace) then
+			local prior = old.part:FindFirstChild("Cast stone")
+			if prior then prior:Destroy() end
 			old.part:PivotTo(old.part:GetPivot() - Vector3.yAxis * (0.06 * Units.studs))
 			task.defer(retire, old.part)
 		else
@@ -687,9 +750,11 @@ function Terrain:update(point)
 		error(self.failure)
 	end
 	self:plan(point)
-	if #self.queue > 0 and self.workers < 3 then
+	-- A lit tile yields twice to Studio for its two mesh snapshots.
+	local limit = if self.course.hf.sun then 4 else 3
+	if #self.queue > 0 and self.workers < limit then
 		self.streaming = true
-		dispatch(self, 3)
+		dispatch(self, limit)
 	end
 end
 

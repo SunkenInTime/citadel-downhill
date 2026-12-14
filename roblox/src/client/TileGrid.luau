@@ -73,6 +73,9 @@ local function snapshot(grid, positions, colours, uv, reuse)
 		m:BatchSetValues(grid.colors, colours)
 		m:BatchSetValues(grid.texels, uv)
 	end
+	-- The lighting pass may ask for a second snapshot of the same
+	-- non-square tile. Its first editor is released by freeze.
+	if not reuse then grid.mesh = nil end
 	return Mesh.freeze(m, reuse)
 end
 
