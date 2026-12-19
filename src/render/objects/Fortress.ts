@@ -22,7 +22,7 @@ import { HangingValley } from './HangingValley';
 import { WallMoss, reshapeBank, type MossItem } from './WallMoss';
 
 interface Prim {
-  geo: BufferGeometry; mat: string; tex: StoneTex; casts: boolean; foot?: boolean; rampart?: 'wall' | 'turretL' | 'turretS';
+  geo: BufferGeometry; mat: string; tex: StoneTex; casts: boolean; foot?: boolean; rampart?: 'wall' | 'turret';
   /** Lit as the Citadel (CITADEL_LIT pieces); its UVs index the props' palette-swatch map. */
   citadel?: boolean;
   ramp?: boolean;
@@ -34,8 +34,8 @@ interface Prim {
 const FOOTED: ReadonlySet<AssetId> = new Set<AssetId>(['wall', 'wallB', 'wallC', 'turretL', 'turretLB', 'turretS', 'gate', 'ramp']);
 
 /** The rampart proper: these take the dark-body / sunlit-crown light, each from its own crown height. */
-const RAMPART: Partial<Record<AssetId, 'wall' | 'turretL' | 'turretS'>> = {
-  wall: 'wall', wallB: 'wall', wallC: 'wall', turretL: 'turretL', turretLB: 'turretL', turretS: 'turretS',
+const RAMPART: Partial<Record<AssetId, 'wall' | 'turret'>> = {
+  wall: 'wall', wallB: 'wall', wallC: 'wall', turretL: 'turret', turretLB: 'turret', turretS: 'turret',
 };
 
 /**
@@ -142,6 +142,32 @@ function smoothBlockNormals(g: BufferGeometry, root: Int32Array) {
   }
 }
 
+/**
+ * Flip any triangle whose geometric normal `(p1-p0) x (p2-p0)` disagrees with its stored vertex
+ * normals `n0+n1+n2` so `FrontSide` hardware backface culling never drops outward masonry faces.
+ */
+function fixWinding(g: BufferGeometry) {
+  const pos = g.getAttribute('position');
+  const nor = g.getAttribute('normal');
+  const index = g.getIndex();
+  if (!pos || !nor || !index) return;
+  const arr = index.array as Uint16Array | Uint32Array;
+  for (let t = 0; t < arr.length; t += 3) {
+    const i0 = arr[t], i1 = arr[t + 1], i2 = arr[t + 2];
+    const ax = pos.getX(i1) - pos.getX(i0), ay = pos.getY(i1) - pos.getY(i0), az = pos.getZ(i1) - pos.getZ(i0);
+    const bx = pos.getX(i2) - pos.getX(i0), by = pos.getY(i2) - pos.getY(i0), bz = pos.getZ(i2) - pos.getZ(i0);
+    const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+    const nx = nor.getX(i0) + nor.getX(i1) + nor.getX(i2);
+    const ny = nor.getY(i0) + nor.getY(i1) + nor.getY(i2);
+    const nz = nor.getZ(i0) + nor.getZ(i1) + nor.getZ(i2);
+    if (cx * nx + cy * ny + cz * nz < 0) {
+      arr[t + 1] = i2;
+      arr[t + 2] = i1;
+    }
+  }
+  index.needsUpdate = true;
+}
+
 /** Reduce a geometry to the shared attribute set every kit material reads. */
 function normalise(g: BufferGeometry, kit: number, withBlocks: boolean) {
   g.morphAttributes = {};
@@ -153,6 +179,7 @@ function normalise(g: BufferGeometry, kit: number, withBlocks: boolean) {
   for (const name of Object.keys(src)) g.deleteAttribute(name);
   g.setAttribute('position', floatAttr(src.position, n, 3, 0));
   g.setAttribute('normal', floatAttr(src.normal, n, 3, 0));
+  if (src.normal) fixWinding(g);
   if (blocks?.root && kit === 0 && src.normal) smoothBlockNormals(g, blocks.root);
   g.setAttribute('uv', floatAttr(src.uv, n, 2, 0));
   g.setAttribute('color', floatAttr(src.color, n, 4, 1));
@@ -287,7 +314,7 @@ export function placementMatrix(p: Placement, out: Matrix4) {
   return out;
 }
 
-const SPARSE_ASSETS: ReadonlySet<AssetId> = new Set<AssetId>(['turretL', 'turretLB', 'gate', 'aqueduct', 'ramp']);
+const SPARSE_ASSETS: ReadonlySet<AssetId> = new Set<AssetId>(['turretL', 'turretLB', 'gate', 'aqueduct', 'ramp', 'parapet', 'cairn']);
 // Descent is a static 2.9 km course: coarser chunks eliminate ~90 draw calls & ~360 uniform writeBuffers/frame
 // when looking down the valley from the top, while keeping near/far LOD switches strictly conservative.
 // Endless streams dynamically (~640 m window), so it uses finer chunks for tight streaming & shadow invalidation.
@@ -297,9 +324,9 @@ const chunkStepFor = (asset: AssetId, isEndless: boolean) => {
     if (SPARSE_ASSETS.has(asset)) return 320;
     return 160;
   }
-  if (asset.startsWith('cliff')) return isEndless ? 320 : 280;
-  if (SPARSE_ASSETS.has(asset)) return isEndless ? 480 : 320;
-  return isEndless ? 200 : 160;
+  if (asset.startsWith('cliff')) return isEndless ? 320 : 560;
+  if (SPARSE_ASSETS.has(asset)) return isEndless ? 480 : 1200;
+  return isEndless ? 200 : 360;
 };
 const chunkStepForBaseKey = (baseKey: string, isEndless: boolean) => {
   const id = (baseKey.endsWith(':a') ? baseKey.slice(0, -2) : baseKey) as AssetId;
@@ -456,6 +483,48 @@ export class Fortress {
       const prims = this.prims.get(id);
       if (prims) this.prims.set(id, prims.filter((x) => x.mat !== 'Fortress_Moss'));
     }
+    // Release unused kit GLB textures (roughness/metalness/AO/emissive maps and dropped Fortress_Moss maps)
+    // plus the cloned-away original kit geometries & GLB PBR materials. Never touch any texture kept by a live prim.
+    const keptTex = new Set<Texture>();
+    const keptImg = new Set<unknown>();
+    for (const prims of this.prims.values()) {
+      for (const pr of prims) {
+        for (const t of [pr.tex.map, pr.tex.normalMap, pr.tex.mapB, pr.tex.normalMapB]) {
+          if (!t) continue;
+          keptTex.add(t);
+          if (t.image) keptImg.add(t.image);
+        }
+      }
+    }
+    const disposedTex = new Set<Texture>();
+    const disposedMat = new Set<Material>();
+    for (const id of KIT_ASSETS) {
+      const g = models[id];
+      if (!g) continue;
+      g.scene.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh) return;
+        m.geometry?.dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!mat || disposedMat.has(mat)) continue;
+          disposedMat.add(mat);
+          const s = mat as unknown as {
+            map?: Texture | null; normalMap?: Texture | null; roughnessMap?: Texture | null;
+            metalnessMap?: Texture | null; aoMap?: Texture | null; emissiveMap?: Texture | null;
+          };
+          for (const t of [s.roughnessMap, s.metalnessMap, s.aoMap, s.emissiveMap, s.map, s.normalMap]) {
+            if (!t || keptTex.has(t) || disposedTex.has(t)) continue;
+            disposedTex.add(t);
+            t.dispose();
+            if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap && !keptImg.has(t.image) && t.image.width > 0) {
+              t.image.close();
+            }
+          }
+          mat.dispose();
+        }
+      });
+    }
     this.group.add(this.moss.group, this.valley.group, this.signals.group, this.grilles);
   }
 
@@ -537,8 +606,8 @@ export class Fortress {
 
   /** Kit pieces carry copies of the same few maps; one material per distinct set, not per GLB. */
   private material(pr: Prim, alabaster: boolean) {
-    const id = (x?: Texture | null) => (x ? `${x.name}:${(x.image as { width?: number } | null)?.width ?? 0}` : '-');
-    const key = [pr.mat, alabaster ? 'a' : '', pr.foot ? 'f' : '', pr.rampart ?? '', pr.ramp ? 'r' : pr.citadel ? 'c' : '', pr.crown ? Math.round(pr.crown) : '', id(pr.tex.map), id(pr.tex.normalMap), id(pr.tex.mapB)].join('|');
+    const id = (x?: Texture | null) => (x ? x.uuid : '-');
+    const key = [pr.mat, alabaster ? 'a' : '', pr.foot ? 'f' : '', pr.rampart ?? '', pr.ramp ? 'r' : pr.citadel ? 'c' : '', pr.crown ? Math.round(pr.crown) : '', id(pr.tex.map), id(pr.tex.normalMap), id(pr.tex.mapB), id(pr.tex.normalMapB)].join('|');
     let m = this.mats.get(key);
     if (!m) {
       m = pr.mat === 'Standard' ? standardMaterial() : stoneMaterialFor(pr.mat, this.ctx, alabaster, pr.tex, { foot: !!pr.foot, rampart: pr.rampart, citadel: pr.citadel, swatch: pr.citadel, ramp: pr.ramp, crown: pr.crown });

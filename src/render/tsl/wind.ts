@@ -456,6 +456,25 @@ export const flowerDrift = Fn(([xz]: [N]) => {
   return smoothstep(MEADOW.driftCut[0], MEADOW.driftCut[1], d.add(knot.sub(0.5).mul(0.12)));
 });
 
+/** 0..1 patch-scale depth jitter (subtract 0.5 for signed [-0.5, 0.5] fade jitter). */
+export const depthJitRaw = (xz: N): N =>
+  vnoise2(xz.div(MEADOW.fadePatch).add(vec2(9.7, 33.1))).mul(0.65)
+    .add(vnoise2(xz.div(MEADOW.fadePatch * 0.37).add(vec2(27.4, 5.2))).mul(0.35));
+
+/** 0..1 ridge tussock stand density field. */
+export const ridgeStandRaw = (xz: N): N =>
+  vnoise2(xz.div(MEADOW.ridgeStandSize).add(vec2(18.4, 7.7))).mul(0.62)
+    .add(vnoise2(xz.div(MEADOW.ridgeStandSize * 0.34).add(vec2(3.3, 22.1))).mul(0.38));
+
+/** 0..1 local group-lean field for near grass tufts. */
+export const groupLeanRaw = (xz: N): N =>
+  smoothstep(
+    0.22,
+    0.78,
+    vnoise2(xz.div(MEADOW.leanGroup).add(vec2(13.9, 44.2))).mul(0.7)
+      .add(vnoise2(xz.div(MEADOW.leanGroup * 0.4).add(vec2(2.1, 8.8))).mul(0.3)),
+  );
+
 /** Under the canopy: the ground the blades grow from and the dark between tufts. */
 export const groundDiffuse = Fn(([tone]: [N]) => {
   let c: N = mix(col(MEADOW.ground[0]), col(MEADOW.ground[1]), tone.x);

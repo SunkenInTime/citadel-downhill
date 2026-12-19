@@ -28,13 +28,13 @@ import {
 import { CAPE, REGALIA, SUN_COLOR } from '../../config/look';
 import { col } from '../tsl/palette';
 import { fbm2lo } from '../tsl/noise';
-import { sunDirNode, type SunMap, LAYER_CASTER } from '../tsl/sunVisibility';
+import { sunDirNode, type SunMap, LAYER_CASTER, LAYER_DYNAMIC } from '../tsl/sunVisibility';
 import { ClothSim, CAPE_CLOTH, type CapeDrive } from '../../sim/cape/ClothSim';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type N = any;
 
-const SUB = 3;
+const SUB = 2;
 
 /** Shading weights (the body colours come from config/look CAPE). */
 const SHADE = {
@@ -74,7 +74,7 @@ const SHADE = {
    * the sweep it departs from.
    */
   relief: 1.7,
-  reliefBlur: 4,
+  reliefBlur: 3,
   /** How far the brightest crests run from scarlet toward the hem's sunlit orange. */
   highlight: 0.4,
   /** Shadowed troughs lean from red-brown toward crimson (a red, never a blue). */
@@ -478,6 +478,7 @@ export class CapeView {
     this.mesh.frustumCulled = false;
     this.mesh.name = 'cape';
     this.mesh.layers.enable(LAYER_CASTER);
+    this.mesh.layers.enable(LAYER_DYNAMIC);
   }
 
   step(d: CapeDrive, dt: number) {
@@ -515,11 +516,12 @@ export class CapeView {
       for (let c = 0; c < fc; c++) {
         const c4 = c * 4;
         const i0 = rBase + cxIdx[c4], i1 = rBase + cxIdx[c4 + 1], i2 = rBase + cxIdx[c4 + 2], i3 = rBase + cxIdx[c4 + 3];
+        const j0 = i0 * 3, j1 = i1 * 3, j2 = i2 * 3, j3 = i3 * 3;
         const w0 = cxW[c4], w1 = cxW[c4 + 1], w2 = cxW[c4 + 2], w3 = cxW[c4 + 3];
         const o = (tRow + c) * 4;
-        tmp[o] = ox + pos[i0 * 3] * w0 + pos[i1 * 3] * w1 + pos[i2 * 3] * w2 + pos[i3 * 3] * w3;
-        tmp[o + 1] = oy + pos[i0 * 3 + 1] * w0 + pos[i1 * 3 + 1] * w1 + pos[i2 * 3 + 1] * w2 + pos[i3 * 3 + 1] * w3;
-        tmp[o + 2] = oz + pos[i0 * 3 + 2] * w0 + pos[i1 * 3 + 2] * w1 + pos[i2 * 3 + 2] * w2 + pos[i3 * 3 + 2] * w3;
+        tmp[o] = ox + pos[j0] * w0 + pos[j1] * w1 + pos[j2] * w2 + pos[j3] * w3;
+        tmp[o + 1] = oy + pos[j0 + 1] * w0 + pos[j1 + 1] * w1 + pos[j2 + 1] * w2 + pos[j3 + 1] * w3;
+        tmp[o + 2] = oz + pos[j0 + 2] * w0 + pos[j1 + 2] * w1 + pos[j2 + 2] * w2 + pos[j3 + 2] * w3;
         tmp[o + 3] = fold[i0] * w0 + fold[i1] * w1 + fold[i2] * w2 + fold[i3] * w3;
       }
     }

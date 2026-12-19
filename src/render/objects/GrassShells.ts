@@ -8,11 +8,12 @@
 // skipped because opaque Terrain underneath already renders the undergrowth floor.
 import {
   BufferGeometry, Float32BufferAttribute, Uint32BufferAttribute, InstancedBufferGeometry, StorageBufferAttribute,
-  Mesh, MeshBasicNodeMaterial, Group, Sphere, Vector3, type WebGPURenderer,
+  Mesh, MeshBasicNodeMaterial, Group, Sphere, Vector3, DataTexture, RGBAFormat, UnsignedByteType,
+  LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, type WebGPURenderer,
 } from 'three/webgpu';
 import {
   Fn, uniform, instanceIndex, cameraPosition, vec2, vec3, vec4, float, varying, mix, max, abs, smoothstep, select, length,
-  floor, fract, saturate, pow, sqrt, mrt, normalize, Discard, If, dot, clamp, storage,
+  floor, fract, saturate, pow, sqrt, mrt, normalize, Discard, If, dot, clamp, storage, texture, log2,
 } from 'three/tsl';
 import { MEADOW } from '../../config/look';
 import { QUALITY } from '../../config/quality';
@@ -35,9 +36,80 @@ type N = any;
 /** Single 1 m near lattice (±56 m, 12,769 verts); shells hand off seamlessly to Terrain over [38, 52] m. */
 const C0 = 112;
 const S0 = 1;
-const TILES_INNER = 4;
+const TILES_INNER = 2;
 export const SHELL_FADE_0 = 38;
 export const SHELL_FADE_1 = 52;
+
+const VOR_SIZE = 256;
+const VOR_CELLS = 16;
+let voronoiTex: DataTexture | null = null;
+
+function vhash(x: number, z: number, s: number): number {
+  let h = Math.imul(x, 374761393) + Math.imul(z, 668265263) + Math.imul(s, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/**
+ * Prebaked 16x16 tiling jittered Voronoi grass-fibre LUT (256x256 mipmapped RGBA8, world period 0.544 m).
+ * R: sNormMax = topHFactor * max(0, 1 - dd / rMax)^(1/1.6)
+ * G: topHFactor = mix(0.4, 1.0, r3)
+ * B: r2 (per-strand color variation)
+ * A: clamp(dd / rMax, 0, 1)
+ */
+function voronoiFibreTexture(): DataTexture {
+  if (voronoiTex) return voronoiTex;
+  const data = new Uint8Array(VOR_SIZE * VOR_SIZE * 4);
+  const invExp = 1 / 1.6;
+  for (let j = 0; j < VOR_SIZE; j++) {
+    const v = ((j + 0.5) / VOR_SIZE) * VOR_CELLS;
+    const cz0 = Math.floor(v);
+    for (let i = 0; i < VOR_SIZE; i++) {
+      const u = ((i + 0.5) / VOR_SIZE) * VOR_CELLS;
+      const cx0 = Math.floor(u);
+      let bestSNormMax = -1;
+      let bestDdNorm = 1e9;
+      let bestTopH = 0.7;
+      let bestR2 = 0.5;
+      for (let dz = -1; dz <= 1; dz++) {
+        const wz = ((cz0 + dz) % VOR_CELLS + VOR_CELLS) % VOR_CELLS;
+        for (let dx = -1; dx <= 1; dx++) {
+          const wx = ((cx0 + dx) % VOR_CELLS + VOR_CELLS) % VOR_CELLS;
+          const r1 = vhash(wx, wz, 11);
+          const r2 = vhash(wx, wz, 37);
+          const r3 = vhash(wx, wz, 71);
+          const ctrX = cx0 + dx + 0.32 + 0.36 * r1;
+          const ctrZ = cz0 + dz + 0.32 + 0.36 * r2;
+          const dd = Math.hypot(u - ctrX, v - ctrZ);
+          const rMax = 0.3 * (0.8 + 0.4 * r1);
+          const topH = 0.4 + 0.6 * r3;
+          const ddNorm = dd / rMax;
+          const sNormMax = ddNorm < 1 ? topH * Math.pow(1 - ddNorm, invExp) : 0;
+          if (sNormMax > bestSNormMax || (sNormMax === bestSNormMax && ddNorm < bestDdNorm)) {
+            bestSNormMax = sNormMax;
+            bestDdNorm = ddNorm;
+            bestTopH = topH;
+            bestR2 = r2;
+          }
+        }
+      }
+      const k = (j * VOR_SIZE + i) * 4;
+      data[k] = Math.round(Math.max(0, Math.min(1, bestSNormMax)) * 255);
+      data[k + 1] = Math.round(Math.max(0, Math.min(1, bestTopH)) * 255);
+      data[k + 2] = Math.round(Math.max(0, Math.min(1, bestR2)) * 255);
+      data[k + 3] = Math.round(Math.max(0, Math.min(1, bestDdNorm)) * 255);
+    }
+  }
+  const t = new DataTexture(data, VOR_SIZE, VOR_SIZE, RGBAFormat, UnsignedByteType);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.magFilter = LinearFilter;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  voronoiTex = t;
+  return t;
+}
 
 interface TileSpec {
   indices: Uint32Array;
@@ -142,9 +214,9 @@ export class GrassShells {
     this.computeNode = this.vertexKernel(sh, bIn, b0, b1, b2, b3).compute(Nv);
     const L = QUALITY.meadow.shellLayers;
     const useBlend = QUALITY.msaa <= 1;
-    // When alpha-blended, Terrain (renderOrder 0) already draws the undergrowth floor underneath,
-    // so skip k = 0 (isFloor) and draw only upper canopy layers k = 1..L-1 (3 layers instead of 4).
-    const drawLayers = useBlend ? Math.max(1, L - 1) : L;
+    // When alpha-blended: skip both k=0 (Terrain draws floor) and k=L-1 (s=1.0 is 99.99%-discarded):
+    // desktop L=4 -> 2 active layers (s=0.333, 0.667), mobile L=3 -> 2 active layers (s=0.30, 0.65).
+    const drawLayers = useBlend ? (L <= 3 ? 2 : Math.max(1, L - 2)) : L;
     this.mat = this.material(sh, b0, b1, b2, b3, L, useBlend);
     const sharedPos = new Float32BufferAttribute(built.pos, 3);
     const shellScale = tweak('grass_shells', 1);
@@ -173,6 +245,7 @@ export class GrassShells {
    */
   private vertexKernel(sh: GroundShading, bIn: N, b0: N, b1: N, b2: N, b3: N) {
     const T = sh.terrain;
+    const cache = sh.cache;
     const off0 = this.off0;
     return Fn(() => {
       const i = instanceIndex;
@@ -194,10 +267,12 @@ export class GrassShells {
       If(inView, () => {
         const map = T.mapAt(wxz);
         const grassV = smoothstep(0.04, 0.98, map.x).mul(float(1).sub(map.w));
-        const tone = meadowTone(wxz);
-        const gust = windBand(wxz);
+        const dyn: N = cache ? cache.sampleDynamic0(wxz) : null;
+        const tone: N = cache ? dyn.xyz : meadowTone(wxz);
+        const gust: N = cache ? dyn.w : windBand(wxz);
         const light = fieldLight(Nt, wxz).mul(groundContact(sh, wxz));
-        const drift = flowerDrift(wxz);
+        const drift: N = cache ? cache.sampleD0(wxz).x : flowerDrift(wxz);
+        const ceil = T.ceilingAt(wxz);
         const cov = float(1).sub(smoothstep(SHELL_FADE_0, SHELL_FADE_1, camD));
         const giveJit = float(0).toVar();
         If(camD.greaterThan(SHELL_FADE_0 - 6), () => {
@@ -206,7 +281,7 @@ export class GrassShells {
         b0.element(i).assign(vec4(wx, h, wz, grassV));
         b1.element(i).assign(vec4(Nt, light));
         b2.element(i).assign(vec4(tone, gust));
-        b3.element(i).assign(vec4(drift, cov.mul(grassV), 0, giveJit));
+        b3.element(i).assign(vec4(drift, cov.mul(grassV), ceil, giveJit));
       }).Else(() => {
         b0.element(i).assign(vec4(wx, h, wz, 0));
         b1.element(i).assign(vec4(0, 1, 0, 1));
@@ -231,11 +306,13 @@ export class GrassShells {
     const S2A: N = b2.toAttribute();
     const S3A: N = b3.toAttribute();
 
-    // Alpha-blend (msaa<=1): skip k=0 (Terrain is already the floor) and draw k=1..L-1 bottom-to-top,
-    // starting at s = 1 / (L - 1) so Beer-Lambert optical depth stacks seamlessly over Terrain.
+    // Alpha-blend (msaa<=1): skip k=0 (Terrain floor) and dead k=L-1 (s=1.0):
+    // desktop L=4 -> s = 1/3, 2/3; mobile L=3 -> s = 0.30, 0.65.
     // MSAA alphaToCoverage (msaa>1): draw top-to-bottom k=0..L-1 for Early-Z.
     const k = useBlend ? float(instanceIndex).add(1) : float(instanceIndex);
-    const s = useBlend ? k.div(L - 1) : float(1).sub(k.div(L - 1));
+    const s: N = useBlend
+      ? (L <= 3 ? float(0.30).add(float(instanceIndex).mul(0.35)) : k.div(L - 1))
+      : float(1).sub(k.div(L - 1));
     const hk = mix(float(MEADOW.shellH[0]), float(MEADOW.shellH[1]), s);
     const wpos = vec3(S0A.x, S0A.y.add(hk.mul(S3A.y)), S0A.z);
     m.positionNode = wpos;
@@ -248,11 +325,13 @@ export class GrassShells {
     const vSPow: N = varying(pow(max(s, 1e-5), 1.3), 'vShellSPow');
     const vH: N = varying(hk, 'vShellH');
     const vDrift: N = varying(S3A.x, 'vShellDrift');
+    const vCeil: N = varying(S3A.z, 'vShellCeil');
     const vGiveJit: N = varying(S3A.w, 'vShellGiveJit');
     const vWorld: N = varying(wpos, 'vShellWorld');
     const grassV: N = varying(S0A.w, 'vShellGrass');
 
     const cache = sh.cache;
+    const vorTex = voronoiFibreTexture();
     const shellTopTweak = tweak('grass_shelltop', MEADOW.shellNearTop);
     const lift0 = tweak('grass_lift0', MEADOW.shellFarLiftAt[0]);
     const lift1 = tweak('grass_lift1', MEADOW.shellFarLiftAt[1]);
@@ -369,7 +448,7 @@ export class GrassShells {
         }
       }
 
-      // ---- expected coverage + discrete strands
+      // ---- expected coverage + discrete strands (prebaked mipmapped 256x256 dual-Voronoi LUT)
       const graze = float(1).sub(smoothstep(0.22, 0.55, mu));
       const farK = max(smoothstep(MEADOW.fibreFar[0], MEADOW.fibreFar[1], dist), graze);
       const strand = float(0).toVar();
@@ -381,32 +460,21 @@ export class GrassShells {
         const shear: N = WIND_DIR.mul(lean.mul(sh2).mul(vH).mul(1.6))
           .add(trPush.mul(trench.mul(0.9).add(part.mul(0.35)).mul(sL).mul(0.55)));
         const q: N = p.xz.sub(shear);
-        const along: N = trPush;
-        const stretch: N = trench.mul(2.5).add(1);
         const foot = dist.mul(meadowFrame.pxAngle);
-        const latticeSample = (pitch: number, ang: number, salt: number) => {
+        const sNorm: N = sL.div(max(standPress, 0.001));
+        const vorSample = (pitch: number, ang: number, offU: number, offV: number) => {
           const ca = Math.cos(ang), sa = Math.sin(ang);
-          const g: N = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).div(pitch);
-          const id: N = floor(g);
-          const f: N = fract(g);
-          const r1 = hash21(id.add(salt)), r2v = hash21(id.add(vec2(17.1, 3.7 + salt))), r3 = hash21(id.add(vec2(5.3 + salt, 29.9)));
-          const ctr = vec2(r1, r2v).mul(0.36).add(0.32);
-          const topH = standPress.mul(mix(float(0.4), float(1.0), r3));
-          const relv: N = sL.div(max(topH, 0.001));
-          const a = float(0).toVar();
-          If(relv.lessThan(1), () => {
-            const dq: N = f.sub(ctr);
-            const alc = vec2(along.x.mul(ca).sub(along.y.mul(sa)), along.x.mul(sa).add(along.y.mul(ca)));
-            const da: N = dot(dq, alc), dcr: N = dq.x.mul(alc.y).sub(dq.y.mul(alc.x));
-            const dd = length(vec2(da.div(stretch), dcr));
-            const radius = float(0.3).mul(float(1).sub(pow(max(saturate(relv), 1e-5), 1.6))).mul(float(0.8).add(r1.mul(0.4)));
-            const aa = clamp(foot.div(pitch), 0.03, 0.4);
-            a.assign(smoothstep(radius.add(aa), radius.sub(aa), dd));
-          });
-          return { a, rel: relv, r2: r2v };
+          const period = pitch * VOR_CELLS;
+          const uv: N = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).div(period).add(vec2(offU, offV));
+          const lod: N = max(float(0), log2(max(foot.div(period / VOR_SIZE), 1e-4)));
+          const v = texture(vorTex, uv).level(lod);
+          const aaS = clamp(foot.div(pitch), 0.03, 0.32).mul(0.85);
+          const a: N = smoothstep(sNorm.sub(aaS), sNorm.add(aaS), v.r).mul(smoothstep(0.0, 0.02, v.r));
+          const relv: N = sNorm.div(max(v.g, 0.001));
+          return { a, rel: relv, r2: v.b };
         };
-        const A1 = latticeSample(MEADOW.shellFiber, 0.52, 0);
-        const A2 = latticeSample(MEADOW.shellFiber * 1.37, 1.93, 41.3);
+        const A1 = vorSample(MEADOW.shellFiber, 0.52, 0, 0);
+        const A2 = vorSample(MEADOW.shellFiber * 1.37, 1.93, 0.37, 0.71);
         const pickB = A2.a.greaterThan(A1.a);
         strand.assign(max(A1.a, A2.a));
         rel.assign(select(pickB, A2.rel, A1.rel));
@@ -439,8 +507,7 @@ export class GrassShells {
       If(p.x.greaterThan(WALL_X + 8), () => {
         vis.assign(groundVis(sh, p, vH.add(0.02), 1));
       }).Else(() => {
-        const ceil = sh.terrain.ceilingAt(p.xz);
-        const ceilVis = ceilingLight(ceil, vH.add(0.02).add(smoothstep(lift0, lift1, dist).mul(farVisVal)), dist);
+        const ceilVis = ceilingLight(vCeil, vH.add(0.02).add(smoothstep(lift0, lift1, dist).mul(farVisVal)), dist);
         vis.assign(ceilVis);
         const d = p.xz.sub(sh.dyn.center.xz);
         const farD = smoothstep(sh.dyn.halfWidth * 0.62, sh.dyn.halfWidth * 0.74, max(abs(d.x), abs(d.y)));
@@ -539,7 +606,10 @@ export class GrassShells {
         const skyK = mix(float(MEADOW.shadeVary[0]), float(MEADOW.shadeVary[1]), clump.w.mul(0.4).add(r2.mul(0.35)).add(clump.z.mul(0.25)));
         const shC = fieldShadow(max(sL, float(0.14).mul(float(1).sub(smoothstep(5, 33, dist))))).mul(vLight.mul(0.4).add(0.6)).mul(skyK).mul(sL.mul(0.35).add(0.85)).mul(float(1).sub(crease.mul(MEADOW.trailShadeDark))).toVar();
         If(dist.lessThan(34).and(tuftSee.greaterThan(0.001)).and(vDrift.greaterThan(0.001)), () => {
-          shC.assign(mix(shC, col(MEADOW.flowerShade), vDrift.mul(smoothstep(0.12, 0.45, sc)).mul(smoothstep(MEADOW.flowerShadePool[0], MEADOW.flowerShadePool[1], vnoise2(p.xz.div(0.8).add(vec2(7.1, 2.9))).mul(0.7).add(vnoise2(p.xz.div(0.27).add(vec2(3.3, 9.6))).mul(0.3)))).mul(MEADOW.flowerShadePatch).mul(tuftSee).mul(float(1).sub(smoothstep(14, 34, dist)))
+          const poolN: N = cache
+            ? cache.sampleA0(p.xz).x
+            : vnoise2(p.xz.div(0.8).add(vec2(7.1, 2.9))).mul(0.7).add(vnoise2(p.xz.div(0.27).add(vec2(3.3, 9.6))).mul(0.3));
+          shC.assign(mix(shC, col(MEADOW.flowerShade), vDrift.mul(smoothstep(0.12, 0.45, sc)).mul(smoothstep(MEADOW.flowerShadePool[0], MEADOW.flowerShadePool[1], poolN)).mul(MEADOW.flowerShadePatch).mul(tuftSee).mul(float(1).sub(smoothstep(14, 34, dist)))
             .mul(float(1).sub(saturate(trench.add(part).mul(4))))));
         });
         shadeOut.assign(shC);

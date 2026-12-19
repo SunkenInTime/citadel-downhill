@@ -53,7 +53,7 @@ export interface StoneOpts {
   /** The piece stands on the meadow with its origin at the ground (wall bays, turrets, gates, ramps). */
   foot?: boolean;
   /** Wall bays and turrets: which piece of the rampart (keys its far-field wall shadow and moss). */
-  rampart?: 'wall' | 'turretL' | 'turretS';
+  rampart?: 'wall' | 'turret';
   /** Course props (gates, aqueduct spans, ramps): lit as the Citadel, wherever on the course they stand. */
   citadel?: boolean;
   /** The piece's UVs index the props' palette-swatch map (stone, dome cream, bell brass). */
@@ -260,7 +260,7 @@ function citadelFill(N: N, ao: N, viewDir: N, extraLight = 0) {
 export function makeLimestone(ctx: StoneCtx, opts: { dome?: boolean; alabasterKit?: boolean } = {}, tex: StoneTex = {}) {
   const m = new MeshBasicNodeMaterial();
   m.name = opts.dome ? 'Citadel_DomeCream' : 'Citadel_Limestone';
-  m.side = opts.alabasterKit ? DoubleSide : FrontSide;
+  m.side = FrontSide;
   /** 1 on the inner spire: it stands in open sun behind the arch, wherever the static shadow bake had it. */
   let vSpire: N = float(0);
   if (!opts.alabasterKit) {
@@ -269,7 +269,7 @@ export function makeLimestone(ctx: StoneCtx, opts: { dome?: boolean; alabasterKi
     vSpire = varying(sp.flag, 'vCitSpire');
   }
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, viewDir } = commonInputs(!!opts.alabasterKit);
+    const { N: Ng, ao, viewDir } = commonInputs(false);
     let Nn: N = Ng;
     let grain: N = float(1);
     if (!opts.alabasterKit) {
@@ -339,12 +339,12 @@ export function makeLimestone(ctx: StoneCtx, opts: { dome?: boolean; alabasterKi
 export function makeCitadelKit(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {}) {
   const m = new MeshBasicNodeMaterial();
   m.name = 'Citadel_Kit';
-  m.side = DoubleSide;
+  m.side = FrontSide;
   const K = CITADEL_KIT;
   const foot = opts.foot ? 1 : 0;
   const vH: N = varying(positionGeometry.y, 'vCitKitY');
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, viewDir, V } = commonInputs(true);
+    const { N: Ng, ao, viewDir, V } = commonInputs(false);
     const p = positionWorld;
     const st = uv();
     const dist = length(p.sub(cameraPosition));
@@ -471,7 +471,7 @@ export function makeRecess(ctx: StoneCtx) {
 export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {}) {
   const m = new MeshBasicNodeMaterial();
   m.name = 'Fortress_Stone';
-  m.side = DoubleSide;
+  m.side = FrontSide;
   const vInst: N = varying(attribute('kitInstId', 'float'), 'vKitInst');
   /** Height in the piece's own frame (the instance shear and offset never touch it). */
   const vH: N = varying(positionGeometry.y, 'vKitY');
@@ -482,7 +482,7 @@ export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: Stone
   const foot = opts.foot ? 1 : 0;
   const S = FORTRESS_SUN, L = FORTRESS_LIT, Sh = FORTRESS_SHADE, G = FORTRESS_GEOM, MO = FORTRESS_MOSS;
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, color, V } = commonInputs(true);
+    const { N: Ng, ao, color, V } = commonInputs(false);
     const kit = attribute('kitMat', 'float');
     const bid = attribute('blockId', 'float');
     const face = smoothstep(0.3, 0.7, color.y);
@@ -850,9 +850,15 @@ export function makeWallMoss(ctx: StoneCtx, form: 'cushion' | 'drape' | 'tuft' |
     // footprint widens around its root, so a far colony stays a colony instead of dissolving
     const at = attribute('mossAt', 'vec3');
     const dAt = length(at.sub(cameraPosition));
+    const nearLod = QUALITY.wallMoss.nearLod;
+    const winEnd = QUALITY.wallMoss.windowCushion;
     // past the near ring the colony hearts lose their clump lobes: the main lobes widen to cover for them
-    const grow = float(1).add(smoothstep(Wm.holdFrom[0], Wm.holdFrom[1], dAt).mul(Wm.hold)).add(smoothstep(Wm.nearLod - 12, Wm.nearLod + 4, dAt).mul(Wm.holdFar));
-    m.positionNode = at.add(positionLocal.sub(at).mul(grow));
+    const grow = float(1)
+      .add(smoothstep(Wm.holdFrom[0], Wm.holdFrom[1], dAt).mul(Wm.hold))
+      .add(smoothstep(nearLod - 12, nearLod + 4, dAt).mul(Wm.holdFar));
+    // dissolve distant 1 px cushions smoothly into the painted mossProvince bed before the window clips them
+    const fade = float(1).sub(smoothstep(winEnd - 25, winEnd, dAt));
+    m.positionNode = at.add(positionLocal.sub(at).mul(grow.mul(fade)));
   }
   const vInst: N = varying(inst, 'vMossInst');
   m.colorNode = Fn(() => {
@@ -957,7 +963,7 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
   const C = CLIFF_LOOK;
   const img = tex.map?.image as { width?: number } | undefined;
   const baked = !!(tex.map && img && (img.width ?? 0) >= 1024);
-  m.side = DoubleSide;
+  m.side = FrontSide;
   const top = opts.crown ?? 260;
   /** Height above the piece's own foot: where rock meets the terrace the sky is cut off. */
   const vH: N = varying(positionGeometry.y, 'vCliffY');
@@ -995,7 +1001,7 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
   const kl = 1 / Math.hypot(C.key[0], C.key[1], C.key[2]);
   const key = vec3(C.key[0] * kl, C.key[1] * kl, C.key[2] * kl);
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, color, viewDir } = commonInputs(true);
+    const { N: Ng, ao, color, viewDir } = commonInputs(false);
     const p = positionWorld;
     const st = uv();
     const dist = length(p.sub(cameraPosition));

@@ -30,7 +30,7 @@ export const FORTRESS_SUN = {
    * (m, piece frame) that looks up-course into the wall it stands on is taken as in that wall's
    * shadow, but only where the traced map has let go.
    */
-  farWallShadowH: { wall: 0, turretL: 12.7, turretS: 12.7 } as Record<'wall' | 'turretL' | 'turretS', number>,
+  farWallShadowH: { wall: 0, turret: 12.7 } as Record<'wall' | 'turret', number>,
 };
 
 export const FORTRESS_LIT = {

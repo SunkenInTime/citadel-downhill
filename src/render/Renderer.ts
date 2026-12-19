@@ -11,7 +11,7 @@ import type { Course } from '../world/Course';
 import type { RiderSnapshot } from '../sim/RiderState';
 import { skyBackground, skyUniforms } from './tsl/skyColor';
 import { TerrainGPU } from './tsl/terrainSample';
-import { SunMap, makeCasterMaterial, LAYER_CASTER, LAYER_CITADEL, LAYER_KIT } from './tsl/sunVisibility';
+import { SunMap, makeCasterMaterial, LAYER_CASTER, LAYER_CITADEL, LAYER_KIT, LAYER_DYNAMIC } from './tsl/sunVisibility';
 import { meadowUniforms } from './tsl/wind';
 import { PHYS } from '../config/tuning';
 import { aerialUniforms } from './tsl/aerial';
@@ -54,6 +54,10 @@ export class GameView {
   renderW = 1920;
   renderH = 1080;
   readonly dyn: SunMap;
+  private readonly dynStatic: SunMap;
+  private dynStaticAt = new Vector3(Infinity, 0, 0);
+  private dynStaticBuild = -1;
+  private tmpDynCenter = new Vector3();
   readonly cit: SunMap;
   /**
    * The rampart's own shadow map: a long strip of the wall ahead of the camera, static kit only,
@@ -120,10 +124,11 @@ export class GameView {
     this.renderer.info.autoReset = false;
     this.director = new CameraDirector(innerWidth / innerHeight);
     this.dyn = new SunMap(QUALITY.shadow.dynamicSize, SHADOW.dynamicWidth, SHADOW.dynamicDepth, LAYER_CASTER);
+    this.dynStatic = new SunMap(QUALITY.shadow.dynamicSize, SHADOW.dynamicWidth, SHADOW.dynamicDepth, LAYER_KIT);
     const dynTexelScale = SHADOW.dynamicSize / QUALITY.shadow.dynamicSize;
     if (dynTexelScale !== 1) {
-      this.dyn.normalBias.value = SHADOW.normalBias * dynTexelScale;
-      this.dyn.depthBias.value = SHADOW.depthBias * dynTexelScale;
+      this.dyn.normalBias.value = this.dynStatic.normalBias.value = SHADOW.normalBias * dynTexelScale;
+      this.dyn.depthBias.value = this.dynStatic.depthBias.value = SHADOW.depthBias * dynTexelScale;
     }
     this.cit = new SunMap(QUALITY.shadow.citadelSize, 1, 1, LAYER_CITADEL);
     this.wide = new SunMap(QUALITY.shadow.wideSize, SHADOW.wideWidth, SHADOW.wideDepth, LAYER_KIT, SHADOW.wideHeight, SHADOW.wideEdge);
@@ -254,6 +259,7 @@ export class GameView {
     this.meadow.group.updateMatrixWorld(true);
     this.fortress.sync(course);
     this.wideAt.x = Infinity;
+    this.dynStaticAt.x = Infinity;
     this.setupBirds();
     this.windfx.reset();
   }
@@ -281,6 +287,37 @@ export class GameView {
       at0,
       0,
     );
+  }
+
+  private updateDynShadow(snap: RiderSnapshot, fwd: Vector3) {
+    if (!this.isWebGPU) {
+      const center = this.tmpCenter.set(snap.x, snap.y, snap.z).addScaledVector(fwd, 14);
+      this.dyn.fit(center, SHADOW.dynamicDepth);
+      this.fortress.setShadowLod('dyn');
+      this.dyn.render(this.renderer, this.scene, this.casterMat, this.casterCam);
+      this.fortress.setShadowLod('scene');
+      return;
+    }
+    const step = 14;
+    const dx = snap.x - this.dynStaticAt.x, dz = snap.z - this.dynStaticAt.z;
+    let dirty = !Number.isFinite(this.dynStaticAt.x) || dx * dx + dz * dz >= step * step;
+    if (!dirty && this.dynStaticBuild !== this.fortress.builds) {
+      const half = this.dynStatic.halfWidth + 40;
+      const minZ = this.dynStatic.center.value.z - half, maxZ = this.dynStatic.center.value.z + half;
+      if (this.fortress.changedMaxZ >= minZ && this.fortress.changedMinZ <= maxZ) dirty = true;
+      else this.dynStaticBuild = this.fortress.builds;
+    }
+    if (dirty) {
+      this.tmpDynCenter.set(snap.x, snap.y, snap.z).addScaledVector(fwd, 20);
+      this.dynStatic.fit(this.tmpDynCenter, SHADOW.dynamicDepth);
+      this.fortress.setShadowLod('dyn');
+      this.dynStatic.render(this.renderer, this.scene, this.casterMat, this.casterCam);
+      this.fortress.setShadowLod('scene');
+      this.dynStaticAt.set(snap.x, snap.y, snap.z);
+      this.dynStaticBuild = this.fortress.builds;
+    }
+    this.dyn.copyFrom(this.renderer, this.dynStatic);
+    this.dyn.renderDynamicOverlay(this.renderer, this.scene, this.casterMat, LAYER_DYNAMIC);
   }
 
   private updateWide(cam: Vector3) {
@@ -502,13 +539,9 @@ export class GameView {
     const lift = snap.y - this.course.heightAt(snap.x, snap.z, snap.y + 1);
     meadowUniforms.riderAir.value = Math.min(1, Math.max(0, (lift - 0.08) / 0.5));
     riderUniforms.pxAngle.value = (2 * Math.tan((cam.fov * Math.PI) / 360)) / Math.max(1, this.renderH);
-    // dynamic sun map: centred a little ahead of the rider so camera + rider + nearby kit fit
+    // dynamic sun map: cached static fortress depth + per-frame moving rider/cape overlay
     const fwd = this.tmpFwd.set(-Math.sin(snap.heading), 0, -Math.cos(snap.heading));
-    const center = this.tmpCenter.set(snap.x, snap.y, snap.z).addScaledVector(fwd, 14);
-    this.dyn.fit(center, SHADOW.dynamicDepth);
-    this.fortress.setShadowLod('dyn');
-    this.dyn.render(this.renderer, this.scene, this.casterMat, this.casterCam);
-    this.fortress.setShadowLod('scene');
+    this.updateDynShadow(snap, fwd);
     this.updateWide(cam.position);
     // trail map: segment between the previous and current rear-wheel contact
     const wheel = this.tmpWheel.set(snap.x, snap.y, snap.z).addScaledVector(fwd, -0.52);

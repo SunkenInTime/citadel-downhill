@@ -13,7 +13,7 @@
 //   - light: a narrow terminator, so a face is one sunlit plane or one cobalt shadow plane;
 //   - air: lilac mist pooled low in the troughs and thickening tier by tier, while the crests and
 //     sunlit snow of the front massif stay clear (frames 11 and 14).
-import { BufferAttribute, BufferGeometry, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, DoubleSide, type Material, type Texture } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, FrontSide, type Material, type Texture } from 'three/webgpu';
 import {
   Fn, attribute, normalWorld, positionLocal, positionWorld, positionGeometry, normalGeometry, cameraPosition, normalize, saturate, mix, float, dot, max,
   smoothstep, pow, exp, texture, uv, dFdx, dFdy, fwidth, cross, inverseSqrt, varying, length, vec3, vec2, select, abs, sign, fract, If,
@@ -82,7 +82,7 @@ function facePlane(u: N, v: N, fp: N, seed: number): [N, N] {
 function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalScale: number) {
   const m = new MeshBasicNodeMaterial();
   m.name = 'Alpine_Mountain';
-  m.side = DoubleSide;
+  m.side = FrontSide;
   /** Height above the range foot in the massif's own frame: the haze is laid in from this. */
   // Fold each copy along its own ridge line. Anchor the low foothills
   // and let the high rock break into horns and long asymmetric shoulders.
@@ -246,10 +246,21 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
   return m;
 }
 
-function shareGeometry(base: BufferGeometry, ids: number[]): BufferGeometry {
+function flipIndex(index: BufferAttribute): BufferAttribute {
+  const src = index.array;
+  const out = src instanceof Uint16Array ? new Uint16Array(src.length) : new Uint32Array(src.length);
+  for (let i = 0; i < src.length; i += 3) {
+    out[i] = src[i];
+    out[i + 1] = src[i + 2];
+    out[i + 2] = src[i + 1];
+  }
+  return new BufferAttribute(out, 1);
+}
+
+function shareGeometry(base: BufferGeometry, ids: number[], index: BufferAttribute | null = base.index): BufferGeometry {
   const g = new BufferGeometry();
   for (const [k, a] of Object.entries(base.attributes)) g.setAttribute(k, a);
-  if (base.index) g.setIndex(base.index);
+  if (index) g.setIndex(index);
   g.setAttribute('alpineIdx', new InstancedBufferAttribute(new Float32Array(ids), 1));
   g.boundingBox = base.boundingBox;
   g.boundingSphere = base.boundingSphere;
@@ -275,7 +286,9 @@ export class Mountains {
   readonly ok: boolean;
   private baseGeo: BufferGeometry | null = null;
   private nearMesh: InstancedMesh | null = null;
+  private nearMirrorMesh: InstancedMesh | null = null;
   private backMesh: InstancedMesh | null = null;
+  private backMirrorMesh: InstancedMesh | null = null;
   private base = new Matrix4();
   private far = new Matrix4();
 
@@ -293,22 +306,45 @@ export class Mountains {
     geo.computeBoundingBox();
     this.baseGeo = geo;
     const alpineMat = alpineMaterial(t.map ?? null, t.normalMap ?? null, (t.normalScale?.x ?? 1) * 0.6);
-    const nearMesh = new InstancedMesh(shareGeometry(geo, [0, 1]), alpineMat, 2);
+    const flippedIdx = geo.index ? flipIndex(geo.index) : null;
+    // Split mirrored (negative-Z scale) massifs onto flipped triangle indices so ALL 5 massifs
+    // share the exact same FrontSide material & WebGPU pipeline with full hardware backface culling.
+    const nearMesh = new InstancedMesh(shareGeometry(geo, [0], geo.index), alpineMat, 1);
     nearMesh.name = 'alpine_range';
     nearMesh.frustumCulled = true;
-    const backIds = ALPINE.back.map((_, i) => 2 + i);
-    const backMesh = new InstancedMesh(shareGeometry(geo, backIds), alpineMat, ALPINE.back.length);
-    backMesh.name = 'alpine_range_back';
-    backMesh.frustumCulled = true;
+    const nearMirrorMesh = new InstancedMesh(shareGeometry(geo, [1], flippedIdx), alpineMat, 1);
+    nearMirrorMesh.name = 'alpine_range_mirror';
+    nearMirrorMesh.frustumCulled = true;
     this.nearMesh = nearMesh;
-    this.backMesh = backMesh;
-    this.group.add(nearMesh, backMesh);
+    this.nearMirrorMesh = nearMirrorMesh;
+    this.group.add(nearMesh, nearMirrorMesh);
+
+    const backNormalIds: number[] = [];
+    const backMirrorIds: number[] = [];
+    ALPINE.back.forEach((b, i) => {
+      if (b.scale[0] * b.scale[1] * b.scale[2] < 0) backMirrorIds.push(2 + i);
+      else backNormalIds.push(2 + i);
+    });
+    if (backNormalIds.length) {
+      const backMesh = new InstancedMesh(shareGeometry(geo, backNormalIds, geo.index), alpineMat, backNormalIds.length);
+      backMesh.name = 'alpine_range_back';
+      backMesh.frustumCulled = true;
+      this.backMesh = backMesh;
+      this.group.add(backMesh);
+    }
+    if (backMirrorIds.length) {
+      const backMirrorMesh = new InstancedMesh(shareGeometry(geo, backMirrorIds, flippedIdx), alpineMat, backMirrorIds.length);
+      backMirrorMesh.name = 'alpine_range_back_mirror';
+      backMirrorMesh.frustumCulled = true;
+      this.backMirrorMesh = backMirrorMesh;
+      this.group.add(backMirrorMesh);
+    }
     this.place(0, 0);
   }
 
   /** Build a ~15K-tri Meshopt LOD for the 3 distant ALPINE.back massifs (4-7 km away). */
   async prepareDistanceMeshes() {
-    if (!MeshoptSimplifier.supported || !this.baseGeo || !this.nearMesh || !this.backMesh) return;
+    if (!MeshoptSimplifier.supported || !this.baseGeo || !this.nearMesh) return;
     const g = this.baseGeo;
     if (!g.index || g.index.count < 3000) return;
     await MeshoptSimplifier.ready;
@@ -324,11 +360,22 @@ export class Mountains {
     indices.set(src, 0);
     indices.set(far, count);
     const idxAttr = new BufferAttribute(indices, 1);
+    const flippedIdxAttr = flipIndex(idxAttr);
     g.setIndex(idxAttr);
     this.nearMesh.geometry.setIndex(idxAttr);
     this.nearMesh.geometry.setDrawRange(0, count);
-    this.backMesh.geometry.setIndex(idxAttr);
-    this.backMesh.geometry.setDrawRange(count, far.length);
+    if (this.nearMirrorMesh) {
+      this.nearMirrorMesh.geometry.setIndex(flippedIdxAttr);
+      this.nearMirrorMesh.geometry.setDrawRange(0, count);
+    }
+    if (this.backMesh) {
+      this.backMesh.geometry.setIndex(idxAttr);
+      this.backMesh.geometry.setDrawRange(count, far.length);
+    }
+    if (this.backMirrorMesh) {
+      this.backMirrorMesh.geometry.setIndex(flippedIdxAttr);
+      this.backMirrorMesh.geometry.setDrawRange(count, far.length);
+    }
   }
 
   /**
@@ -337,7 +384,7 @@ export class Mountains {
    * `dz` / `dy` slide it with the horizon in Endless.
    */
   place(dz: number, dy: number) {
-    if (!this.nearMesh || !this.backMesh) return;
+    if (!this.nearMesh || !this.nearMirrorMesh) return;
     const [ox, oy, oz] = ALPINE.origin;
     const k = ALPINE.fall;
     // y' = y + k * z_local : shear in the Y row
@@ -355,19 +402,32 @@ export class Mountains {
       .multiply(farShear)
       .multiply(new Matrix4().makeTranslation(0, 0, -endZ));
     this.nearMesh.setMatrixAt(0, this.base);
-    this.nearMesh.setMatrixAt(1, this.far);
     this.nearMesh.instanceMatrix.needsUpdate = true;
     this.nearMesh.computeBoundingSphere();
     if (this.nearMesh.boundingSphere) this.nearMesh.boundingSphere.radius += 600;
+    this.nearMirrorMesh.setMatrixAt(0, this.far);
+    this.nearMirrorMesh.instanceMatrix.needsUpdate = true;
+    this.nearMirrorMesh.computeBoundingSphere();
+    if (this.nearMirrorMesh.boundingSphere) this.nearMirrorMesh.boundingSphere.radius += 600;
     // the massifs behind: the same mesh again, broader, far taller and deeper into the air, each
     // seated on the valley's fall at its own station so its foot stays buried
-    ALPINE.back.forEach((b, i) => {
+    let normalSlot = 0;
+    let mirrorSlot = 0;
+    ALPINE.back.forEach((b) => {
       const m = new Matrix4().makeTranslation(ox - b.west, oy + dy + k * b.along - 30, oz + dz + b.along)
         .multiply(shear).multiply(new Matrix4().makeScale(b.scale[0], b.scale[1], b.scale[2]));
-      this.backMesh!.setMatrixAt(i, m);
+      if (b.scale[0] * b.scale[1] * b.scale[2] < 0) this.backMirrorMesh?.setMatrixAt(mirrorSlot++, m);
+      else this.backMesh?.setMatrixAt(normalSlot++, m);
     });
-    this.backMesh.instanceMatrix.needsUpdate = true;
-    this.backMesh.computeBoundingSphere();
-    if (this.backMesh.boundingSphere) this.backMesh.boundingSphere.radius += 1200;
+    if (this.backMesh) {
+      this.backMesh.instanceMatrix.needsUpdate = true;
+      this.backMesh.computeBoundingSphere();
+      if (this.backMesh.boundingSphere) this.backMesh.boundingSphere.radius += 1200;
+    }
+    if (this.backMirrorMesh) {
+      this.backMirrorMesh.instanceMatrix.needsUpdate = true;
+      this.backMirrorMesh.computeBoundingSphere();
+      if (this.backMirrorMesh.boundingSphere) this.backMirrorMesh.boundingSphere.radius += 1200;
+    }
   }
 }

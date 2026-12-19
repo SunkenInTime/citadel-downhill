@@ -272,7 +272,6 @@ export class Terrain {
       const dist = length(toCam);
       const V = toCam.div(max(dist, 0.001));
       const vis = groundVis(sh, p, float(0.15));
-      const tone = meadowTone(p.xz);
 
       // Under the 5..52 m shell canopy this surface is the undergrowth floor; beyond 38..52 m it
       // smoothly takes over as the painted canopy itself.
@@ -284,12 +283,31 @@ export class Terrain {
       const airK = float(1).sub(smoothstep(MEADOW.paintFade[0], MEADOW.paintFade[1], dist));
       const openCov = float(1).sub(cover);
 
-      // Fetch MeadowCache C (grain + clumpWarp) in uniform control flow so clumpFromWarp's mipmapped
-      // textureSample always runs in uniform control flow (WGSL requirement).
+      // Fetch MeadowCache C (grain + clumpWarp) and dynamicField (tone + gust) in uniform control flow
+      // so clumpFromWarp's mipmapped textureSample always runs in uniform control flow (WGSL requirement).
       const dCam = p.xz.sub(cameraPosition.xz);
       const inCache: N = cacheMode === 'hybrid'
         ? max(abs(dCam.x), abs(dCam.y)).lessThan(CACHE_L1_VALID)
         : float(useCache ? 1 : 0).greaterThan(0.5);
+
+      let tone: N;
+      let cachedGust: N = null;
+      if (useCache && cacheMode !== 'hybrid') {
+        const dyn: N = cacheMode === 'l1' ? cache!.sampleDynamicL1(p.xz) : cache!.sampleDynamic(p.xz);
+        tone = dyn.xyz;
+        cachedGust = dyn.w;
+      } else if (useCache && cacheMode === 'hybrid') {
+        const dynVar = vec4(0.5, 0.5, 0.5, 0).toVar();
+        If(inCache, () => {
+          dynVar.assign(cache!.sampleDynamicL1(p.xz));
+        }).Else(() => {
+          dynVar.assign(vec4(meadowTone(p.xz), float(0)));
+        });
+        tone = dynVar.xyz;
+        cachedGust = dynVar.w;
+      } else {
+        tone = meadowTone(p.xz);
+      }
 
       let clump: N;
       let cacheC: N = null;
@@ -338,7 +356,21 @@ export class Terrain {
       If(vis.greaterThan(0.001), () => {
         const paint = canopyColor(tone, V, N, farK).mul(domeLight(clump, airK.mul(0.9))).toVar();
         If(airK.greaterThan(0.001), () => {
-          paint.assign(paint.add(col(MEADOW.gust).mul(MEADOW.gustGain).mul(windBand(p.xz)).mul(max(grazeOf(V, N), farK.mul(0.6))).mul(airK)));
+          let gustVal: N;
+          if (useCache && cacheMode !== 'hybrid') {
+            gustVal = cachedGust;
+          } else if (useCache && cacheMode === 'hybrid') {
+            const gVar = float(0).toVar();
+            If(inCache, () => {
+              gVar.assign(cachedGust);
+            }).Else(() => {
+              gVar.assign(windBand(p.xz));
+            });
+            gustVal = gVar;
+          } else {
+            gustVal = windBand(p.xz);
+          }
+          paint.assign(paint.add(col(MEADOW.gust).mul(MEADOW.gustGain).mul(gustVal).mul(max(grazeOf(V, N), farK.mul(0.6))).mul(airK)));
         });
         if (spacing <= 4) {
           If(dist.lessThan(220), () => {
@@ -419,12 +451,12 @@ export class Terrain {
         if (useCache && cacheMode !== 'hybrid') {
           fetchCacheAB();
           If(dist.greaterThan(36), () => {
-            driftRaw.assign(flowerDrift(p.xz));
+            driftRaw.assign((cacheMode === 'all' ? cache!.sampleD(p.xz) : cache!.sampleDL1(p.xz)).x);
           });
         } else if (useCache && cacheMode === 'hybrid') {
           If(inCache, () => {
             fetchCacheAB();
-            driftRaw.assign(flowerDrift(p.xz));
+            driftRaw.assign(cache!.sampleDL1(p.xz).x);
           }).Else(() => {
             runAnalyticAB();
           });

@@ -191,7 +191,7 @@ function finish(pos: number[], nrm: number[] | null, col: number[], wind: number
  */
 function drapeGeometry(): Built {
   const rnd = mulberry32(4242);
-  const K = QUALITY.mobile ? 5 : 7, M = QUALITY.mobile ? 6 : 12;
+  const K = QUALITY.mobile ? 5 : 7, M = 6;
   const pos: number[] = [], col: number[] = [], wind: number[] = [], idx: number[] = [];
   for (let k = 0; k < K; k++) {
     const x0 = -0.44 + (0.88 * k) / (K - 1) + (rnd() - 0.5) * 0.08;
@@ -224,13 +224,13 @@ function drapeGeometry(): Built {
 }
 
 /**
- * Far hanging moss curtain (~49 tris desktop / 35 tris mobile, vs 336 / 120 near): the exact same
+ * Far hanging moss curtain (35 tris desktop / 25 tris mobile, vs 168 / 120 near): the exact same
  * 7 (or 5) strands with identical RNG positions, lengths, widths, layers and droop curves, rendered
- * as flat 4-segment tapered ribbons instead of 12-segment V-sections (indistinguishable > 65 m).
+ * as flat 3-segment tapered ribbons instead of 6-segment V-sections (indistinguishable > 38 m).
  */
 function drapeFarGeometry(): Built {
   const rnd = mulberry32(4242);
-  const K = QUALITY.mobile ? 5 : 7, M = 4;
+  const K = QUALITY.mobile ? 5 : 7, M = 3;
   const pos: number[] = [], col: number[] = [], wind: number[] = [], idx: number[] = [];
   for (let k = 0; k < K; k++) {
     const x0 = -0.44 + (0.88 * k) / (K - 1) + (rnd() - 0.5) * 0.08;
@@ -271,22 +271,23 @@ function drapeFarGeometry(): Built {
 
 /**
  * A sedge / moss-sprig tuft in a unit frame: rooted at the origin, growing up +y about 1 high.
- * Thirteen arching blades that lean out and droop under their own weight. COLOR_0 = (AO, reach,
- * 0, 1); `_wind` = reach.
+ * Nine arching blades (45 tris desktop, 3 segments with 1-tri pointed tip) that lean out and
+ * droop under their own weight. COLOR_0 = (AO, reach, 0, 1); `_wind` = reach.
  */
 function tuftGeometry(): Built {
   const rnd = mulberry32(777);
-  const B = QUALITY.mobile ? 8 : 13, S = QUALITY.mobile ? 2 : 4;
+  const B = QUALITY.mobile ? 6 : 9, S = QUALITY.mobile ? 2 : 3;
   const pos: number[] = [], col: number[] = [], wind: number[] = [], idx: number[] = [];
   for (let b = 0; b < B; b++) {
     const phi = (b / B) * Math.PI * 2 + (rnd() - 0.5) * 0.5;
     const tilt = 0.12 + rnd() * 0.85, droop = 0.35 + rnd() * 0.9;
-    const len = 0.5 + rnd() * 0.5, w = 0.03 + rnd() * 0.035;
+    const len = 0.5 + rnd() * 0.5, w = (0.03 + rnd() * 0.035) * 1.18;
     const cx = Math.cos(phi), cz = Math.sin(phi);
     const side = [-cz, 0, cx];
     let px = (rnd() - 0.5) * 0.06, py = 0, pz = (rnd() - 0.5) * 0.06;
     const base = pos.length / 3;
-    for (let s = 0; s <= S; s++) {
+    const step = len / S;
+    for (let s = 0; s < S; s++) {
       const t = s / S;
       const half = (w * (1 - t) ** 0.8 + 0.002) / 2;
       pos.push(px - side[0] * half, py, pz - side[2] * half, px + side[0] * half, py, pz + side[2] * half);
@@ -294,29 +295,34 @@ function tuftGeometry(): Built {
       col.push(ao, t, 0, 1, ao, t, 0, 1);
       wind.push(t * len, t * len);
       const a = tilt + droop * t * t;
-      const step = len / S;
       px += Math.sin(a) * cx * step; py += Math.cos(a) * step; pz += Math.sin(a) * cz * step;
     }
-    for (let s = 0; s < S; s++) {
+    // pointed tip vertex at t = 1 (1-tri tip)
+    pos.push(px, py, pz);
+    col.push(1, 1, 0, 1);
+    wind.push(len);
+    for (let s = 0; s < S - 1; s++) {
       const a = base + s * 2;
       idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
     }
+    const last = base + (S - 1) * 2, tip = base + S * 2;
+    idx.push(last, tip, last + 1);
   }
   return finish(pos, null, col, wind, idx);
 }
 
 /**
- * Far sedge tuft (15 tris desktop / 12 tris mobile, vs 104 / 32 near): 5 (or 4) arched 2-segment
- * blades fanned 360° with width compensation to hold the exact tuft silhouette beyond 45 m.
+ * Far sedge tuft (12 tris, vs 45 near): 4 arched 2-segment blades fanned 360° with width
+ * compensation to hold the exact tuft silhouette beyond 28 m.
  */
 function tuftFarGeometry(): Built {
   const rnd = mulberry32(777);
-  const B = QUALITY.mobile ? 4 : 5;
+  const B = 4;
   const pos: number[] = [], col: number[] = [], wind: number[] = [], idx: number[] = [];
   for (let b = 0; b < B; b++) {
     const phi = (b / B) * Math.PI * 2 + (rnd() - 0.5) * 0.45;
     const tilt = 0.12 + rnd() * 0.85, droop = 0.35 + rnd() * 0.9;
-    const len = 0.55 + rnd() * 0.45, w = (0.03 + rnd() * 0.035) * 1.65;
+    const len = 0.55 + rnd() * 0.45, w = (0.03 + rnd() * 0.035) * 1.85;
     const cx = Math.cos(phi), cz = Math.sin(phi);
     const side = [-cz, 0, cx];
     let px = (rnd() - 0.5) * 0.06, py = 0, pz = (rnd() - 0.5) * 0.06;
@@ -592,32 +598,18 @@ function cushionOutlineLod(RINGS: number, SEGS: number, knobble = false): Built 
   return finish(pos, null, col, wind, idx);
 }
 
-/** Four skirtless cushion tessellation tiers: 48 tris (<24m), 21 tris (24..58m), 12 tris (58..115m), 6 tris (>115m). */
+/** Four skirtless cushion tessellation tiers: 24 tris, 10 tris, 6 tris, 4 tris. */
 const CUSHION_LOD_DIST = QUALITY.wallMoss.lodDist;
-/** Distance thresholds (m) for 2-tier drape (336 -> 49 tris) and tuft (104 -> 15 tris) LOD pools. */
-const DRAPE_FAR_DIST = 65;
-const TUFT_FAR_DIST = 45;
-/** Per-frame chunk Z span (m) for pooled InstancedMeshes so behind-camera moss frustum-culls tightly. */
+/** Distance thresholds (m) for 2-tier drape (168 -> 35 tris) and tuft (45 -> 12 tris) LOD pools. */
+const DRAPE_FAR_DIST = 38;
+const TUFT_FAR_DIST = 28;
+/** Per-frame chunk Z span (m) for near vs far pooled InstancedMeshes. */
 const POOL_CHUNK_Z = 80;
+const POOL_FAR_CHUNK_Z = 112;
 /** Hard cap (ms) on runtime grow() work per frame while riding. */
 const GROW_BUDGET_MS = Math.min(W.growBudgetMs, QUALITY.wallMoss.growBudgetMs);
 /** Samples per budget check while riding so frames never overshoot GROW_BUDGET_MS. */
 const GROW_SLICE = Math.min(W.growSlice, 200);
-// Measured from nearest point of the piece's bounding sphere -> every vertex is strictly beyond bumpFade[1]=48m / speck=70m!
-const CUSHION_NOBUMP_MAT_DIST = 50;
-const CUSHION_FAR_MAT_DIST = 72;
-
-function cushionMatTierFor(d: number, prev: number): number {
-  const h = 4;
-  if (prev >= 0) {
-    if (prev === 0 && d < CUSHION_NOBUMP_MAT_DIST + h) return 0;
-    if (prev === 1 && d >= CUSHION_NOBUMP_MAT_DIST - h && d < CUSHION_FAR_MAT_DIST + h) return 1;
-    if (prev === 2 && d >= CUSHION_FAR_MAT_DIST - h) return 2;
-  }
-  if (d < CUSHION_NOBUMP_MAT_DIST) return 0;
-  if (d < CUSHION_FAR_MAT_DIST) return 1;
-  return 2;
-}
 
 function cushionLodFor(d: number, prev: number): number {
   const h = 4; // hysteresis (m) so a bay never flaps between tiers
@@ -653,19 +645,7 @@ function disposeInstancedView(g: BufferGeometry, disposeOwned = true) {
   g.dispose();
 }
 
-function sphereFromMatrices(mats: Float32Array, count: number, margin: number): Sphere {
-  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-  for (let i = 0; i < count; i++) {
-    const o = i * 16;
-    const x = mats[o + 12], y = mats[o + 13], z = mats[o + 14];
-    if (x < x0) x0 = x; if (x > x1) x1 = x;
-    if (y < y0) y0 = y; if (y > y1) y1 = y;
-    if (z < z0) z0 = z; if (z > z1) z1 = z;
-  }
-  const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5, cz = (z0 + z1) * 0.5;
-  const r = Math.hypot(x1 - cx, y1 - cy, z1 - cz) + margin;
-  return new Sphere(new Vector3(cx, cy, cz), r);
-}
+type PoolSlice = 'all' | 'main' | 'kids';
 
 interface PoolSlot {
   mesh: InstancedMesh;
@@ -679,8 +659,8 @@ interface PoolSlot {
 
 /**
  * Fixed-capacity Z-chunked pool of pre-allocated InstancedMeshes.
- * Eliminates per-piece draw calls for drapes, tufts and far lod3 cushions without creating
- * new GPU buffers or triggering shader/RenderObject stalls while streaming in Endless.
+ * Eliminates per-piece draw calls across ALL moss forms (cushions, kids, drapes, tufts) without
+ * creating new GPU buffers or triggering shader/RenderObject stalls while streaming in Endless.
  */
 class MossPool {
   private slots: PoolSlot[] = [];
@@ -698,6 +678,7 @@ class MossPool {
     private margin: number,
     private withAt: boolean,
     private form: Form,
+    private slice: PoolSlice = 'all',
   ) {
     for (let i = 0; i < slotCount; i++) this.slots.push(this.makeSlot(initCap));
   }
@@ -730,9 +711,17 @@ class MossPool {
     slot.cap = nextCap;
   }
 
+  private rangeOf(src: Grown[Form]): { start: number; n: number } {
+    const full = src.inst.length / 4;
+    if (this.slice === 'main') return { start: 0, n: src.main };
+    if (this.slice === 'kids') return { start: src.main, n: full - src.main };
+    return { start: 0, n: full };
+  }
+
   add(e: Entry) {
     if (this.entrySlot.has(e)) return;
-    const cid = Math.floor(e.p.z / this.chunkZ);
+    const ez = e.spec.kind === 'bay' ? e.p.z - 12 : e.p.z;
+    const cid = Math.floor(ez / this.chunkZ);
     let slot = this.byChunk.get(cid);
     if (!slot) {
       slot = this.slots.find((s) => Number.isNaN(s.chunkId));
@@ -763,8 +752,7 @@ class MossPool {
       let total = 0;
       for (const e of slot.entries) {
         if (!e.grown) continue;
-        const src = e.grown[this.form];
-        total += this.form === 'cushion' ? src.main : src.inst.length / 4;
+        total += this.rangeOf(e.grown[this.form]).n;
       }
       if (total === 0) {
         slot.mesh.count = 0;
@@ -784,16 +772,16 @@ class MossPool {
       for (const e of slot.entries) {
         if (!e.grown) continue;
         const src = e.grown[this.form];
-        const n = this.form === 'cushion' ? src.main : src.inst.length / 4;
+        const { start, n } = this.rangeOf(src);
         if (n <= 0) continue;
-        const mLen = n * 16;
-        const iLen = n * 4;
-        const sm = src.mats;
-        dstMats.set(sm.length === mLen ? sm : sm.subarray(0, mLen), off * 16);
-        dstInst.set(src.inst.length === iLen ? src.inst : src.inst.subarray(0, iLen), off * 4);
+        const mStart = start * 16, mEnd = (start + n) * 16;
+        const iStart = start * 4, iEnd = (start + n) * 4;
+        const sm = src.mats, si = src.inst;
+        dstMats.set(mStart === 0 && sm.length === mEnd ? sm : sm.subarray(mStart, mEnd), off * 16);
+        dstInst.set(iStart === 0 && si.length === iEnd ? si : si.subarray(iStart, iEnd), off * 4);
         if (dstAt) {
           let atIdx = off * 3;
-          for (let i = 0; i < mLen; i += 16) {
+          for (let i = mStart; i < mEnd; i += 16) {
             const x = sm[i + 12], y = sm[i + 13], z = sm[i + 14];
             dstAt[atIdx++] = x; dstAt[atIdx++] = y; dstAt[atIdx++] = z;
             if (x < x0) x0 = x; if (x > x1) x1 = x;
@@ -801,7 +789,7 @@ class MossPool {
             if (z < z0) z0 = z; if (z > z1) z1 = z;
           }
         } else {
-          for (let i = 0; i < mLen; i += 16) {
+          for (let i = mStart; i < mEnd; i += 16) {
             const x = sm[i + 12], y = sm[i + 13], z = sm[i + 14];
             if (x < x0) x0 = x; if (x > x1) x1 = x;
             if (y < y0) y0 = y; if (y > y1) y1 = y;
@@ -837,19 +825,20 @@ export class WallMoss {
   private samples = new Map<AssetId, Samples>();
   private turf = new Map<AssetId, Samples>();
   private cushionGeos: Built[];
-  /** Skirtless domes for overlapping colony-heart kid sub-lobes (< 24m: 15 tris, 24..45m: 12 tris). */
+  /** Skirtless domes for overlapping colony-heart kid sub-lobes (7 tris near, 5 tris mid). */
   private kidGeos: Built[];
   private drapeGeo: Built;
   private drapeFarGeo: Built;
   private tuftGeo: Built;
   private tuftFarGeo: Built;
   private mats: { cushion: [Material, Material, Material]; drape: Material; drapeFar: Material; tuft: Material; tuftFar: Material };
+  private cushionPools: [MossPool, MossPool, MossPool, MossPool];
+  private kidPools: [MossPool, MossPool];
   private drapePool: MossPool;
   private drapeFarPool: MossPool;
   private tuftPool: MossPool;
   private tuftFarPool: MossPool;
-  private lod3Pool: MossPool;
-  /** The rampart pieces of the current course, each grown and frustum-culled independently while in window. */
+  /** The rampart pieces of the current course, each grown and frustum-culled in pooled Z-chunks while in window. */
   private entries: Entry[] = [];
   private byKey = new Map<string, Entry>();
   private env: Env | null = null;
@@ -857,7 +846,7 @@ export class WallMoss {
   private eye = new Vector3(NaN, NaN, NaN);
   /** The eye at the last update: a jump of more than 50 m (a new course, a posed shot) fills the window at once. */
   private lastEye = new Vector3(NaN, NaN, NaN);
-  /** True when the previous frame stopped early on grow/attach budget and needs another pass. */
+  /** True when the previous frame stopped early on grow budget and needs another pass. */
   private pendingWork = false;
   /** Instance counts currently grown and on the GPU (telemetry). */
   stats = { cushions: 0, drapes: 0, tufts: 0, tris: 0, ms: 0, grown: 0, live: 0, pieces: 0 };
@@ -874,14 +863,14 @@ export class WallMoss {
       if (spec && geo) this.turf.set(id, sampleTurf(geo, spec));
     }
     this.cushionGeos = [
-      cushionOutlineLod(2, 16, true),                                      // 48 tris (< 24 m, skirtless 6-lobe dome)
-      cushionOutlineLod(2, 7),                                             // 21 tris (24..58 m, skirtless 2-ring dome)
-      cushionOutlineLod(1, 12),                                            // 12 tris (58..115 m, exact 6-lobe outline)
-      cushionOutlineLod(1, 6),                                             // 6 tris (115..280 m, 6-lobe cap)
+      cushionOutlineLod(2, 8, true),                                       // 24 tris (< 18 m)
+      cushionOutlineLod(1, 10),                                            // 10 tris (18..48 m)
+      cushionOutlineLod(1, 6),                                             // 6 tris (48..98 m)
+      cushionOutlineLod(1, 4),                                             // 4 tris (> 98 m)
     ];
     this.kidGeos = [
-      cushionOutlineLod(2, 5),                                             // 15 tris (< 24 m, skirtless 5-lobe dome)
-      this.cushionGeos[2],                                                 // 12 tris (24..45 m)
+      cushionOutlineLod(1, 7),                                             // 7 tris (< 18 m)
+      cushionOutlineLod(1, 5),                                             // 5 tris (18..nearLod)
     ];
     this.drapeGeo = drapeGeometry();
     this.drapeFarGeo = drapeFarGeometry();
@@ -898,50 +887,26 @@ export class WallMoss {
       tuft: makeWallMoss(ctx, 'tuft', 'near'),
       tuftFar: makeWallMoss(ctx, 'tuft', 'noBump'),
     };
-    this.drapePool = new MossPool(this.group, this.drapeGeo.geo, this.mats.drape, 'WallMoss:drape:near', POOL_CHUNK_Z, QUALITY.wallMoss.drapeCap, 4, 1.8, false, 'drape');
-    this.drapeFarPool = new MossPool(this.group, this.drapeFarGeo.geo, this.mats.drapeFar, 'WallMoss:drape:far', POOL_CHUNK_Z, QUALITY.wallMoss.drapeCap, 10, 1.8, false, 'drape');
-    this.tuftPool = new MossPool(this.group, this.tuftGeo.geo, this.mats.tuft, 'WallMoss:tuft:near', POOL_CHUNK_Z, QUALITY.wallMoss.tuftCap, 4, 0.8, false, 'tuft');
-    this.tuftFarPool = new MossPool(this.group, this.tuftFarGeo.geo, this.mats.tuftFar, 'WallMoss:tuft:far', POOL_CHUNK_Z, QUALITY.wallMoss.tuftCap, 8, 0.8, false, 'tuft');
-    this.lod3Pool = new MossPool(this.group, this.cushionGeos[3].geo, this.mats.cushion[2], 'WallMoss:cushion:lod3', POOL_CHUNK_Z, QUALITY.wallMoss.lod3Cap, QUALITY.wallMoss.lod3Slots, 0.8, true, 'cushion');
+    this.cushionPools = [
+      new MossPool(this.group, this.cushionGeos[0].geo, this.mats.cushion[0], 'WallMoss:cushion:lod0', 48, 4096, 3, 0.8, true, 'cushion', 'main'),
+      new MossPool(this.group, this.cushionGeos[1].geo, this.mats.cushion[0], 'WallMoss:cushion:lod1', 64, 8192, 4, 0.8, true, 'cushion', 'main'),
+      new MossPool(this.group, this.cushionGeos[2].geo, this.mats.cushion[1], 'WallMoss:cushion:lod2', 80, 12288, 5, 0.8, true, 'cushion', 'main'),
+      new MossPool(this.group, this.cushionGeos[3].geo, this.mats.cushion[2], 'WallMoss:cushion:lod3', POOL_FAR_CHUNK_Z, QUALITY.wallMoss.lod3Cap, QUALITY.wallMoss.lod3Slots, 0.8, true, 'cushion', 'main'),
+    ];
+    this.kidPools = [
+      new MossPool(this.group, this.kidGeos[0].geo, this.mats.cushion[0], 'WallMoss:kid:near', 48, 8192, 3, 0.8, true, 'cushion', 'kids'),
+      new MossPool(this.group, this.kidGeos[1].geo, this.mats.cushion[0], 'WallMoss:kid:mid', 48, 8192, 3, 0.8, true, 'cushion', 'kids'),
+    ];
+    this.drapePool = new MossPool(this.group, this.drapeGeo.geo, this.mats.drape, 'WallMoss:drape:near', POOL_CHUNK_Z, QUALITY.wallMoss.drapeCap, 4, 1.8, false, 'drape', 'all');
+    this.drapeFarPool = new MossPool(this.group, this.drapeFarGeo.geo, this.mats.drapeFar, 'WallMoss:drape:far', POOL_FAR_CHUNK_Z, QUALITY.wallMoss.drapeCap, 10, 1.8, false, 'drape', 'all');
+    this.tuftPool = new MossPool(this.group, this.tuftGeo.geo, this.mats.tuft, 'WallMoss:tuft:near', POOL_CHUNK_Z, QUALITY.wallMoss.tuftCap, 4, 0.8, false, 'tuft', 'all');
+    this.tuftFarPool = new MossPool(this.group, this.tuftFarGeo.geo, this.mats.tuftFar, 'WallMoss:tuft:far', POOL_FAR_CHUNK_Z, QUALITY.wallMoss.tuftCap, 8, 0.8, false, 'tuft', 'all');
     void sprigGeometry;
   }
 
   get drawables() { return this.group.children.length; }
 
   setEye(pos: Vector3) { this.eye.copy(pos); }
-
-  private attachCushionMesh(e: Entry, lod: number) {
-    if (e.cushionMesh || !e.grown) return;
-    const cSrc = e.grown.cushion;
-    const cMain = cSrc.main;
-    if (cMain <= 0) return;
-    const mainInst = cSrc.inst.subarray(0, cMain * 4);
-    const mainMats = cSrc.mats.subarray(0, cMain * 16);
-    const instAttr = new InstancedBufferAttribute(mainInst, 4);
-    const atArr = new Float32Array(cMain * 3);
-    for (let i = 0; i < cMain; i++) {
-      atArr[i * 3] = mainMats[i * 16 + 12];
-      atArr[i * 3 + 1] = mainMats[i * 16 + 13];
-      atArr[i * 3 + 2] = mainMats[i * 16 + 14];
-    }
-    const atAttr = new InstancedBufferAttribute(atArr, 3);
-    const bs = sphereFromMatrices(mainMats, cMain, 0.8);
-    const dSurf = Number.isFinite(this.eye.x) ? Math.max(0, this.eye.distanceTo(bs.center) - bs.radius) : 0;
-    const matTier = cushionMatTierFor(dSurf, -1);
-    e.cushionGeos = this.cushionGeos.map((b) => instancedView(b.geo, instAttr, atAttr));
-    const mesh = new InstancedMesh(e.cushionGeos[lod], this.mats.cushion[matTier], cMain);
-    (mesh.instanceMatrix.array as Float32Array).set(mainMats);
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.count = cMain;
-    mesh.boundingSphere = bs;
-    mesh.frustumCulled = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = 0; // FrontSide moss cushions draw BEFORE Fortress (renderOrder=1) for Early-Z wall rejection!
-    mesh.name = `WallMoss:cushion:lod${lod}`;
-    e.cushionMesh = mesh;
-    e.matTier = matTier;
-    this.group.add(mesh);
-  }
 
   private attach(e: Entry) {
     const g = e.grown!;
@@ -952,17 +917,14 @@ export class WallMoss {
     const lod = cushionLodFor(e.dist, -1);
     if (cMain > 0) {
       e.lod = lod;
-      e.uploadedNear = e.near;
+      this.cushionPools[lod].add(e);
       e.count.cushion = cMain;
-      if (lod === 3) {
-        e.matTier = 2;
-        this.lod3Pool.add(e);
-      } else {
-        this.attachCushionMesh(e, lod);
-      }
     }
     if (cKids > 0 && e.near) {
-      this.attachKids(e, lod, e.matTier >= 0 ? e.matTier : 0);
+      const kLod = lod === 0 ? 0 : 1;
+      e.kidLod = kLod;
+      this.kidPools[kLod].add(e);
+      e.count.cushion = cMain + cKids;
     }
     const dN = g.drape.inst.length / 4;
     if (dN > 0) {
@@ -979,100 +941,39 @@ export class WallMoss {
     e.live = true;
   }
 
-  private attachKids(e: Entry, lod: number, matTier: number) {
-    if (e.kidMesh || !e.grown) return;
-    const cSrc = e.grown.cushion;
-    const cMain = cSrc.main;
-    const cKids = cSrc.inst.length / 4 - cMain;
-    if (cKids <= 0) return;
-    const kidInst = cSrc.inst.subarray(cMain * 4);
-    const kidMats = cSrc.mats.subarray(cMain * 16);
-    const instAttr = new InstancedBufferAttribute(kidInst, 4);
-    const atArr = new Float32Array(cKids * 3);
-    for (let i = 0; i < cKids; i++) {
-      atArr[i * 3] = kidMats[i * 16 + 12];
-      atArr[i * 3 + 1] = kidMats[i * 16 + 13];
-      atArr[i * 3 + 2] = kidMats[i * 16 + 14];
-    }
-    const atAttr = new InstancedBufferAttribute(atArr, 3);
-    e.kidGeos = this.kidGeos.map((b) => instancedView(b.geo, instAttr, atAttr));
-    const kLod = lod === 0 ? 0 : 1;
-    const mesh = new InstancedMesh(e.kidGeos[kLod], this.mats.cushion[matTier], cKids);
-    (mesh.instanceMatrix.array as Float32Array).set(kidMats);
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.count = cKids;
-    mesh.boundingSphere = sphereFromMatrices(kidMats, cKids, 0.8);
-    mesh.frustumCulled = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = 0;
-    mesh.name = `WallMoss:cushion:lod${lod}`;
-    e.kidMesh = mesh;
-    e.kidLod = kLod;
-    e.count.cushion = cMain + cKids;
-    this.group.add(mesh);
-  }
-
-  private evictKids(e: Entry) {
-    if (e.kidMesh) {
-      this.group.remove(e.kidMesh);
-      e.kidMesh.dispose();
-      e.kidMesh = null;
-    }
-    if (e.kidGeos) {
-      // Every LOD view keeps owned mossInst/mossAt so whichever LOD actually rendered releases them (Attributes.delete is idempotent)
-      for (const g of e.kidGeos) disposeInstancedView(g, true);
-      e.kidGeos = null;
-    }
-    e.kidLod = -1;
-    if (e.grown) e.count.cushion = e.grown.cushion.main;
-  }
-
   private evict(e: Entry) {
     if (!e.live) return;
-    this.lod3Pool.remove(e);
+    if (e.lod >= 0) {
+      this.cushionPools[e.lod].remove(e);
+      e.lod = -1;
+    }
+    if (e.kidLod >= 0) {
+      this.kidPools[e.kidLod].remove(e);
+      e.kidLod = -1;
+    }
     this.drapePool.remove(e);
     this.drapeFarPool.remove(e);
     this.tuftPool.remove(e);
     this.tuftFarPool.remove(e);
     e.drapeTier = -1;
     e.tuftTier = -1;
-    if (e.cushionMesh) {
-      this.group.remove(e.cushionMesh);
-      e.cushionMesh.dispose();
-      e.cushionMesh = null;
-    }
-    if (e.cushionGeos) {
-      for (const g of e.cushionGeos) disposeInstancedView(g, true);
-      e.cushionGeos = null;
-    }
-    if (e.kidMesh) {
-      this.group.remove(e.kidMesh);
-      e.kidMesh.dispose();
-      e.kidMesh = null;
-    }
-    if (e.kidGeos) {
-      for (const g of e.kidGeos) disposeInstancedView(g, true);
-      e.kidGeos = null;
-    }
-    e.kidLod = -1;
     e.count.cushion = 0; e.count.drape = 0; e.count.tuft = 0;
-    e.lod = -1;
-    e.matTier = -1;
     e.live = false;
   }
 
   private flushPools() {
+    for (const p of this.cushionPools) p.flush();
+    for (const p of this.kidPools) p.flush();
     this.drapePool.flush();
     this.drapeFarPool.flush();
     this.tuftPool.flush();
     this.tuftFarPool.flush();
-    this.lod3Pool.flush();
   }
 
   /**
    * Per frame, from Fortress.sync (before the render). Pieces within `window` of the eye are grown
-   * (nearest first, inside a per-frame time budget once the first window is filled) and attached as
-   * individually frustum-culled InstancedMeshes with distance-matched cushion LOD geometry.
+   * (nearest first, inside a per-frame time budget once the first window is filled) and assigned to
+   * pre-allocated Z-chunked LOD pools (zero runtime InstancedMesh creation or pipeline stalls).
    */
   update(force = false) {
     if (!MOSS_ON) return;
@@ -1086,91 +987,47 @@ export class WallMoss {
     const first = this.stats.grown === 0 || !Number.isFinite(this.lastEye.x) || this.lastEye.distanceTo(e) > 50;
     if (!first && !force && !this.pendingWork && this.lastEye.distanceToSquared(e) < 1.0) return;
     const t0 = performance.now();
-    let attachedThisFrame = 0;
     const want: Entry[] = [];
     let changed = false;
-    let deferred = false;
     for (const en of this.entries) {
-      const d = Math.hypot(en.p.x - e.x, en.p.z - e.z);
+      const midZ = en.spec.kind === 'bay' ? en.p.z - 12 : en.p.z;
+      const d = Math.hypot(en.p.x - e.x, midZ - e.z);
+      const behind = en.p.z > e.z + 65;
       en.dist = d;
       const near = d < nearLod;
       if (en.live) {
-        if (d > R + 30) {
+        if (d > R + 30 || behind) {
           this.evict(en);
           changed = true;
         } else if (en.grown) {
-          const cMain = en.grown.cushion.main;
+          const cSrc = en.grown.cushion;
+          const cMain = cSrc.main;
+          const cKids = cSrc.inst.length / 4 - cMain;
           if (cMain > 0) {
             const lod = cushionLodFor(d, en.lod);
             if (lod !== en.lod) {
-              const prevLod = en.lod;
+              if (en.lod >= 0) this.cushionPools[en.lod].remove(en);
               en.lod = lod;
-              if (prevLod === 3 && lod < 3) {
-                this.lod3Pool.remove(en);
-                if (!en.cushionMesh) {
-                  this.attachCushionMesh(en, lod);
-                } else {
-                  en.cushionMesh.geometry = en.cushionGeos![lod];
-                  en.cushionMesh.name = `WallMoss:cushion:lod${lod}`;
-                  en.cushionMesh.visible = true;
-                }
-              } else if (prevLod < 3 && lod === 3) {
-                if (en.cushionMesh) en.cushionMesh.visible = false;
-                this.lod3Pool.add(en);
-                en.matTier = 2;
-              } else if (en.cushionMesh && en.cushionGeos) {
-                en.cushionMesh.geometry = en.cushionGeos[lod];
-                en.cushionMesh.name = `WallMoss:cushion:lod${lod}`;
-              }
-              if (en.kidMesh && en.kidGeos) {
-                const kLod = lod === 0 ? 0 : 1;
-                if (kLod !== en.kidLod) {
-                  en.kidLod = kLod;
-                  en.kidMesh.geometry = en.kidGeos[kLod];
-                }
-                en.kidMesh.name = `WallMoss:cushion:lod${lod}`;
-              }
+              this.cushionPools[lod].add(en);
               changed = true;
             }
-            if (near !== en.uploadedNear && Math.abs(d - nearLod) > 8) {
-              if (near) {
-                if (!en.kidMesh) {
-                  if (first || attachedThisFrame === 0) {
-                    this.attachKids(en, en.lod, en.matTier >= 0 ? en.matTier : 0);
-                    attachedThisFrame++;
-                    en.uploadedNear = near;
-                    const cSrc = en.grown.cushion;
-                    en.count.cushion = cSrc.inst.length / 4;
-                    changed = true;
-                  } else {
-                    deferred = true;
-                  }
-                } else {
-                  en.kidMesh.visible = true;
-                  en.uploadedNear = near;
-                  const cSrc = en.grown.cushion;
-                  en.count.cushion = cSrc.inst.length / 4;
-                  changed = true;
-                }
-              } else {
-                en.uploadedNear = near;
-                if (en.kidMesh) en.kidMesh.visible = false;
-                en.count.cushion = cMain;
+          }
+          if (cKids > 0) {
+            const wantKids = en.kidLod >= 0 ? d < nearLod + 8 : near;
+            if (wantKids) {
+              const nextKLod = en.lod === 0 ? 0 : 1;
+              if (nextKLod !== en.kidLod) {
+                if (en.kidLod >= 0) this.kidPools[en.kidLod].remove(en);
+                en.kidLod = nextKLod;
+                this.kidPools[nextKLod].add(en);
+                en.count.cushion = cMain + cKids;
                 changed = true;
               }
-            } else if (!near && en.kidMesh && d > nearLod + 35) {
-              this.evictKids(en);
+            } else if (en.kidLod >= 0) {
+              this.kidPools[en.kidLod].remove(en);
+              en.kidLod = -1;
+              en.count.cushion = cMain;
               changed = true;
-            }
-            if (en.lod < 3 && en.cushionMesh) {
-              const bs = en.cushionMesh.boundingSphere;
-              const dSurf = bs ? Math.max(0, e.distanceTo(bs.center) - bs.radius) : Math.max(0, d - 24);
-              const matTier = cushionMatTierFor(dSurf, en.matTier);
-              if (matTier !== en.matTier) {
-                en.matTier = matTier;
-                en.cushionMesh.material = this.mats.cushion[matTier];
-                if (en.kidMesh) en.kidMesh.material = this.mats.cushion[matTier];
-              }
             }
           }
           if (en.drapeTier >= 0) {
@@ -1202,7 +1059,7 @@ export class WallMoss {
             }
           }
         }
-      } else if (d < R) {
+      } else if (!behind && d < R) {
         en.near = near;
         want.push(en);
       }
@@ -1210,7 +1067,7 @@ export class WallMoss {
     }
     const jumped = this.lastEye;
     if (!want.length) {
-      this.pendingWork = deferred;
+      this.pendingWork = false;
       this.flushPools();
       if (changed) this.tally(0);
       jumped.copy(e);
@@ -1219,7 +1076,7 @@ export class WallMoss {
     want.sort((a, b) => a.dist - b.dist);
     let doneCount = 0;
     for (const en of want) {
-      if (!first && (performance.now() - t0 >= GROW_BUDGET_MS || attachedThisFrame >= 1)) break;
+      if (!first && performance.now() - t0 >= GROW_BUDGET_MS) break;
       if (!en.grown) {
         en.job ??= grow(en.spec, en.S, en.B, en.item, env);
         let r = en.job.next();
@@ -1230,10 +1087,9 @@ export class WallMoss {
         this.stats.grown++;
       }
       this.attach(en);
-      attachedThisFrame++;
       doneCount++;
     }
-    this.pendingWork = deferred || doneCount < want.length;
+    this.pendingWork = doneCount < want.length;
     this.flushPools();
     jumped.copy(e);
     this.tally(performance.now() - t0);
@@ -1251,7 +1107,7 @@ export class WallMoss {
       const cTris = en.lod >= 0 ? this.cushionGeos[en.lod].tris : 0;
       const kTris = en.kidLod >= 0 ? this.kidGeos[en.kidLod].tris : 0;
       const mainN = en.grown.cushion.main;
-      const kidN = en.kidMesh && en.kidMesh.visible ? en.kidMesh.count : 0;
+      const kidN = en.kidLod >= 0 ? en.grown.cushion.inst.length / 4 - mainN : 0;
       const dTris = en.drapeTier === 0 ? this.drapeGeo.tris : en.drapeTier === 1 ? this.drapeFarGeo.tris : 0;
       const tTris = en.tuftTier === 0 ? this.tuftGeo.tris : en.tuftTier === 1 ? this.tuftFarGeo.tris : 0;
       s.tris += mainN * cTris + kidN * kTris + en.count.drape * dTris + en.count.tuft * tTris;
@@ -1304,8 +1160,7 @@ export class WallMoss {
       if (!en) {
         en = {
           key, p, item: it, spec, S, B: this.turf.get(it.asset) ?? null, grown: null, job: null,
-          live: false, near: false, uploadedNear: false, drapeTier: -1, tuftTier: -1, lod: -1, kidLod: -1, matTier: -1,
-          cushionMesh: null, cushionGeos: null, kidMesh: null, kidGeos: null,
+          live: false, near: false, drapeTier: -1, tuftTier: -1, lod: -1, kidLod: -1,
           count: { cushion: 0, drape: 0, tuft: 0 }, dist: 0,
         };
         this.byKey.set(key, en);
@@ -1332,16 +1187,10 @@ interface Entry {
   live: boolean;
   /** Attached with its clump lobes (inside `nearLod`). */
   near: boolean;
-  uploadedNear: boolean;
   drapeTier: number;
   tuftTier: number;
   lod: number;
   kidLod: number;
-  matTier: number;
-  cushionMesh: InstancedMesh | null;
-  cushionGeos: BufferGeometry[] | null;
-  kidMesh: InstancedMesh | null;
-  kidGeos: BufferGeometry[] | null;
   count: Record<Form, number>;
   dist: number;
 }
@@ -1574,20 +1423,16 @@ function* grow(spec: Spec, S: Samples, B: Samples | null, it: MossItem, env: Env
     } else if (mortar > 0.5 && rnd() < 0.8) { sx = r * (1.8 + rnd() * 1.4); sy = r * (0.38 + rnd() * 0.18); roll = (rnd() - 0.5) * 0.1; ratio *= 0.8; }
     else if (vertical > 0.35 && hg > 0.6) { sy = r * (1.25 + rnd() * 1.1); sx = r * (0.6 + rnd() * 0.3); roll = (rnd() - 0.5) * 0.5; }
     else if (band > 0.4 && band > base) { sx = r * (1.3 + rnd() * 0.8); sy = r * (0.6 + rnd() * 0.25); roll = (rnd() - 0.5) * 0.4; }
+    const matBoost = 1 + 0.18 * smooth(0.72, 0.95, core);
+    sx *= matBoost;
+    sy *= matBoost;
     const relief = Math.min(W.cushionRelief[1], Math.max(W.cushionRelief[0], Math.min(sx, sy) * ratio * (0.75 + 0.5 * core) + mortar * 0.01));
     tmpAt.copy(P).addScaledVector(Nw, -W.embed * (1 - mortar * 0.8));
     const zone = drip > Math.max(base, seam) ? 1 : seam > base ? 2 : 0;
     emit('cushion', tmpAt, Nw, roll, sx, sy, relief, wet, zone);
-    // the wettest hearts lie on a low, continuous mat under their lobes: no stone opens inside them
-    if (core > 0.72) {
-      const m = (0.16 + 0.14 * rnd()) * (1 - 0.25 * high) * (0.6 + 0.4 * core);
-      const mx = m * (1 + rnd() * 0.5), my = m * (vertical > 0.35 ? 1.3 + rnd() * 0.4 : 0.8 + rnd() * 0.4);
-      tmpV.copy(tmpAt).addScaledVector(Nw, -0.004);
-      emit('cushion', tmpV, Nw, rnd() * 6.28, mx, my, Math.max(W.cushionRelief[0], Math.min(mx, my) * 0.09), wet, zone);
-    }
     // toward a colony's heart each rooting point is a clump of overlapping lobes, so the heart reads
     // as one continuous mat (thickest in the middle) that opens into single lobes and flecks at its edge
-    const kids = Math.round(core ** 1.5 * (2.8 + 3.5 * rnd()) * QUALITY.wallMoss.densityScale);
+    const kids = Math.round(core ** 1.5 * (1.8 + 2.2 * rnd()) * QUALITY.wallMoss.densityScale);
     if (kids) {
       tmpTU.copy(UP).addScaledVector(Nw, -UP.dot(Nw));
       if (tmpTU.lengthSq() < 1e-4) tmpTU.set(1, 0, 0);
@@ -1601,7 +1446,7 @@ function* grow(spec: Spec, S: Samples, B: Samples | null, it: MossItem, env: Env
         tmpQ.copy(tmpAt).addScaledVector(tmpTV, ox).addScaledVector(tmpTU, oy);
         lq.copy(tmpQ).applyMatrix4(Minv);
         if (inOpening(spec, -lq.z, lq.y)) continue;
-        const kr = r * (0.63 + 0.58 * rnd());
+        const kr = r * (0.63 + 0.58 * rnd()) * 1.12;
         const kx = kr * (0.8 + rnd() * 0.5), ky = kr * (0.8 + rnd() * 0.5);
         kidMode = true;
         emit('cushion', tmpQ, Nw, rnd() * 6.28, kx, ky, Math.min(W.cushionRelief[1], Math.max(W.cushionRelief[0], Math.min(kx, ky) * (0.3 + rnd() * 0.2) * (0.7 + 0.6 * core))), wet, zone);

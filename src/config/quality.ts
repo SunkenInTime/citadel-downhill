@@ -48,7 +48,7 @@ export const QUALITY = {
     /** Segment counts per blade: 3/2 near and 1-tri strokes beyond 10 m cut ~60% of blade geometry with identical silhouettes. */
     heroSegs: MOBILE ? 2 : 3,
     heroFarSegs: MOBILE ? 1 : 2,
-    bladeSegs: MOBILE ? 2 : 2,
+    bladeSegs: 1,
     bladeFarSegs: 1,
     farSegs: 1,
     /** Blade width compensation so leaner tuft counts read equally dense without sub-pixel sparkle. */
@@ -61,14 +61,14 @@ export const QUALITY = {
   },
 
   wallMoss: {
-    densityScale: MOBILE ? 0.45 : 1,
-    radiusScale: MOBILE ? 1.3 : 1,
-    windowCushion: MOBILE ? 180 : 280,
-    windowTuft: MOBILE ? 110 : 220,
-    nearLod: MOBILE ? 36 : 45,
-    lodDist: MOBILE ? ([18, 44, 88] as const) : ([24, 58, 115] as const),
-    lod3Cap: MOBILE ? 12288 : 32768,
-    lod3Slots: MOBILE ? 8 : 10,
+    densityScale: MOBILE ? 0.45 : 0.86,
+    radiusScale: MOBILE ? 1.3 : 1.08,
+    windowCushion: MOBILE ? 180 : 210,
+    windowTuft: MOBILE ? 110 : 150,
+    nearLod: MOBILE ? 26 : 32,
+    lodDist: MOBILE ? ([15, 38, 76] as const) : ([18, 48, 98] as const),
+    lod3Cap: MOBILE ? 12288 : 24576,
+    lod3Slots: MOBILE ? 6 : 6,
     drapeCap: MOBILE ? 384 : 768,
     tuftCap: MOBILE ? 1024 : 2048,
     growBudgetMs: 1.0,
@@ -80,7 +80,7 @@ export const QUALITY = {
     citadelSize: MOBILE ? 2048 : SHADOW.citadelSize,
     taps: MOBILE ? 4 : SHADOW.taps,
     groundTaps: MOBILE ? 3 : SHADOW.groundTaps,
-    bladeTaps: MOBILE ? 2 : SHADOW.bladeTaps,
+    bladeTaps: MOBILE ? 1 : SHADOW.bladeTaps,
     wideTaps: MOBILE ? 3 : SHADOW.wideTaps,
   },
 

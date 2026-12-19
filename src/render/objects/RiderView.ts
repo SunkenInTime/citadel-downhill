@@ -28,7 +28,7 @@ import type { RiderSnapshot } from '../../sim/RiderState';
 import { RIDER } from '../../config/look';
 import { col } from '../tsl/palette';
 import { riderMaterialFor, riderUniforms } from '../materials/RiderMaterial';
-import { type SunMap, LAYER_CASTER } from '../tsl/sunVisibility';
+import { type SunMap, LAYER_CASTER, LAYER_DYNAMIC } from '../tsl/sunVisibility';
 import type { BackField, CapeDrive } from '../../sim/cape/ClothSim';
 import { CAPE_SIM, DRIFT, GRIND, PHYS, TRICK, WALL } from '../../config/tuning';
 import { Particles } from './Particles';
@@ -286,7 +286,10 @@ export class RiderView {
         // head's shadow
         if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
         const small = (m.geometry.boundingSphere?.radius ?? 1) < 0.085;
-        if (!/MetalAlloy|DarkTrim/.test(mat.name) && !strands && !small) m.layers.enable(LAYER_CASTER);
+        if (!/MetalAlloy|DarkTrim/.test(mat.name) && !strands && !small) {
+          m.layers.enable(LAYER_CASTER);
+          m.layers.enable(LAYER_DYNAMIC);
+        }
         m.frustumCulled = false;
         if (!shared.transparent) m.renderOrder = -5;
         this.meshes.push(m);
