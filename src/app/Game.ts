@@ -611,9 +611,10 @@ export class Game {
 
   private frame() {
     const now = performance.now();
-    let dt = (now - this.last) / 1000;
+    const rawDtMs = now - this.last;
+    let dt = rawDtMs / 1000;
     this.last = now;
-    recordFrame(dt * 1000);
+    recordFrame(rawDtMs);
     dt = Math.min(dt, 0.1);
     if (this.mode === 'park' && this.practice.slow) dt *= 0.5;
     if (this.frozen) dt = 0;
@@ -733,6 +734,8 @@ export class Game {
       this.hud.anchor.x = Math.min(0.85, Math.max(0.15, ap.x * 0.5 + 0.5 + 0.08));
       this.hud.anchor.y = 0.5 - ap.y * 0.5;
       const grounded = s.mode === 'ground';
+      const drsActive = (this.state === 'run' || this.state === 'title') && !this.frozen && !this.shot && !document.hidden;
+      this.view.updateResolution(rawDtMs, now, drsActive);
       this.view.render({
         snap, time: this.time, flightTime: this.state === 'title' ? this.time : s.runTime, dt, tier: s.tier, glide: s.gliding ? 1 : 0, grounded,
         flowGain: 0.7 + s.tier * 0.15, landed: this.landedPop, blurSpeed: s.speed, frozen: this.frozen,
@@ -742,6 +745,7 @@ export class Game {
       telemetry.wideRenders = this.view.wideRenders;
       telemetry.triangles = this.view.triangles;
       telemetry.cpuRenderMs = +this.view.frameMs.toFixed(2);
+      if (this.view.scaler) telemetry.resolution = this.view.scaler.snapshot();
       this.hud.update(dt, {
         time: s.runTime, flow: s.flow, lineOpen: s.line.open, lineTotal: s.line.total, mult: s.line.mult, score: s.score,
         endless: this.mode === 'endless', distance: s.distance,

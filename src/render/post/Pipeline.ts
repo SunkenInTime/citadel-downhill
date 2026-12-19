@@ -86,12 +86,15 @@ export class Pipeline {
    * can be read as a GPU-time delta against `t.gi=0` even while another process shares the GPU.
    */
   private readonly timing = tweak('giTiming', 0) > 0.5;
+  private readonly onGpuTime?: (renderMs: number, computeMs: number) => void;
+  private trackTimestamps = false;
   private resolving = false;
 
-  constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera) {
+  constructor(renderer: WebGPURenderer, scene: Scene, camera: Camera, opts?: { trackGpu?: boolean; onGpuTime?: (renderMs: number, computeMs: number) => void }) {
     const u = this.u;
     this.renderer = renderer;
     this.camera = camera;
+    this.onGpuTime = opts?.onGpuTime;
     this.giOn = QUALITY.gi > 0.5;
     this.mbOn = QUALITY.motionBlur > 0.5;
     const scenePass = pass(scene, camera, { samples: QUALITY.msaa });
@@ -166,7 +169,7 @@ export class Pipeline {
     this.rp = new RenderPipeline(renderer);
     this.rp.outputColorTransform = false;
     this.rp.outputNode = display;
-    this.startTiming();
+    this.startTiming(Boolean(opts?.trackGpu));
   }
 
   /**
@@ -644,13 +647,19 @@ export class Pipeline {
       this.gu.pxAngle.value = (2 * Math.tan(((cam.fov ?? 50) * Math.PI) / 360)) / Math.max(1, size.y);
     }
     this.rp.render();
-    if (this.timing && !this.resolving) {
+    if (this.trackTimestamps && !this.resolving) {
       this.resolving = true;
-      this.renderer.resolveTimestampsAsync('render').then((ms) => {
+      Promise.all([
+        this.renderer.resolveTimestampsAsync('render'),
+        this.renderer.resolveTimestampsAsync('compute'),
+      ]).then(([renderMs, computeMs]) => {
         this.resolving = false;
-        if (typeof ms !== 'number' || !(ms > 0)) return;
+        const rMs = typeof renderMs === 'number' && renderMs > 0 ? renderMs : 0;
+        const cMs = typeof computeMs === 'number' && computeMs > 0 ? computeMs : 0;
+        if (rMs > 0 && this.onGpuTime) this.onGpuTime(rMs, cMs);
+        if (!this.timing || !(rMs > 0)) return;
         const t = (window as unknown as { __giTiming: { samples: number[]; passes: Record<string, number[]> } }).__giTiming;
-        t.samples.push(ms);
+        t.samples.push(rMs);
         if (t.samples.length > 600) t.samples.shift();
         // per pass (render context) for the frame just resolved: a pass preempted by another
         // process inflates only itself, so a sum of per-pass medians shrugs off GPU sharing
@@ -687,10 +696,16 @@ export class Pipeline {
     this.mb.minFrac.value = tweak('mb_minPx', MOTION_BLUR.minPx) / Math.max(1, h);
   }
 
-  private startTiming() {
-    if (!this.timing) return;
-    const backend = this.renderer.backend as unknown as { trackTimestamp: boolean };
-    backend.trackTimestamp = this.renderer.hasFeature('timestamp-query');
-    (window as unknown as { __giTiming: object }).__giTiming = { samples: [], passes: {}, enabled: backend.trackTimestamp };
+  private startTiming(trackGpu: boolean) {
+    const supported = this.renderer.hasFeature('timestamp-query');
+    const want = this.timing || trackGpu;
+    this.trackTimestamps = want && supported;
+    if (this.trackTimestamps) {
+      const backend = this.renderer.backend as unknown as { trackTimestamp: boolean };
+      backend.trackTimestamp = true;
+    }
+    if (this.timing) {
+      (window as unknown as { __giTiming: object }).__giTiming = { samples: [], passes: {}, enabled: supported };
+    }
   }
 }

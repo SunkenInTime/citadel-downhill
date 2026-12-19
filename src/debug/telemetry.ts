@@ -1,4 +1,6 @@
 // window.__telemetry for the verify harness (GAME_DESIGN §3.5).
+import type { ResolutionTelemetry } from '../render/ResolutionScaler';
+
 export interface Telemetry {
   backend: string;
   ready: boolean;
@@ -21,13 +23,14 @@ export interface Telemetry {
   errors: string[];
   assetErrors: string[];
   state: string;
+  resolution: ResolutionTelemetry | null;
 }
 
 export const telemetry: Telemetry = {
   backend: 'unknown', ready: false, shotReady: false, frames: 0, fps: 0,
   frameMs: { avg: 0, p95: 0, max: 0 }, cpuRenderMs: 0, simTickMs: 0, ticks: 0, drawCalls: 0, drawCallsPeak: 0, wideRenders: 0, triangles: 0,
   rider: { x: 0, y: 0, z: 0, speed: 0, mode: '', flow: 0, tier: 0, score: 0, airT: 0, distance: 0 },
-  nanCount: 0, events: [], errors: [], assetErrors: [], state: 'boot',
+  nanCount: 0, events: [], errors: [], assetErrors: [], state: 'boot', resolution: null,
 };
 
 const window120: number[] = [];
