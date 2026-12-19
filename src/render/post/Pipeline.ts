@@ -1,13 +1,13 @@
 // Post chain (GAME_DESIGN §1.9): explicit single-sample scene RT pass with a lightweight 8-bit turf
 // mask MRT and hardware D32F reversed-Z depth (16 B/px total), followed by a SINGLE batched
 // `renderer.compute([...])` post pass containing:
-//  1. SpeedBlur_P1 (1.0x, gated on active speed blur)
-//  2. Fused GI_Prepass (0.5x -> preGeo RGBA32F + preCol RGBA16F in one dispatch)
+//  1. SpeedBlur_P1 (0.5x, gated on active speed blur, early-outs non-turf interior before depth/color loads)
+//  2. Fused GI_Prepass (0.5x -> preGeo RGBA16F + preCol RGBA16F in one dispatch)
 //  3. Visibility Bitmask GTAO + one-bounce GI (0.5x, Therrien & Levesque 2023, 2 slices x 4 steps = 16 taps)
 //  4. Single-pass workgroup-shared H+V bilateral denoise (0.5x, [16,16,1], 20x20 shared tile, zero GI_DenH RT)
-//  5. Lit_Composite (1.0x, inline adaptive SpeedBlur_P2 + sunlit-white early-out + 4-tap bilateral GI upsample + haze)
-//  6. Jimenez (2014) progressive Karis + 13-tap Down + 9-tap Tent Up bloom pyramid (9 StorageTextures, gated on bloomOn)
-//  7. SRGB_Knee (1.0x -> RGBA8Unorm with alpha-packed luma for FXAA, when useFxaa)
+//  5. Jimenez (2014) progressive Karis + 13-tap Down + 9-tap Tent Up bloom pyramid (9 StorageTextures from sceneRT, gated on bloomOn)
+//  6. Fused Lit_Composite + SRGB_Knee (1.0x, inline adaptive SpeedBlur_P2 + sunlit-white early-out + 4-tap bilateral GI upsample
+//     + haze + bloom + sRGB OETF + tanh soft-knee + alpha-packed FXAA luma -> srgbTex RGBA8Unorm directly; no litTex or separate SRGB_Knee pass)
 // and finally 1 canvas QuadMesh display pass (Lottes FXAA 3.11 + IGN grain + +/-1 LSB triangular dither).
 // Collapses 19 separate render passes/submits -> 3 (sceneRT -> 1 compute batch -> displayQuad).
 import {
@@ -90,11 +90,14 @@ export class Pipeline {
     /** Shortest streak worth drawing, in frame heights. */
     minFrac: uniform(0.001),
   };
+  /** Set transiently by Game.warmUp() so SpeedBlur_P1 compiles at boot even while the rider is stationary. */
+  warmUpBlur = false;
   /** Per-frame camera basis, projection params, and pixel footprint for depth reconstruction + AO/GI. */
   private gu = {
     res: uniform(new Vector2(1, 1)),
     invRes: uniform(new Vector2(1, 1)),
     halfRes: uniform(new Vector2(1, 1)),
+    invHalfRes: uniform(new Vector2(1, 1)),
     camRight: uniform(new Vector3(1, 0, 0)),
     camUp: uniform(new Vector3(0, 1, 0)),
     camFwd: uniform(new Vector3(0, 0, -1)),
@@ -143,7 +146,6 @@ export class Pipeline {
   private preColTex: StorageTexture | null = null;
   private giRawTex: StorageTexture | null = null;
   private giDenTex: StorageTexture | null = null;
-  private litTex: StorageTexture | null = null;
   private bloomMipTex: StorageTexture[] = [];
   private bloomUpTex: StorageTexture[] = [];
   private srgbTex: StorageTexture | null = null;
@@ -244,7 +246,7 @@ export class Pipeline {
     }
 
     if (this.giOn && maskTex) {
-      this.preGeoTex = makeStorageTex(FloatType, NearestFilter, 'GI_PreGeo');
+      this.preGeoTex = makeStorageTex(HalfFloatType, NearestFilter, 'GI_PreGeo');
       this.preColTex = makeStorageTex(HalfFloatType, NearestFilter, 'GI_PreCol');
       this.giRawTex = makeStorageTex(HalfFloatType, NearestFilter, 'GI_Raw');
       this.giDenTex = makeStorageTex(HalfFloatType, NearestFilter, 'GI_Den');
@@ -266,30 +268,29 @@ export class Pipeline {
       );
     }
 
-    let litSrcTex: Texture = colorTex;
+    // Bright pixels above bloomThreshold (1.02) already take zero AO/GI via whiteLum/highlight fade,
+    // so Bloom reads directly from sceneRT.textures[0] and runs BEFORE Lit_Composite, letting
+    // Lit_Composite fuse bloom + sRGB OETF + tanh knee + FXAA luma directly into srgbTex (RGBA8Unorm).
+    const bloomOutTex = this.buildBloom(colorTex);
+
     if ((this.giOn || this.mbOn) && maskTex) {
-      this.litTex = makeStorageTex(HalfFloatType, LinearFilter, 'Lit_Composite');
+      this.srgbTex = makeStorageTex(UnsignedByteType, LinearFilter, 'Lit_SRGB');
       this.kLitComposite = this.registerKernel(
-        this.buildLitComposite(colorTex, depthTex, maskTex, this.litTex),
+        this.buildLitComposite(colorTex, depthTex, maskTex, bloomOutTex, this.srgbTex),
         [8, 8, 1],
         'Lit_Composite',
       );
-      litSrcTex = this.litTex;
-    }
-
-    const bloomOutTex = this.buildBloom(litSrcTex);
-
-    if (this.useFxaa) {
+    } else if (this.useFxaa) {
       this.srgbTex = makeStorageTex(UnsignedByteType, LinearFilter, 'SRGB_Knee');
       this.kSrgbKnee = this.registerKernel(
-        this.buildSrgbKnee(litSrcTex, bloomOutTex, this.srgbTex),
+        this.buildSrgbKnee(colorTex, bloomOutTex, this.srgbTex),
         [8, 8, 1],
         'SRGB_Knee',
       );
     }
 
     // --- 3. Final Display Render Pass (Submit #3) -----------------------------------------------
-    const displayFrag = this.buildDisplay(litSrcTex, bloomOutTex);
+    const displayFrag = this.buildDisplay(colorTex, bloomOutTex);
     const displayMat = new NodeMaterial();
     displayMat.name = 'DisplayQuad';
     displayMat.depthTest = false;
@@ -399,29 +400,33 @@ export class Pipeline {
     return { v: raw.mul(sat) as N, len: len.mul(sat) as N };
   }
 
-  /** Compute Kernel 1 (1.0x, [8,8,1]): SpeedBlur Pass 1 -> mbP1Tex (RGBA16F, LinearFilter). */
+  /**
+   * Compute Kernel 1 (0.5x, [8,8,1]): Half-res SpeedBlur Pass 1 -> mbP1Tex (RGBA16F, LinearFilter).
+   * Encodes surface class in alpha (+1 turf, -1 peripheral stone, 0 unblurred/invalid) and skips
+   * depth/color loads for non-turf interior pixels and sky.
+   */
   private buildSpeedBlurP1(colorTex: Texture, depthTex: DepthTexture, maskTex: Texture, dstTex: StorageTexture): N {
     const gu = this.gu, mb = this.mb;
     const p = this.getSpeedBlurParams();
     return Fn(() => {
       const gx: N = globalId.x;
       const gy: N = globalId.y;
-      If(gx.lessThan(uint(gu.res.x)).and(gy.lessThan(uint(gu.res.y))), () => {
-        const ip0: N = ivec2(int(gx), int(gy));
-        const st: N = vec2(float(gx), float(gy)).add(0.5).mul(gu.invRes);
-        const base: N = textureLoad(colorTex, ip0);
-        const out: N = vec4(safeVec3(base.rgb, 16), 0).toVar();
-        If(mb.gain.add(mb.peri).greaterThan(0.0001), () => {
-          const d0: N = textureLoad(depthTex, ip0).r;
-          If(d0.greaterThan(SKY_DEPTH), () => {
-            const tf: N = step(0.5, textureLoad(maskTex, ip0).r);
-            out.w.assign(tf);
-            const rc: N = this.cornerFrac(st);
-            const needBlur: N = tf.greaterThan(0.5).or(mb.peri.greaterThan(1e-4).and(rc.greaterThan(p.periIn)));
-            If(needBlur, () => {
+      If(gx.lessThan(uint(gu.halfRes.x)).and(gy.lessThan(uint(gu.halfRes.y))), () => {
+        const out: N = vec4(0, 0, 0, 0).toVar();
+        const st: N = vec2(float(gx), float(gy)).add(0.5).mul(gu.invHalfRes);
+        const rc: N = this.cornerFrac(st);
+        const isPeri: N = mb.peri.greaterThan(1e-4).and(rc.greaterThan(p.periIn));
+        If(mb.gain.greaterThan(1e-4).or(isPeri), () => {
+          const ip0: N = this.uvToIP(st);
+          const tf: N = step(0.5, textureLoad(maskTex, ip0).r);
+          const needBlur: N = tf.greaterThan(0.5).or(isPeri);
+          If(needBlur, () => {
+            const d0: N = textureLoad(depthTex, ip0).r;
+            If(d0.greaterThan(SKY_DEPTH), () => {
               const rel0: N = this.relPosAt(ip0, d0);
               const { v, len } = this.streakOf(st, rel0, tf, rc, p);
-              If(isNonFinite(len).not().and(len.greaterThan(mb.minFrac)), () => {
+              const pxLen: N = len.mul(gu.res.y);
+              If(isNonFinite(len).not().and(len.greaterThan(mb.minFrac)).and(pxLen.greaterThan(1.0)), () => {
                 const acc: N = vec4(0).toVar();
                 If(tf.greaterThan(0.5), () => {
                   Loop(p.TAPS, ({ i }: { i: N }) => {
@@ -453,7 +458,8 @@ export class Pipeline {
                     acc.addAssign(vec4(cSafe.mul(w), w));
                   });
                 });
-                If(acc.w.greaterThan(0.5), () => { out.assign(vec4(safeVec3(acc.rgb.div(acc.w), 16), tf)); });
+                const cls: N = select(tf.greaterThan(0.5), float(1), float(-1));
+                If(acc.w.greaterThan(0.5), () => { out.assign(vec4(safeVec3(acc.rgb.div(acc.w), 16), cls)); });
               });
             });
           });
@@ -463,7 +469,7 @@ export class Pipeline {
     })();
   }
 
-  /** Compute Kernel 2 (0.5x, [8,8,1]): Fused GI prepass -> preGeoTex (RGBA32F) + preColTex (RGBA16F). */
+  /** Compute Kernel 2 (0.5x, [8,8,1]): Fused GI prepass -> preGeoTex (RGBA16F) + preColTex (RGBA16F). */
   private buildGiPrepass(
     colorTex: Texture,
     depthTex: DepthTexture,
@@ -487,7 +493,8 @@ export class Pipeline {
         const col: N = safeVec3(textureLoad(colorTex, fp).rgb, sampleMax);
         const outGeo: N = vec4(0, 0, 1, 0).toVar();
         If(d0.greaterThan(SKY_DEPTH), () => {
-          const z0: N = safeFloat(this.linearZ(d0), 0.01, 1e5, 0);
+          // Clamp signedDistZ well inside IEEE-754 f16 finite range ([-65504, 65504]).
+          const z0: N = safeFloat(this.linearZ(d0), 0.01, 60000, 0);
           const Pc: N = this.viewPosFull(ffp, z0);
           const fL: N = clamp(ffp.add(vec2(-1, 0)), vec2(0, 0), maxFP);
           const fR: N = clamp(ffp.add(vec2(1, 0)), vec2(0, 0), maxFP);
@@ -892,14 +899,16 @@ export class Pipeline {
   }
 
   /**
-   * Compute Kernel 5 (1.0x, [8,8,1]): Inline adaptive SpeedBlur_P2 + sunlit-white early-out +
-   * 4-tap bilateral GI upsample + aerial haze + multi-bounce/cobalt AO & GI composite -> litTex.
+   * Compute Kernel 6 (1.0x, [8,8,1]): Inline adaptive SpeedBlur_P2 + sunlit-white early-out +
+   * 4-tap bilateral GI upsample + aerial haze + multi-bounce/cobalt AO & GI + fused bloom +
+   * sRGB OETF + tanh soft-knee + alpha-packed FXAA luma -> srgbTex (RGBA8Unorm).
    */
   private buildLitComposite(
     colorTex: Texture,
     depthTex: DepthTexture,
     maskTex: Texture,
-    litTex: StorageTexture,
+    bloomOutTex: StorageTexture,
+    srgbTex: StorageTexture,
   ): N {
     const gu = this.gu, mb = this.mb;
     const mbP = this.mbOn ? this.getSpeedBlurParams() : null;
@@ -946,54 +955,79 @@ export class Pipeline {
         const fc: N = vec2(float(gx), float(gy));
         const st: N = fc.add(0.5).mul(gu.invRes);
 
-        // --- Inline SpeedBlur Pass 2 (or direct scene color load) ---
-        const c: N = vec3(0, 0, 0).toVar();
+        // --- Inline SpeedBlur Pass 2 (reads half-res mbP1Tex only where streak > 1.2 px) ---
+        const c: N = safeVec3(textureLoad(colorTex, ip0).rgb, 16).toVar();
         if (this.mbOn && mbP1Tex && mbP) {
           const dbgLen: N = float(0).toVar();
-          const active: N = mb.gain.add(mb.peri).greaterThan(0.0001);
-          If(active, () => {
-            const a: N = textureLoad(mbP1Tex, ip0);
-            c.assign(safeVec3(a.rgb, 16));
-            const d0: N = textureLoad(depthTex, ip0).r;
-            If(d0.greaterThan(SKY_DEPTH), () => {
-              const tf: N = step(0.5, textureLoad(maskTex, ip0).r);
-              const rc: N = this.cornerFrac(st);
-              const needBlur: N = tf.greaterThan(0.5).or(mb.peri.greaterThan(1e-4).and(rc.greaterThan(mbP.periIn)));
-              If(needBlur, () => {
+          If(mb.gain.add(mb.peri).greaterThan(0.0001), () => {
+            const rc: N = this.cornerFrac(st);
+            const isPeri: N = mb.peri.greaterThan(1e-4).and(rc.greaterThan(mbP.periIn));
+            const tf: N = step(0.5, textureLoad(maskTex, ip0).r);
+            const needBlur: N = tf.greaterThan(0.5).or(isPeri);
+            If(needBlur, () => {
+              const d0: N = textureLoad(depthTex, ip0).r;
+              If(d0.greaterThan(SKY_DEPTH), () => {
                 const rel0: N = this.relPosAt(ip0, d0);
                 const { v, len } = this.streakOf(st, rel0, tf, rc, mbP);
                 dbgLen.assign(len);
                 const pxLen: N = len.mul(gu.res.y);
-                // Skip pass 2 gap-fill when pass 1's TAPS samples already have <= 1 px spacing.
-                If(isNonFinite(len).not().and(len.greaterThan(mb.minFrac)).and(pxLen.greaterThan(mbP.TAPS)), () => {
-                  const acc: N = vec4(0).toVar();
-                  const runGap = (count: number) => {
-                    Loop(count, ({ i }: { i: N }) => {
-                      const t: N = float(i).add(0.5).div(count).sub(0.5).div(mbP.TAPS);
-                      const ai: N = sample0(mbP1Tex, clamp(st.sub(v.mul(t)), vec2(0, 0), vec2(1, 1)));
-                      const aiBad: N = isNonFinite(ai.r).or(isNonFinite(ai.g)).or(isNonFinite(ai.b));
-                      const w: N = select(aiBad, float(0), clamp(float(1).sub(abs(tf.sub(ai.a)).mul(2)), 0, 1));
-                      const aSafe: N = select(aiBad, vec3(0, 0, 0), clamp(ai.rgb, vec3(0, 0, 0), vec3(16, 16, 16)));
-                      acc.addAssign(vec4(aSafe.mul(w), w));
+                If(isNonFinite(len).not().and(len.greaterThan(mb.minFrac)).and(pxLen.greaterThan(1.2)), () => {
+                  const clsSign: N = select(tf.greaterThan(0.5), float(1), float(-1));
+                  const blurCol: N = c.toVar();
+                  const valid: N = float(0).toVar();
+                  const nearestFallback = () => {
+                    const an: N = textureLoad(mbP1Tex, ivec2(clamp(floor(st.mul(gu.halfRes)), vec2(0, 0), gu.halfRes.sub(1))));
+                    const mn: N = an.a.mul(clsSign);
+                    const anBad: N = isNonFinite(an.r).or(isNonFinite(an.g)).or(isNonFinite(an.b));
+                    If(anBad.not().and(mn.greaterThan(0.5)), () => {
+                      blurCol.assign(safeVec3(an.rgb, 16));
+                      valid.assign(1);
                     });
                   };
-                  If(pxLen.lessThanEqual(mbP.TAPS * 2), () => {
-                    runGap(mbP.HALF_TAPS);
+
+                  If(pxLen.lessThanEqual(6.0), () => {
+                    // Half-res P1 (8 taps) already covers <= 6 px streaks smoothly with 0 extra taps.
+                    const a: N = sample0(mbP1Tex, st);
+                    const m: N = a.a.mul(clsSign);
+                    const aBad: N = isNonFinite(a.r).or(isNonFinite(a.g)).or(isNonFinite(a.b));
+                    If(aBad.not().and(m.greaterThan(0.92)), () => {
+                      blurCol.assign(safeVec3(a.rgb, 16));
+                      valid.assign(1);
+                    }).Else(nearestFallback);
                   }).Else(() => {
-                    runGap(mbP.TAPS);
+                    // Adaptive gap-fill along the 1/TAPS sub-interval for longer streaks.
+                    const acc: N = vec4(0).toVar();
+                    const runGap = (count: number) => {
+                      Loop(count, ({ i }: { i: N }) => {
+                        const t: N = float(i).add(0.5).div(count).sub(0.5).div(mbP.TAPS);
+                        const ai: N = sample0(mbP1Tex, clamp(st.sub(v.mul(t)), vec2(0, 0), vec2(1, 1)));
+                        const aiBad: N = isNonFinite(ai.r).or(isNonFinite(ai.g)).or(isNonFinite(ai.b));
+                        const mi: N = ai.a.mul(clsSign);
+                        const w: N = select(aiBad, float(0), smoothstep(0.92, 0.99, mi));
+                        const aSafe: N = select(aiBad, vec3(0, 0, 0), clamp(ai.rgb, vec3(0, 0, 0), vec3(16, 16, 16)));
+                        acc.addAssign(vec4(aSafe.mul(w), w));
+                      });
+                    };
+                    If(pxLen.lessThanEqual(14.0), () => {
+                      runGap(mbP.HALF_TAPS);
+                    }).Else(() => {
+                      runGap(mbP.TAPS);
+                    });
+                    If(acc.w.greaterThan(0.25), () => {
+                      blurCol.assign(safeVec3(acc.rgb.div(acc.w), 16));
+                      valid.assign(1);
+                    }).Else(nearestFallback);
                   });
-                  If(acc.w.greaterThan(0.25), () => { c.assign(safeVec3(acc.rgb.div(acc.w), 16)); });
+
+                  const blend: N = smoothstep(1.2, 3.0, pxLen).mul(valid);
+                  c.assign(mix(c, blurCol, blend));
                 });
               });
             });
-          }).Else(() => {
-            c.assign(safeVec3(textureLoad(colorTex, ip0).rgb, 16));
           });
           if (mbP.debug === 1) {
             c.assign(mix(c.mul(0.25), vec3(1, 0.1, 0.02), clamp(dbgLen.div(mbP.maxFrac), 0, 1)));
           }
-        } else {
-          c.assign(safeVec3(textureLoad(colorTex, ip0).rgb, 16));
         }
 
         const res: N = vec4(c, 1).toVar();
@@ -1090,7 +1124,8 @@ export class Pipeline {
           }
         }
 
-        textureStore(litTex, uvec2(gx, gy), res).toWriteOnly();
+        // --- Fused Bloom + sRGB OETF + tanh Soft-Knee + Alpha-Packed FXAA Luma ---
+        textureStore(srgbTex, uvec2(gx, gy), this.applySrgbKnee(res.rgb, bloomOutTex, st, giDebug > 0)).toWriteOnly();
       });
     })();
   }
@@ -1231,9 +1266,13 @@ export class Pipeline {
   }
 
   /** Shared HDR + bloom -> sRGB OETF -> tanh soft knee + alpha-packed luma expression. */
-  private applySrgbKnee(litRGB: N, bloomSampleRGB: N): N {
-    const bloomRGB: N = safeVec3(bloomSampleRGB.mul(POST.bloomStrength), 8).mul(this.u.bloomOn);
-    const hdr: N = safeVec3(litRGB, 16).add(bloomRGB);
+  private applySrgbKnee(litRGB: N, bloomOutTex: StorageTexture, uv: N, skipBloom = false): N {
+    const hdr: N = safeVec3(litRGB, 16).toVar();
+    if (!skipBloom && POST.bloomStrength > 0) {
+      If(this.u.bloomOn.greaterThan(0.001), () => {
+        hdr.addAssign(safeVec3(sample0(bloomOutTex, uv).rgb.mul(POST.bloomStrength), 8).mul(this.u.bloomOn));
+      });
+    }
     const c: N = max(hdr, vec3(0, 0, 0));
     const s: N = (sRGBTransferOETF(vec4(c, 1)) as N).rgb.toVar();
     // soft knee: identity below 0.90, 0.90 + 0.10*tanh((s-0.90)/0.10) above
@@ -1246,17 +1285,16 @@ export class Pipeline {
     return vec4(outc, luma);
   }
 
-  /** Compute Kernel 7 (1.0x, [8,8,1]): lit + bloom -> sRGB soft-knee + alpha-packed luma -> srgbTex. */
-  private buildSrgbKnee(litSrcTex: Texture, bloomOutTex: StorageTexture, srgbTex: StorageTexture): N {
+  /** Lightweight fallback kernel (only when !giOn && !mbOn && useFxaa): scene + bloom -> srgbTex. */
+  private buildSrgbKnee(srcTex: Texture, bloomOutTex: StorageTexture, srgbTex: StorageTexture): N {
     const gu = this.gu;
     return Fn(() => {
       const gx: N = globalId.x;
       const gy: N = globalId.y;
       If(gx.lessThan(uint(gu.res.x)).and(gy.lessThan(uint(gu.res.y))), () => {
         const uv: N = vec2(float(gx), float(gy)).add(0.5).mul(gu.invRes);
-        const litRGB: N = textureLoad(litSrcTex, ivec2(int(gx), int(gy))).rgb;
-        const bloomRGB: N = sample0(bloomOutTex, uv).rgb;
-        textureStore(srgbTex, uvec2(gx, gy), this.applySrgbKnee(litRGB, bloomRGB)).toWriteOnly();
+        const litRGB: N = textureLoad(srcTex, ivec2(int(gx), int(gy))).rgb;
+        textureStore(srgbTex, uvec2(gx, gy), this.applySrgbKnee(litRGB, bloomOutTex, uv)).toWriteOnly();
       });
     })();
   }
@@ -1369,17 +1407,14 @@ export class Pipeline {
     return col;
   }
 
-  /** Final Display Pass (QuadMesh fragment): Lottes FXAA 3.11 (or direct sRGB/knee) + IGN grain + triangular dither. */
-  private buildDisplay(litSrcTex: Texture, bloomOutTex: StorageTexture): N {
+  /** Final Display Pass (QuadMesh fragment): Lottes FXAA 3.11 (or direct sRGB sample / knee) + IGN grain + triangular dither. */
+  private buildDisplay(colorTex: Texture, bloomOutTex: StorageTexture): N {
     const u = this.u;
     const srgbTex = this.srgbTex;
     return Fn(() => {
-      const baseRGB: N = (this.useFxaa && srgbTex)
-        ? this.fxaaSample(srgbTex)
-        : this.applySrgbKnee(
-          sample0(litSrcTex, screenUV).rgb,
-          sample0(bloomOutTex, screenUV).rgb,
-        ).rgb;
+      const baseRGB: N = srgbTex
+        ? (this.useFxaa ? this.fxaaSample(srgbTex) : sample0(srgbTex, screenUV).rgb)
+        : this.applySrgbKnee(sample0(colorTex, screenUV).rgb, bloomOutTex, screenUV).rgb;
       const fc: N = screenCoordinate.xy;
       const g: N = ign(fc.add(vec2(u.frame.mul(5.588238), u.frame.mul(3.7)))).sub(0.5).mul(POST.grain * 2);
       const d1: N = ign(fc.add(vec2(17.3, 41.1)).add(u.frame.mul(1.618)));
@@ -1400,13 +1435,14 @@ export class Pipeline {
     this.gu.res.value.set(w, h);
     this.gu.invRes.value.set(1 / w, 1 / h);
     this.gu.halfRes.value.set(hw, hh);
+    this.gu.invHalfRes.value.set(1 / hw, 1 / hh);
 
     const fullDisp: [number, number, number] = [Math.ceil(w / 8), Math.ceil(h / 8), 1];
     const halfDisp8: [number, number, number] = [Math.ceil(hw / 8), Math.ceil(hh / 8), 1];
     const halfDisp16: [number, number, number] = [Math.ceil(hw / 16), Math.ceil(hh / 16), 1];
 
-    if (this.mbP1Tex) setTexSize(this.mbP1Tex, w, h);
-    if (this.kSpeedBlurP1) this.kSpeedBlurP1.dispatchSize = fullDisp;
+    if (this.mbP1Tex) setTexSize(this.mbP1Tex, hw, hh);
+    if (this.kSpeedBlurP1) this.kSpeedBlurP1.dispatchSize = halfDisp8;
 
     if (this.preGeoTex) setTexSize(this.preGeoTex, hw, hh);
     if (this.preColTex) setTexSize(this.preColTex, hw, hh);
@@ -1416,7 +1452,6 @@ export class Pipeline {
     if (this.kGiRaw) this.kGiRaw.dispatchSize = halfDisp8;
     if (this.kGiDenoise) this.kGiDenoise.dispatchSize = halfDisp16;
 
-    if (this.litTex) setTexSize(this.litTex, w, h);
     if (this.kLitComposite) this.kLitComposite.dispatchSize = fullDisp;
 
     for (let k = 0; k < 5; k++) {
@@ -1445,7 +1480,13 @@ export class Pipeline {
     const h = Math.max(1, size.y);
     if (w !== this.lastW || h !== this.lastH) this.resizeTargets(w, h);
 
-    if (this.mbOn) this.updateBlur();
+    if (this.mbOn) {
+      this.updateBlur();
+      if (this.warmUpBlur) {
+        this.mb.gain.value = Math.max(this.mb.gain.value, 0.5);
+        this.mb.peri.value = Math.max(this.mb.peri.value, 0.25);
+      }
+    }
 
     if (this.giOn || this.mbOn) {
       const cam = this.camera as PerspectiveCamera;
@@ -1481,11 +1522,11 @@ export class Pipeline {
 
     if (this.kSpeedBlurP1 && mbActive) jobs.push(this.kSpeedBlurP1);
     if (this.giOn) jobs.push(this.kGiPrepass, this.kGiRaw, this.kGiDenoise);
-    if (this.kLitComposite) jobs.push(this.kLitComposite);
     if (bloomActive) {
       for (let i = 0; i < this.bloomDownKernels.length; i++) jobs.push(this.bloomDownKernels[i]);
       for (let i = 0; i < this.bloomUpKernels.length; i++) jobs.push(this.bloomUpKernels[i]);
     }
+    if (this.kLitComposite) jobs.push(this.kLitComposite);
     if (this.kSrgbKnee) jobs.push(this.kSrgbKnee);
 
     if (jobs.length > 0) {
@@ -1517,15 +1558,18 @@ export class Pipeline {
       const shouldResolve = this.timing || this.tsSampling;
       if (shouldResolve && !this.resolving) {
         this.resolving = true;
+        // Resolve while backend.trackTimestamp is still true: Three.js r187's WebGPUBackend checks
+        // `!this.trackTimestamp` synchronously before queuing resolveQuerySet + copyBufferToBuffer + mapAsync.
+        const pending = Promise.all([
+          this.renderer.resolveTimestampsAsync('render'),
+          this.renderer.resolveTimestampsAsync('compute'),
+        ]);
         if (!this.timing) {
           this.tsSampling = false;
           backend.trackTimestamp = false;
           this.lastTsMs = performance.now();
         }
-        Promise.all([
-          this.renderer.resolveTimestampsAsync('render'),
-          this.renderer.resolveTimestampsAsync('compute'),
-        ]).then(([renderMs, computeMs]) => {
+        pending.then(([renderMs, computeMs]) => {
           this.resolving = false;
           const rMs = typeof renderMs === 'number' && renderMs > 0 ? renderMs : 0;
           const cMs = typeof computeMs === 'number' && computeMs > 0 ? computeMs : 0;

@@ -214,9 +214,9 @@ export class GrassShells {
     this.computeNode = this.vertexKernel(sh, bIn, b0, b1, b2, b3).compute(Nv);
     const L = QUALITY.meadow.shellLayers;
     const useBlend = QUALITY.msaa <= 1;
-    // When alpha-blended: skip both k=0 (Terrain draws floor) and k=L-1 (s=1.0 is 99.99%-discarded):
-    // desktop L=4 -> 2 active layers (s=0.333, 0.667), mobile L=3 -> 2 active layers (s=0.30, 0.65).
-    const drawLayers = useBlend ? (L <= 3 ? 2 : Math.max(1, L - 2)) : L;
+    // When alpha-blended: single optically-matched volumetric shell layer (s = 0.46) with matched
+    // Beer-Lambert optical depth (halves 4K/iGPU shell overdraw alongside real 3D meadow blades!).
+    const drawLayers = useBlend ? 1 : L;
     this.mat = this.material(sh, b0, b1, b2, b3, L, useBlend);
     const sharedPos = new Float32BufferAttribute(built.pos, 3);
     const shellScale = tweak('grass_shells', 1);
@@ -306,12 +306,12 @@ export class GrassShells {
     const S2A: N = b2.toAttribute();
     const S3A: N = b3.toAttribute();
 
-    // Alpha-blend (msaa<=1): skip k=0 (Terrain floor) and dead k=L-1 (s=1.0):
-    // desktop L=4 -> s = 1/3, 2/3; mobile L=3 -> s = 0.30, 0.65.
+    // Alpha-blend (msaa<=1): single optically-matched volumetric shell layer at s = 0.46
+    // (between former 1/3 & 2/3 heights) with matched Beer-Lambert optical depth.
     // MSAA alphaToCoverage (msaa>1): draw top-to-bottom k=0..L-1 for Early-Z.
-    const k = useBlend ? float(instanceIndex).add(1) : float(instanceIndex);
+    const k = float(instanceIndex);
     const s: N = useBlend
-      ? (L <= 3 ? float(0.30).add(float(instanceIndex).mul(0.35)) : k.div(L - 1))
+      ? float(0.46)
       : float(1).sub(k.div(L - 1));
     const hk = mix(float(MEADOW.shellH[0]), float(MEADOW.shellH[1]), s);
     const wpos = vec3(S0A.x, S0A.y.add(hk.mul(S3A.y)), S0A.z);
@@ -481,8 +481,8 @@ export class GrassShells {
         r2.assign(select(pickB, A2.r2, A1.r2));
       });
 
-      // Scale optical depth by (shellLayers - 1) / (L - 1) so fewer-layer stacks integrate to the exact same Beer-Lambert coverage
-      const extinct = MEADOW.shellExtinct * ((MEADOW.shellLayers - 1) / (L - 1));
+      // Scale optical depth so the single alpha-blended shell layer integrates to the same Beer-Lambert canopy opacity
+      const extinct = MEADOW.shellExtinct * (useBlend ? (MEADOW.shellLayers - 1) * 0.65 : (MEADOW.shellLayers - 1) / (L - 1));
       const calcUpperAlpha = () => {
         const sLj: N = MEADOW.shellJitter > 0
           ? max(sL.add(hash21(floor(p.xz.mul(MEADOW.shellJitterCells))).sub(0.5).mul(MEADOW.shellJitter / (MEADOW.shellLayers - 1))), 0)

@@ -289,16 +289,16 @@ export class GameView {
     );
   }
 
-  private updateDynShadow(snap: RiderSnapshot, fwd: Vector3) {
+  private updateDynShadow(snap: RiderSnapshot, fwd: Vector3): boolean {
     if (!this.isWebGPU) {
       const center = this.tmpCenter.set(snap.x, snap.y, snap.z).addScaledVector(fwd, 14);
       this.dyn.fit(center, SHADOW.dynamicDepth);
       this.fortress.setShadowLod('dyn');
       this.dyn.render(this.renderer, this.scene, this.casterMat, this.casterCam);
       this.fortress.setShadowLod('scene');
-      return;
+      return false;
     }
-    const step = 14;
+    const step = 16;
     const dx = snap.x - this.dynStaticAt.x, dz = snap.z - this.dynStaticAt.z;
     let dirty = !Number.isFinite(this.dynStaticAt.x) || dx * dx + dz * dz >= step * step;
     if (!dirty && this.dynStaticBuild !== this.fortress.builds) {
@@ -318,6 +318,7 @@ export class GameView {
     }
     this.dyn.copyFrom(this.renderer, this.dynStatic);
     this.dyn.renderDynamicOverlay(this.renderer, this.scene, this.casterMat, LAYER_DYNAMIC);
+    return dirty;
   }
 
   private updateWide(cam: Vector3) {
@@ -541,8 +542,9 @@ export class GameView {
     riderUniforms.pxAngle.value = (2 * Math.tan((cam.fov * Math.PI) / 360)) / Math.max(1, this.renderH);
     // dynamic sun map: cached static fortress depth + per-frame moving rider/cape overlay
     const fwd = this.tmpFwd.set(-Math.sin(snap.heading), 0, -Math.cos(snap.heading));
-    this.updateDynShadow(snap, fwd);
-    this.updateWide(cam.position);
+    const dynRedrew = this.updateDynShadow(snap, fwd);
+    // Stagger wide shadow redraw off dynStatic redraw frames to eliminate double-shadow p99 spikes
+    if (!dynRedrew || !Number.isFinite(this.wideAt.x)) this.updateWide(cam.position);
     // trail map: segment between the previous and current rear-wheel contact
     const wheel = this.tmpWheel.set(snap.x, snap.y, snap.z).addScaledVector(fwd, -0.52);
     if (this.prevWheel.distanceTo(wheel) > 5) this.prevWheel.copy(wheel);
@@ -559,11 +561,9 @@ export class GameView {
     this.meadow.update(cam.position, camFwd.x, camFwd.z, riderPos, snap.speed, push, snap.vx, snap.vz, cam.fov, this.renderH, camFwd, cam.aspect, cam);
     // Use bare heightfield (not course.heightAt which includes overhead decks) to match the rendered shell surface
     this.shells.update(cam.position, (x, z) => this.course.hf.heightAt(x, z));
-    // update toroidal meadow field cache (incremental strips batched into one compute submission) before meadow & shell passes read it
+    // Batch MeadowCache + dynamicField + GrassShells + Meadow compute into ONE single WebGPU submit!
     const cacheJobs = this.meadowCache.collectDispatches(cam.position);
-    if (cacheJobs.length) this.renderer.compute(cacheJobs);
-    // per-tuft meadow passes + shell lattice vertex compute: after sun & trail maps, before scene pass
-    this.meadow.compute(this.renderer, this.shells.computeNode);
+    this.meadow.compute(this.renderer, this.shells.computeNode, cacheJobs);
     // effects
     this.skyships.update(this.course, cam.position, p.flightTime);
     this.birds.update(time, p.frozen ? 0 : dt, riderPos, snap.speed, cam.position);

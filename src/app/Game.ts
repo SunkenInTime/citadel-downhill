@@ -275,7 +275,14 @@ export class Game {
     for (const m of kit) m.frustumCulled = false;
     this.view.particles.emit('grass', this.s.x, this.s.y, this.s.z, 1, 0);
     for (let i = 0; i < 4; i++) {
-      this.frame();
+      // Force SpeedBlur_P1 (+ Bloom) to dispatch on frame 0 while the rider is stationary so
+      // its compute pipeline compiles behind the loading screen instead of stalling mid-ride.
+      if (this.view.pipeline) this.view.pipeline.warmUpBlur = i === 0;
+      try {
+        this.frame();
+      } finally {
+        if (this.view.pipeline) this.view.pipeline.warmUpBlur = false;
+      }
       if (dev?.queue?.onSubmittedWorkDone) await dev.queue.onSubmittedWorkDone();
       else await new Promise((r) => setTimeout(r, 60));
     }

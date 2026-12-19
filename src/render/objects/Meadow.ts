@@ -1595,9 +1595,10 @@ export class Meadow {
     meadowFrame.camVel.value.set(camVelX, camVelZ);
   }
 
-  /** Run shell vertex compute + Pass 0 resets + Pass 1 tile cullers + Pass 2 indirect scatters in ONE compute submission. */
-  compute(renderer: WebGPURenderer, extra?: N) {
-    if (!this.layers.length && !extra) return;
+  /** Run optional pre-jobs (MeadowCache/dynamicField) + shell vertex compute + Pass 0/1/2 meadow compute in ONE submission. */
+  compute(renderer: WebGPURenderer, extra?: N, preJobs?: N[]) {
+    const hasPre = !!(preJobs && preJobs.length);
+    if (!this.layers.length && !extra && !hasPre) return;
     if (!this.computeList) {
       this.computeList = [
         ...(extra ? [extra] : []),
@@ -1606,7 +1607,11 @@ export class Meadow {
         ...this.layers.map((l) => l.compute),
       ];
     }
-    renderer.compute(this.computeList);
+    if (hasPre) {
+      renderer.compute([...preJobs!, ...this.computeList]);
+    } else {
+      renderer.compute(this.computeList);
+    }
   }
 
   /** Indirect draws are invisible to `renderer.info`; the caller adds them back for honest telemetry. */
