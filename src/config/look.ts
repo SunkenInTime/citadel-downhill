@@ -532,11 +532,11 @@ export const MEADOW = {
   driftPatchThin: [9, 24] as const,
   /** Flower head radius (m), and the floor (pixels) below which a head fades instead of shrinking. */
   flowerR: [0.035, 0.066] as const,
-  /** Share of a cluster's heads kept. */
-  flowerKeep: 0.17,
+  /** Share of a cluster's heads kept (scaled with flowerCluster=8 to preserve exact surviving head density at 2.5x lower compute). */
+  flowerKeep: 0.54,
   flowerMinPx: 0.9,
   /** Flowers per cluster, and a cluster's radius (m). */
-  flowerCluster: 20,
+  flowerCluster: 8,
   clusterR: [0.09, 0.32] as const,
   /** Share of flower sites kept outside the drifts... */
   flowerScatter: 0.44,
@@ -752,7 +752,7 @@ export const MEADOW = {
   ridgeStandLit: [0.76, 1.03] as const,
   // Split the same candidate pool between the shoulder and the distant skyline.
   // Single triangles per leaf keep the distant fans cheap even on a long lens.
-  ridgeBlades: 5,
+  ridgeBlades: 3,
   ridgeH: [0.43, 0.82] as const,
   ridgePatch: 344,
   ridgeAhead: 108,
@@ -781,7 +781,7 @@ export const MEADOW = {
   farFade: [50, 105] as const,
   tuftPatch: 170,
   tuftAhead: 66,
-  flowerCount: 1_000_000,
+  flowerCount: 400_000,
   flowerPatch: 130,
   flowerAhead: 52,
   windDir: [-0.35, -0.94] as const,

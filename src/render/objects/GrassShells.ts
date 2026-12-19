@@ -283,7 +283,6 @@ export class GrassShells {
     const vDrift: N = varying(S3A.x, 'vShellDrift');
     const vGiveJit: N = varying(S3A.w, 'vShellGiveJit');
     const vWorld: N = varying(wpos, 'vShellWorld');
-    const vRel: N = QUALITY.useMrt ? varying(wpos.sub(cameraPosition), 'vShellRel') : null;
     const grassV: N = varying(S0A.w, 'vShellGrass');
 
     const off0 = this.off0;
@@ -618,7 +617,9 @@ export class GrassShells {
       return vec4(out, alpha);
     })();
     if (QUALITY.useMrt) {
-      m.mrtNode = mrt({ gbuf: vec4(vRel, 1), nrm: vec4((normalize(vN) as N).mul(0.5).add(0.5), 1) });
+      // Alpha-blended shells (msaa<=1) sit over opaque turf that already wrote mask=1, so leave mask untouched;
+      // opaque alphaToCoverage shells (msaa>1) write turf mask=1 directly.
+      m.mrtNode = useBlend ? mrt({ mask: vec4(0, 0, 0, 0) }) : mrt({ mask: vec4(1, 0, 0, 1) });
     }
     return m;
   }

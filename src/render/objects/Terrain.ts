@@ -304,7 +304,7 @@ export class Terrain {
       return outCol;
     })();
     if (QUALITY.useMrt) {
-      m.mrtNode = mrt({ gbuf: vec4(positionWorld.sub(cameraPosition), 1), nrm: vec4((normalize(Nt) as N).mul(0.5).add(0.5), 1) });
+      m.mrtNode = mrt({ mask: vec4(1, 0, 0, 1) });
     }
     return m;
   }

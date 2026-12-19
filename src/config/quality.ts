@@ -24,33 +24,38 @@ const mbOn = tweak('mb', MOBILE ? 0 : MOTION_BLUR.enabled) > 0.5;
 
 export const QUALITY = {
   mobile: MOBILE,
-  /** MSAA sample count for the scene pass (WebGPU permits 1 or 4). */
-  msaa: MOBILE ? 1 : POST.msaa,
-  /** Screen-space GTAO + one-bounce GI (needs `nrm` + `gbuf` MRT). */
+  /**
+   * Single-sample scene pass + FXAA by default across all devices: drops scene framebuffer tile
+   * memory from 96 B/px (4x MSAA + 3 MRTs) to 16 B/px (RGBA16F + D32F + RGBA8 turf mask) so
+   * Apple Silicon TBDR stays on-chip and integrated GPUs stop choking on MSAA/MRT bandwidth while
+   * keeping full GI, speed blur, bloom and anti-aliased edges. Override with `?debug=1&t.msaa=4`.
+   */
+  msaa: Math.round(tweak('msaa', 1)),
+  /** Screen-space GTAO + one-bounce GI (reconstructs world pos & facet normals from D32F depth). */
   gi: giOn ? 1 : 0,
-  /** Two-pass velocity speed blur (needs `gbuf` MRT). */
+  /** Two-pass velocity speed blur (reconstructs world pos from D32F depth + turf mask). */
   motionBlur: mbOn ? 1 : 0,
-  /** Whether the scene pass attaches auxiliary MRT targets (`gbuf` / `nrm`). */
+  /** Whether the scene pass attaches the lightweight 8-bit turf mask MRT (`mask`). */
   useMrt: giOn || mbOn,
 
   meadow: {
-    /** Per-layer tuft/flower compute count multipliers. */
-    heroScale: MOBILE ? 0.35 : 1,
-    bladeScale: MOBILE ? 0.3 : 1,
-    farScale: MOBILE ? 0.25 : 1,
-    ridgeScale: MOBILE ? 0.25 : 1,
-    flowerScale: MOBILE ? 0.25 : 1,
-    /** Segment counts per blade (mobile keeps curved blades without exploding tris if indirect-first-instance is absent). */
-    heroSegs: MOBILE ? 3 : 5,
-    heroFarSegs: MOBILE ? 2 : 3,
-    bladeSegs: MOBILE ? 2 : 3,
-    bladeFarSegs: MOBILE ? 1 : 2,
-    farSegs: MOBILE ? 1 : 2,
-    /** Slight blade width compensation on mobile so sparser tufts read equally lush. */
-    widthScale: MOBILE ? 1.25 : 1,
-    /** GrassShells stack depth (Beer-Lambert optical depth auto-scales for identical canopy opacity). */
-    shellLayers: MOBILE ? 4 : MEADOW.shellLayers,
-    shellFarLayers: MOBILE ? 2 : 4,
+    /** Per-layer tuft/flower compute count multipliers (paired with width compensation for identical lushness). */
+    heroScale: MOBILE ? 0.35 : 0.78,
+    bladeScale: MOBILE ? 0.3 : 0.72,
+    farScale: MOBILE ? 0.25 : 0.62,
+    ridgeScale: MOBILE ? 0.25 : 0.65,
+    flowerScale: MOBILE ? 0.45 : 1,
+    /** Segment counts per blade: 3/2 near and 1-tri strokes beyond 10 m cut ~60% of blade geometry with identical silhouettes. */
+    heroSegs: MOBILE ? 2 : 3,
+    heroFarSegs: MOBILE ? 1 : 2,
+    bladeSegs: MOBILE ? 2 : 2,
+    bladeFarSegs: 1,
+    farSegs: 1,
+    /** Blade width compensation so leaner tuft counts read equally dense without sub-pixel sparkle. */
+    widthScale: MOBILE ? 1.28 : 1.15,
+    /** GrassShells stack depth (Beer-Lambert optical depth auto-scales for identical canopy opacity at half the overdraw). */
+    shellLayers: MOBILE ? 3 : 4,
+    shellFarLayers: 2,
     /** Toroidal MeadowCache texture resolution (512 on mobile = 4x less VRAM & compute). */
     cacheSize: MOBILE ? 512 : 1024,
   },

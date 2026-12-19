@@ -111,8 +111,7 @@ export class Particles {
     // haze has no surface: it leaves the position and normal buffers alone (alpha 0 under the
     // blend), or the AO pass would shade the ground behind it as if it were a faceted ball
     if (QUALITY.useMrt) {
-      const none = vec4(0, 0, 0, 0);
-      pm.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+      pm.mrtNode = mrt({ mask: vec4(0, 0, 0, 0) });
     }
     this.puffs = new InstancedMesh(pg, pm, this.maxP);
     this.puffs.instanceColor = new InstancedBufferAttribute(new Float32Array(this.maxP * 3).fill(1), 3);

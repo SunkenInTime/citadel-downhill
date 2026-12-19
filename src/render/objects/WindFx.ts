@@ -43,8 +43,7 @@ export class WindFx {
     rm.transparent = true;
     rm.depthWrite = false;
     if (QUALITY.useMrt) {
-      const none = vec4(0, 0, 0, 0);
-      rm.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+      rm.mrtNode = mrt({ mask: vec4(0, 0, 0, 0) });
     }
     this.rings = new InstancedMesh(new TorusGeometry(1, FX.ringTube, 5, 96), rm, 64);
     this.rings.count = 0;
@@ -69,8 +68,7 @@ export class WindFx {
     lm.side = DoubleSide;
     lm.blending = AdditiveBlending;
     if (QUALITY.useMrt) {
-      const none = vec4(0, 0, 0, 0);
-      lm.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+      lm.mrtNode = mrt({ mask: vec4(0, 0, 0, 0) });
     }
     this.lines = new InstancedMesh(lg, lm, LINES);
     this.lines.frustumCulled = false;

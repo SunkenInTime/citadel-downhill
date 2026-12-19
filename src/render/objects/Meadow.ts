@@ -77,19 +77,18 @@ function leafGeometry(leaves: number, segs: number) {
   return g;
 }
 
-/** A five-petal head: a centre and ten rim verts, petal tips at radius 1 and the notches between them in. */
+/** A five-petal flower card: centre + five rim verts (5 tris instead of 10; fragment shader softens the rim & florets). */
 function flowerGeometry() {
   const P = 5;
   const verts: number[] = [0, 0, 0];
   const uvs: number[] = [0, 0];
-  for (let i = 0; i < P * 2; i++) {
-    const a = (i / (P * 2)) * Math.PI * 2;
-    const r = i % 2 === 0 ? 1 : 0.65;
-    verts.push(Math.cos(a) * r, Math.sin(a) * r, 1);
-    uvs.push(Math.cos(a) * r, Math.sin(a) * r);
+  for (let i = 0; i < P; i++) {
+    const a = (i / P) * Math.PI * 2;
+    verts.push(Math.cos(a), Math.sin(a), 1);
+    uvs.push(Math.cos(a), Math.sin(a));
   }
   const idx: number[] = [];
-  for (let i = 0; i < P * 2; i++) idx.push(0, 1 + i, 1 + ((i + 1) % (P * 2)));
+  for (let i = 0; i < P; i++) idx.push(0, 1 + i, 1 + ((i + 1) % P));
   const g = new InstancedBufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(verts, 3));
   g.setAttribute('bladeUV', new Float32BufferAttribute(uvs, 2));
@@ -520,7 +519,7 @@ export class Meadow {
                 const height: N = mix(hRange.x, hRange.y, h3).mul(stand).mul(heightFade).mul(grass).mul(float(1).sub(flat.mul(0.3))).mul(trenchH).mul(stalk.mul(MEADOW.stalkTall - 1).add(1));
                 If(height.greaterThan(0.003), () => {
                   const halfWBase: N = ridge ? mix(float(MEADOW.ridgeW[0]), float(MEADOW.ridgeW[1]), h5) : far ? mix(float(0.05), float(0.085), h5) : mix(float(MEADOW.bladeW[0]), float(MEADOW.bladeW[1]), h4).mul(mix(float(1), float(MEADOW.stalkW), stalk));
-                  const halfW: N = QUALITY.meadow.widthScale === 1 ? halfWBase : halfWBase.mul(QUALITY.meadow.widthScale);
+                  const halfW: N = halfWBase.mul(QUALITY.meadow.widthScale);
                   const la: N = clump.w.sub(0.5).mul(2.4).add(h2.sub(0.5).mul(0.8));
                   const groupLean: N = far ? float(0.5) : smoothstep(0.22, 0.78, vnoise2(pxz.div(MEADOW.leanGroup).add(vec2(13.9, 44.2))).mul(0.7).add(vnoise2(pxz.div(MEADOW.leanGroup * 0.4).add(vec2(2.1, 8.8))).mul(0.3)));
                   const lean: N = mix(float(MEADOW.leanRange[0]), float(MEADOW.leanRange[1]), groupLean).mul(mix(float(0.82), float(1.18), h1)).add(gust.mul(0.42)).add(flutter).mul(mix(float(1), float(MEADOW.stalkLean), stalk));
@@ -780,8 +779,7 @@ export class Meadow {
     const vCol: N = varying(leafCol, 'vLeafCol');
     m.colorNode = vCol;
     if (QUALITY.useMrt) {
-      const vRel: N = varying(wpos.sub(cameraPosition), 'vLeafRel');
-      m.mrtNode = mrt({ gbuf: vec4(vRel, 1), nrm: vec4(0.5, 1, 0.5, 1) });
+      m.mrtNode = mrt({ mask: vec4(1, 0, 0, 1) });
     }
     return m;
   }
@@ -834,7 +832,6 @@ export class Meadow {
     const vLightF: N = varying(C.w.mul(0.75).add(0.25), 'vFlowerLight');
     const vUV: N = varying(uvA, 'vFlowerUV');
     const vSeed: N = varying(hash(fiF.add(17)).mul(40), 'vFlowerSeed');
-    const vWorld: N = varying(wpos, 'vFlowerWorld');
     m.colorNode = Fn(() => {
       const rr: N = vR;
       const sunK: N = saturate(vLightF.sub(0.25).div(0.75));
@@ -873,7 +870,8 @@ export class Meadow {
       return vec4(outCol, outA);
     })();
     if (QUALITY.useMrt) {
-      m.mrtNode = mrt({ gbuf: vec4(vWorld.sub(cameraPosition), 1) });
+      // Alpha-blended flowers (msaa<=1) sit over opaque turf; leave mask untouched (alpha 0 under blend).
+      m.mrtNode = QUALITY.msaa <= 1 ? mrt({ mask: vec4(0, 0, 0, 0) }) : mrt({ mask: vec4(1, 0, 0, 1) });
     }
     return m;
   }
