@@ -293,35 +293,69 @@ const SPARSE_ASSETS: ReadonlySet<AssetId> = new Set<AssetId>(['turretL', 'turret
 // Endless streams dynamically (~640 m window), so it uses finer chunks for tight streaming & shadow invalidation.
 const chunkStepFor = (asset: AssetId, isEndless: boolean) => {
   if (QUALITY.mobile) {
-    if (asset.startsWith('cliff')) return 320;
+    if (asset.startsWith('cliff')) return 280;
     if (SPARSE_ASSETS.has(asset)) return 320;
     return 160;
   }
-  if (asset.startsWith('cliff')) return isEndless ? 480 : 560;
-  if (SPARSE_ASSETS.has(asset)) return isEndless ? 640 : 1200;
-  return isEndless ? 240 : 400;
+  if (asset.startsWith('cliff')) return isEndless ? 320 : 280;
+  if (SPARSE_ASSETS.has(asset)) return isEndless ? 480 : 320;
+  return isEndless ? 200 : 160;
 };
 const chunkStepForBaseKey = (baseKey: string, isEndless: boolean) => {
   const id = (baseKey.endsWith(':a') ? baseKey.slice(0, -2) : baseKey) as AssetId;
   return chunkStepFor(id, isEndless);
 };
 
-// The near and far draw ranges share one vertex buffer and one shader. Append
-// the simplified index stream only after the moss sampler has read the masonry.
-function addDistantRange(g: BufferGeometry, targetRatio = 0.06, maxError = 0.13) {
+interface LodRange { start: number; count: number }
+interface LodInfo {
+  kind: 'rampart' | 'cliff';
+  near: LodRange;
+  lod1: LodRange;
+  lod2: LodRange;
+}
+
+// The near, LOD1 and LOD2 draw ranges share one vertex buffer and one shader. Append
+// the simplified index streams only after the moss sampler has read the masonry.
+function addDistantRanges(
+  g: BufferGeometry,
+  kind: 'rampart' | 'cliff',
+  r1: number, e1: number,
+  r2: number, e2: number,
+) {
   if (!g.index || g.index.count < 3000) return;
   const src = g.index.array;
   const count = src.length;
-  const [far] = MeshoptSimplifier.simplify(
-    new Uint32Array(src), g.getAttribute('position').array as Float32Array,
-    3, 3 * Math.floor(count * targetRatio), maxError, ['Permissive', 'Prune', 'ErrorAbsolute'],
+  const tris = Math.floor(count / 3);
+  const src32 = new Uint32Array(src);
+  const pos = g.getAttribute('position').array as Float32Array;
+  const [i1] = MeshoptSimplifier.simplify(
+    src32, pos, 3, 3 * Math.max(12, Math.floor(tris * r1)), e1, ['Permissive', 'Prune', 'ErrorAbsolute'],
   );
-  if (!far.length || far.length >= count * 0.85) return;
-  const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
-  indices.set(src);
-  indices.set(far, count);
+  const has1 = i1.length > 0 && i1.length < count * 0.88;
+  const [i2] = MeshoptSimplifier.simplify(
+    src32, pos, 3, 3 * Math.max(12, Math.floor(tris * r2)), e2, ['Permissive', 'Prune', 'ErrorAbsolute'],
+  );
+  const has2 = i2.length > 0 && i2.length < (has1 ? i1.length : count) * 0.88;
+  if (!has1 && !has2) return;
+  const total = count + (has1 ? i1.length : 0) + (has2 ? i2.length : 0);
+  const indices = src instanceof Uint16Array ? new Uint16Array(total) : new Uint32Array(total);
+  indices.set(src, 0);
+  let off = count;
+  const near: LodRange = { start: 0, count };
+  let lod1: LodRange = near;
+  if (has1) {
+    indices.set(i1, off);
+    lod1 = { start: off, count: i1.length };
+    off += i1.length;
+  }
+  let lod2: LodRange = lod1;
+  if (has2) {
+    indices.set(i2, off);
+    lod2 = { start: off, count: i2.length };
+  }
   g.setIndex(new BufferAttribute(indices, 1));
   g.setDrawRange(0, count);
+  g.userData.lod = { kind, near, lod1, lod2 } satisfies LodInfo;
 }
 
 /** Shallow BufferGeometry sharing `base`'s vertex/index buffers with a per-chunk `kitInstId` attribute. */
@@ -329,7 +363,14 @@ function chunkGeometry(base: BufferGeometry, instIds: Float32Array): BufferGeome
   const g = new BufferGeometry();
   for (const [k, a] of Object.entries(base.attributes)) g.setAttribute(k, a);
   if (base.index) g.setIndex(base.index);
-  g.setDrawRange(0, base.drawRange.count);
+  const lod = base.userData.lod as LodInfo | undefined;
+  const nearCount = lod ? lod.near.count : base.drawRange.count;
+  g.setDrawRange(0, nearCount);
+  if (lod) {
+    g.userData.lod = lod;
+    g.userData.lodTier = -1;
+    g.userData.sceneRange = lod.near;
+  }
   g.setAttribute('kitInstId', new InstancedBufferAttribute(instIds, 1));
   g.boundingBox = base.boundingBox;
   g.boundingSphere = base.boundingSphere;
@@ -423,27 +464,70 @@ export class Fortress {
     await MeshoptSimplifier.ready;
     for (const [id, prims] of this.prims) {
       if (RAMPART[id] || CITADEL_LIT.has(id)) {
-        for (const p of prims) if (p.casts) addDistantRange(p.geo);
-      } else if (QUALITY.mobile && id.startsWith('cliff')) {
-        for (const p of prims) addDistantRange(p.geo, 0.18, 1.5);
+        for (const p of prims) if (p.casts) addDistantRanges(p.geo, 'rampart', 0.22, 0.22, 0.05, 0.65);
+      } else if (id.startsWith('cliff')) {
+        for (const p of prims) addDistantRanges(p.geo, 'cliff', 0.25, 0.42, 0.08, 1.6);
       }
     }
   }
 
-  // Keep the nearest corner of each chunk inside the full-detail area until
-  // a 13 cm feature is comfortably subpixel. The long opening lens sees farther.
+  // Keep the nearest corner of each chunk at full detail until features fall subpixel,
+  // stepping down through LOD1 and LOD2 with hysteresis. The long opening lens sees farther.
   updateDetail(eye: Vector3, focalPx: number) {
-    const far = Math.max(QUALITY.mobile ? 120 : 420, focalPx * 0.35);
+    const zoom = Math.min(1.35, Math.max(1, focalPx / 1250));
+    const scale = (QUALITY.mobile ? 0.72 : 1) * zoom;
+    const rLod1 = 160 * scale, rLod2 = 380 * scale;
+    const cLod1 = 440 * scale, cLod2 = 850 * scale;
     for (const mesh of this.meshes) {
       const g = mesh.geometry;
-      if (!g.index || !mesh.boundingBox) continue;
-      const nearCount = g.drawRange.start || g.drawRange.count;
-      if (nearCount >= g.index.count) continue;
-      const threshold = far + (g.drawRange.start ? 0 : 35);
-      if (mesh.boundingBox.distanceToPoint(eye) > threshold) {
-        g.setDrawRange(nearCount, g.index.count - nearCount);
+      const lod = g.userData.lod as LodInfo | undefined;
+      if (!lod || !mesh.boundingBox) continue;
+      const dist = mesh.boundingBox.distanceToPoint(eye);
+      const isCliff = lod.kind === 'cliff';
+      const t1 = isCliff ? cLod1 : rLod1;
+      const t2 = isCliff ? cLod2 : rLod2;
+      const hyst = isCliff ? 35 : 22;
+      const prev = (g.userData.lodTier as number | undefined) ?? -1;
+      let tier = prev;
+      if (prev < 0) {
+        tier = dist > t2 ? 2 : dist > t1 ? 1 : 0;
+      } else if (prev === 0) {
+        if (dist > t2 + hyst) tier = 2;
+        else if (dist > t1 + hyst) tier = 1;
+      } else if (prev === 1) {
+        if (dist > t2 + hyst) tier = 2;
+        else if (dist < t1 - hyst) tier = 0;
       } else {
-        g.setDrawRange(0, nearCount);
+        if (dist < t1 - hyst) tier = 0;
+        else if (dist < t2 - hyst) tier = 1;
+      }
+      const range = tier === 2 ? lod.lod2 : tier === 1 ? lod.lod1 : lod.near;
+      g.userData.lodTier = tier;
+      g.userData.sceneRange = range;
+      g.setDrawRange(range.start, range.count);
+    }
+  }
+
+  /**
+   * Swap fortress caster drawRanges to coarser LOD tiers for shadow passes, then restore scene ranges.
+   * Uses LOD1 for the dynamic near map and LOD2 for the wide rampart map.
+   */
+  setShadowLod(mode: 'dyn' | 'wide' | 'scene') {
+    for (const mesh of this.meshes) {
+      const g = mesh.geometry;
+      const lod = g.userData.lod as LodInfo | undefined;
+      if (!lod) continue;
+      if (mode === 'scene') {
+        const range = (g.userData.sceneRange as LodRange | undefined) ?? lod.near;
+        g.setDrawRange(range.start, range.count);
+      } else if (mode === 'dyn') {
+        if (!mesh.layers.isEnabled(LAYER_CASTER)) continue;
+        const tier = (g.userData.lodTier as number | undefined) ?? 0;
+        const range = tier >= 2 ? lod.lod2 : lod.lod1;
+        g.setDrawRange(range.start, range.count);
+      } else {
+        if (!mesh.layers.isEnabled(LAYER_KIT)) continue;
+        g.setDrawRange(lod.lod2.start, lod.lod2.count);
       }
     }
   }
@@ -562,6 +646,7 @@ export class Fortress {
         }
         mesh.computeBoundingSphere();
         mesh.computeBoundingBox();
+        if (mesh.geometry.userData.lod) mesh.geometry.userData.lodTier = -1;
         // Upper rock can lean along the skyline or step back into the range.
         if (shape) {
           mesh.boundingSphere!.radius += 65;

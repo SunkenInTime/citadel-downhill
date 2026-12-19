@@ -18,10 +18,11 @@
 // power-slide and the rider sinks into the drift's stance with it; only a slide scrapes, so only a
 // slide throws sparks (a bright burst on the snap); rolled straight the tyres lift a little dust.
 import {
-  Group, Object3D, Mesh, SkinnedMesh, Vector3, Quaternion, Matrix4, CircleGeometry, MeshBasicNodeMaterial, DoubleSide, Euler,
-  type Material, type Texture,
+  BufferAttribute, Group, Object3D, Mesh, SkinnedMesh, Vector3, Quaternion, Matrix4, CircleGeometry, MeshBasicNodeMaterial, DoubleSide, Euler,
+  type BufferGeometry, type Material, type Texture,
 } from 'three/webgpu';
 import { uniform, vec4 } from 'three/tsl';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { RiderSnapshot } from '../../sim/RiderState';
 import { RIDER } from '../../config/look';
@@ -191,6 +192,10 @@ export class RiderView {
   readonly spokeAlpha = uniform(0);
   private discs: Mesh[] = [];
   readonly meshes: Mesh[] = [];
+  private hairMeshes: Mesh[] = [];
+  private hairLods: { geo: BufferGeometry; nearCount: number; farStart: number; farCount: number }[] = [];
+  private hairFar = false;
+  private hairInit = false;
   /** Dorsal surfaces of the torso and hips, sampled from the skinned kit in each bone's frame. */
   private backs: { bone: Object3D; field: BackField }[] = [];
   private headLocal = new Vector3(0, 0.15, -0.07);
@@ -285,6 +290,7 @@ export class RiderView {
         m.frustumCulled = false;
         if (!shared.transparent) m.renderOrder = -5;
         this.meshes.push(m);
+        if (mat.name === 'Rider_Hair') this.hairMeshes.push(m);
         if ((m as SkinnedMesh).isSkinnedMesh) (m as SkinnedMesh).frustumCulled = false;
       }
     });
@@ -318,6 +324,59 @@ export class RiderView {
       this.discs.push(disc);
     }
     void vec4;
+  }
+
+  /** Append a clean ~25K-tri Meshopt LOD for Rider_Hair strands when viewed past 2.4 m. */
+  async prepareDistanceMeshes() {
+    if (!MeshoptSimplifier.supported || !this.hairMeshes.length) return;
+    await MeshoptSimplifier.ready;
+    for (const m of this.hairMeshes) {
+      const g = m.geometry;
+      if (!g.index || g.index.count < 6000) continue;
+      const src = g.index.array;
+      const count = src.length;
+      const tris = Math.floor(count / 3);
+      const posAttr = g.getAttribute('position');
+      let pos: Float32Array;
+      if (posAttr instanceof BufferAttribute && posAttr.array instanceof Float32Array && posAttr.itemSize === 3) {
+        pos = posAttr.array;
+      } else {
+        pos = new Float32Array(posAttr.count * 3);
+        for (let i = 0; i < posAttr.count; i++) {
+          pos[i * 3] = posAttr.getX(i);
+          pos[i * 3 + 1] = posAttr.getY(i);
+          pos[i * 3 + 2] = posAttr.getZ(i);
+        }
+      }
+      const [far] = MeshoptSimplifier.simplify(
+        new Uint32Array(src), pos, 3,
+        3 * Math.max(12, Math.floor(tris * 0.25)), 0.015, ['Permissive', 'Prune', 'ErrorAbsolute'],
+      );
+      if (!far.length || far.length >= count * 0.85) continue;
+      const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
+      indices.set(src, 0);
+      indices.set(far, count);
+      g.setIndex(new BufferAttribute(indices, 1));
+      g.setDrawRange(0, count);
+      this.hairLods.push({ geo: g, nearCount: count, farStart: count, farCount: far.length });
+    }
+  }
+
+  /** Swap Rider_Hair between full 103K tris (close-ups <= 2.4 m) and ~25K-tri LOD (chase/wide views). */
+  updateDetail(eye: Vector3) {
+    if (!this.hairLods.length) return;
+    const dx = eye.x - this.root.position.x;
+    const dy = eye.y - (this.root.position.y + 1.35);
+    const dz = eye.z - this.root.position.z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    const wantFar = !this.hairInit ? d2 > 2.4 * 2.4 : this.hairFar ? d2 > 2.25 * 2.25 : d2 > 2.55 * 2.55;
+    if (!this.hairInit || wantFar !== this.hairFar) {
+      this.hairFar = wantFar;
+      this.hairInit = true;
+      for (const l of this.hairLods) {
+        l.geo.setDrawRange(wantFar ? l.farStart : 0, wantFar ? l.farCount : l.nearCount);
+      }
+    }
   }
 
   private reset() {

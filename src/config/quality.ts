@@ -63,14 +63,15 @@ export const QUALITY = {
   wallMoss: {
     densityScale: MOBILE ? 0.45 : 1,
     radiusScale: MOBILE ? 1.3 : 1,
-    windowCushion: MOBILE ? 200 : 340,
+    windowCushion: MOBILE ? 180 : 280,
     windowTuft: MOBILE ? 110 : 220,
-    nearLod: MOBILE ? 42 : 95,
-    lodDist: MOBILE ? ([22, 50, 95] as const) : ([38, 82, 145] as const),
-    lod3Cap: MOBILE ? 16384 : 49152,
-    lod3Slots: MOBILE ? 6 : 8,
-    drapeCap: MOBILE ? 768 : 1536,
-    tuftCap: MOBILE ? 2048 : 4096,
+    nearLod: MOBILE ? 36 : 45,
+    lodDist: MOBILE ? ([18, 44, 88] as const) : ([24, 58, 115] as const),
+    lod3Cap: MOBILE ? 12288 : 32768,
+    lod3Slots: MOBILE ? 8 : 10,
+    drapeCap: MOBILE ? 384 : 768,
+    tuftCap: MOBILE ? 1024 : 2048,
+    growBudgetMs: 1.0,
   },
 
   shadow: {

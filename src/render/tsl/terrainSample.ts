@@ -140,6 +140,35 @@ export class TerrainGPU {
     return h.add(beyond.mul(0.035));
   };
 
+  /**
+   * Both height and smooth surface normal from the SAME 4 texels (h00, h10, h01, h11).
+   * Cuts heightfield textureLoad calls from 20 (or 12) down to 4!
+   * Note: Heightfield rows run toward -Z (fr = (z0 - z)/cell), so dh/dx = dhdu/cell and dh/dz = -dhdv/cell,
+   * giving normal = normalize((-dhdu, cell, +dhdv)).
+   */
+  heightAndNormalAt = (xz: N): { height: N; normal: N } => {
+    const { fc, fr } = this.coords(xz);
+    const c = floor(fc), r = floor(fr);
+    const uu = fc.sub(c), vv = fr.sub(r);
+    const h00 = this.load(this.heightTex, c, r);
+    const h10 = this.load(this.heightTex, c.add(1), r);
+    const h01 = this.load(this.heightTex, c, r.add(1));
+    const h11 = this.load(this.heightTex, c.add(1), r.add(1));
+    const a = h00.add(uu.mul(h10.sub(h00))).add(vv.mul(h11.sub(h10)));
+    const b = h00.add(vv.mul(h01.sub(h00))).add(uu.mul(h11.sub(h01)));
+    const h = select(uu.greaterThanEqual(vv), a, b);
+    const beyond = min(xz.x.sub(this.u.x0), 0);
+    const height = h.add(beyond.mul(0.035));
+    const dhdu = select(
+      xz.x.lessThan(this.u.x0),
+      this.u.cell.mul(0.035),
+      h10.sub(h00).mul(float(1).sub(vv)).add(h11.sub(h01).mul(vv)),
+    );
+    const dhdv = h01.sub(h00).mul(float(1).sub(uu)).add(h11.sub(h10).mul(uu));
+    const normal = normalize(vec3(dhdu.negate(), this.u.cell, dhdv));
+    return { height, normal };
+  };
+
   /** Smooth terrain normal from central differences (lighting "the field, not the blade"). */
   normalAt = (xz: N): N => {
     const e = float(1.0);

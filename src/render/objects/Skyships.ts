@@ -1,5 +1,6 @@
-import { DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, type Vector3 } from 'three/webgpu';
+import { BufferAttribute, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, Sphere, type BufferGeometry, type Vector3 } from 'three/webgpu';
 import { attribute, cameraPosition, dot, float, frameGroup, length, max, mix, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, uniform, uv, varying, vec3 } from 'three/tsl';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { REGALIA } from '../../config/look';
 import { QUALITY } from '../../config/quality';
@@ -30,6 +31,20 @@ const pigments = [
   [0.09, 0.24, 1], [0.025, 0.65, 0.62], [0.08, 0.43, 0.95], [0.47, 0.14, 0.93], [1, 0.095, 0.075],
 ];
 
+function positionsFloat32(g: BufferGeometry): Float32Array {
+  const pos = g.getAttribute('position');
+  if (pos instanceof BufferAttribute && pos.array instanceof Float32Array && pos.itemSize === 3) {
+    return pos.array;
+  }
+  const out = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    out[i * 3] = pos.getX(i);
+    out[i * 3 + 1] = pos.getY(i);
+    out[i * 3 + 2] = pos.getZ(i);
+  }
+  return out;
+}
+
 export class Skyships {
   readonly mesh: InstancedMesh | undefined;
   private pose = new Object3D();
@@ -37,6 +52,12 @@ export class Skyships {
   private readonly dye = new InstancedBufferAttribute(new Float32Array(ports.length * 3), 3).setUsage(DynamicDrawUsage);
   private readonly lastDyeIdx = new Int8Array(ports.length).fill(-1);
   private lastDyeSeed = NaN;
+  private baseRadius = 25;
+  private nearCount = 0;
+  private farCount = 0;
+  private isFar = false;
+  private lodInit = false;
+  private readonly boundSphere = new Sphere();
 
   constructor(model?: GLTF) {
     const hull = model?.scene.children.find((o): o is Mesh => o instanceof Mesh);
@@ -64,12 +85,38 @@ export class Skyships {
     m.alphaToCoverage = QUALITY.msaa > 1;
     if (QUALITY.msaa <= 1) m.alphaTest = 0.25;
     m.opacityNode = float(1).sub(smoothstep(770, 1200, length(eye)));
+    hull.geometry.computeBoundingSphere();
+    this.baseRadius = hull.geometry.boundingSphere?.radius ?? 25;
     hull.geometry.setAttribute('fleetDye', this.dye);
     this.mesh = new InstancedMesh(hull.geometry, m, ports.length);
     this.mesh.name = 'Vesper';
-    this.mesh.frustumCulled = false;
+    this.mesh.frustumCulled = true;
+    this.mesh.boundingSphere = this.boundSphere;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  }
+
+  /** Append a ~4K-tri Meshopt LOD range for skyships beyond 320 m. */
+  async prepareDistanceMeshes() {
+    if (!MeshoptSimplifier.supported || !this.mesh) return;
+    const g = this.mesh.geometry;
+    if (!g.index || g.index.count < 3000) return;
+    await MeshoptSimplifier.ready;
+    const src = g.index.array;
+    const count = src.length;
+    const tris = Math.floor(count / 3);
+    const [far] = MeshoptSimplifier.simplify(
+      new Uint32Array(src), positionsFloat32(g), 3,
+      3 * Math.max(12, Math.floor(tris * 0.12)), 0.45, ['Permissive', 'Prune', 'ErrorAbsolute'],
+    );
+    if (!far.length || far.length >= count * 0.85) return;
+    const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
+    indices.set(src, 0);
+    indices.set(far, count);
+    g.setIndex(new BufferAttribute(indices, 1));
+    g.setDrawRange(0, count);
+    this.nearCount = count;
+    this.farCount = far.length;
   }
 
   update(course: Course, eye: Vector3, time: number) {
@@ -84,6 +131,9 @@ export class Skyships {
     }
     let count = 0;
     let dyeDirty = false;
+    let minDistSq = Infinity;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     const flight = (x: number, y: number, z: number, radius: number, scale: number, phase: number) => {
       if (Math.abs(z - eye.z) > 1330) return;
       // Identity follows the home port, never the visible instance index.
@@ -93,10 +143,21 @@ export class Skyships {
       const a = phase + time * cruise / radius;
       const u = Math.sin(a), v = Math.cos(a);
       pose.position.set(x + radius * u, y + 3 * Math.sin(time * 0.2 + phase * 4), z - radius * 0.42 * v);
-      if (pose.position.distanceToSquared(eye) > 1260 ** 2) return;
+      const distSq = pose.position.distanceToSquared(eye);
+      if (distSq > 1260 ** 2) return;
+      if (distSq < minDistSq) minDistSq = distSq;
       pose.rotation.set(-0.054 * u, Math.atan2(-0.42 * u, v), 0.023 * Math.cos(time * 0.2 + phase * 4), 'YXZ');
       const long = 0.91 + hull * 0.2;
-      pose.scale.set(scale * long, scale * (1.1 - 0.19 * hull), scale);
+      const sy = 1.1 - 0.19 * hull;
+      pose.scale.set(scale * long, scale * sy, scale);
+      const pad = this.baseRadius * scale * Math.max(long, sy, 1) + 4;
+      const px = pose.position.x, py = pose.position.y, pz = pose.position.z;
+      if (px - pad < minX) minX = px - pad;
+      if (px + pad > maxX) maxX = px + pad;
+      if (py - pad < minY) minY = py - pad;
+      if (py + pad > maxY) maxY = py + pad;
+      if (pz - pad < minZ) minZ = pz - pad;
+      if (pz + pad > maxZ) maxZ = pz + pad;
       const dyeIdx = Math.floor(hash2(key, 87, seed) * pigments.length);
       if (this.lastDyeIdx[count] !== dyeIdx) {
         const dye = pigments[dyeIdx];
@@ -122,6 +183,18 @@ export class Skyships {
     mesh.count = count;
     mesh.visible = count > 0;
     if (count > 0) {
+      const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+      const hx = maxX - cx, hy = maxY - cy, hz = maxZ - cz;
+      this.boundSphere.center.set(cx, cy, cz);
+      this.boundSphere.radius = Math.hypot(hx, hy, hz);
+      if (this.farCount > 0) {
+        const wantFar = !this.lodInit ? minDistSq > 320 * 320 : this.isFar ? minDistSq > 305 * 305 : minDistSq > 335 * 335;
+        if (!this.lodInit || wantFar !== this.isFar) {
+          this.isFar = wantFar;
+          this.lodInit = true;
+          mesh.geometry.setDrawRange(wantFar ? this.nearCount : 0, wantFar ? this.farCount : this.nearCount);
+        }
+      }
       if (dyeDirty) {
         this.dye.clearUpdateRanges();
         this.dye.addUpdateRange(0, count * 3);

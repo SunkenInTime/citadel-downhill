@@ -1,6 +1,7 @@
 // The Grand White Citadel: merged static sub-meshes per material, stylized by SPEC material name.
-import { CatmullRomCurve3, ConeGeometry, Group, Mesh, MeshBasicNodeMaterial, OctahedronGeometry, TorusGeometry, TubeGeometry, Vector3, type BufferGeometry, type Material } from 'three/webgpu';
+import { BufferAttribute, CatmullRomCurve3, ConeGeometry, Group, Mesh, MeshBasicNodeMaterial, OctahedronGeometry, TorusGeometry, TubeGeometry, Vector3, type BufferGeometry, type Material } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import { dot, float, mix, normalWorld, positionWorld, smoothstep } from 'three/tsl';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { CITADEL_PLACEMENT, REGALIA, SUN_DIR } from '../../config/look';
@@ -42,6 +43,20 @@ function meridian() {
   return rose;
 }
 
+function positionsFloat32(g: BufferGeometry): Float32Array {
+  const pos = g.getAttribute('position');
+  if (pos instanceof BufferAttribute && pos.array instanceof Float32Array && pos.itemSize === 3) {
+    return pos.array;
+  }
+  const out = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    out[i * 3] = pos.getX(i);
+    out[i * 3 + 1] = pos.getY(i);
+    out[i * 3 + 2] = pos.getZ(i);
+  }
+  return out;
+}
+
 export class Citadel {
   readonly group = new Group();
   readonly basePos = new Vector3(tweak('citX', CITADEL_PLACEMENT.pos[0]), CITADEL_PLACEMENT.pos[1], tweak('citZ', CITADEL_PLACEMENT.pos[2]));
@@ -50,6 +65,10 @@ export class Citadel {
   radius = 600;
   /** Corners of the sun-aligned box round every vertex, relative to the group position (xyz x 8). */
   private lightBox = new Float32Array(24);
+  private lodMeshes: Mesh[] = [];
+  private lods: { geo: BufferGeometry; nearCount: number; farStart: number; farCount: number }[] = [];
+  private isFar = false;
+  private lodInit = false;
 
   constructor(gltf: GLTF | undefined, ctx: StoneCtx) {
     this.group.name = 'Citadel';
@@ -63,6 +82,7 @@ export class Citadel {
       m.material = stoneMaterialFor(src.name, ctx, false, { map: t.map ?? null, normalMap: t.normalMap ?? null, normalScale: t.normalScale?.x ?? 1 });
       m.layers.enable(LAYER_CITADEL);
       m.frustumCulled = true;
+      this.lodMeshes.push(m);
     });
     this.group.add(root, meridian());
     this.group.position.copy(this.basePos);
@@ -110,6 +130,53 @@ export class Citadel {
     const out = new Float32Array(24), p = this.group.position;
     for (let k = 0; k < 8; k++) { out[k * 3] = this.lightBox[k * 3] + p.x; out[k * 3 + 1] = this.lightBox[k * 3 + 1] + p.y; out[k * 3 + 2] = this.lightBox[k * 3 + 2] + p.z; }
     return out;
+  }
+
+  /** Append a distant Meshopt LOD range (~70-85K tris instead of 240K) for views > 1,600 m away. */
+  async prepareDistanceMeshes() {
+    if (!MeshoptSimplifier.supported || !this.lodMeshes.length) return;
+    await MeshoptSimplifier.ready;
+    for (const m of this.lodMeshes) {
+      const g = m.geometry;
+      if (!g.index || g.index.count < 3000) continue;
+      const src = g.index.array;
+      const count = src.length;
+      const tris = Math.floor(count / 3);
+      const [far] = MeshoptSimplifier.simplify(
+        new Uint32Array(src), positionsFloat32(g), 3,
+        3 * Math.max(12, Math.floor(tris * 0.30)), 1.5, ['Permissive', 'Prune', 'ErrorAbsolute'],
+      );
+      if (!far.length || far.length >= count * 0.85) continue;
+      const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
+      indices.set(src, 0);
+      indices.set(far, count);
+      g.setIndex(new BufferAttribute(indices, 1));
+      g.setDrawRange(0, count);
+      this.lods.push({ geo: g, nearCount: count, farStart: count, farCount: far.length });
+    }
+  }
+
+  /** Force full or distant LOD explicitly (e.g. full detail when baking the static Citadel shadow map). */
+  setFar(far: boolean) {
+    if (!this.lods.length) return;
+    if (this.lodInit && far === this.isFar) return;
+    this.isFar = far;
+    this.lodInit = true;
+    for (const l of this.lods) {
+      l.geo.setDrawRange(far ? l.farStart : 0, far ? l.farCount : l.nearCount);
+    }
+  }
+
+  /** Switch to distant LOD past 1,600 m; restore full 240K tris for close approaches & establishing views. */
+  updateDetail(eye: Vector3) {
+    if (!this.lods.length) return;
+    const cx = this.center.x + (this.group.position.x - this.basePos.x);
+    const cy = this.center.y + (this.group.position.y - this.basePos.y);
+    const cz = this.center.z + (this.group.position.z - this.basePos.z);
+    const dx = eye.x - cx, dy = eye.y - cy, dz = eye.z - cz;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    const wantFar = !this.lodInit ? d2 > 1600 * 1600 : this.isFar ? d2 > 1575 * 1575 : d2 > 1625 * 1625;
+    this.setFar(wantFar);
   }
 
   /** Endless mode: the Citadel hangs on the horizon and drifts at 0.985x. */

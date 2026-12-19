@@ -13,11 +13,12 @@
 //   - light: a narrow terminator, so a face is one sunlit plane or one cobalt shadow plane;
 //   - air: lilac mist pooled low in the troughs and thickening tier by tier, while the crests and
 //     sunlit snow of the front massif stay clear (frames 11 and 14).
-import { Group, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, DoubleSide, type BufferGeometry, type Material, type Texture } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, DoubleSide, type Material, type Texture } from 'three/webgpu';
 import {
   Fn, attribute, normalWorld, positionLocal, positionWorld, positionGeometry, normalGeometry, cameraPosition, normalize, saturate, mix, float, dot, max,
-  smoothstep, pow, exp, texture, uv, dFdx, dFdy, fwidth, cross, inverseSqrt, varying, length, vec3, vec2, select, instanceIndex, abs, sign, fract,
+  smoothstep, pow, exp, texture, uv, dFdx, dFdy, fwidth, cross, inverseSqrt, varying, length, vec3, vec2, select, abs, sign, fract, If,
 } from 'three/tsl';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import { vnoise2 } from '../tsl/noise';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { SUN_COLOR } from '../../config/look';
@@ -40,25 +41,42 @@ const keep = (len: number, fp: N): N => saturate(float(len).div(fp).sub(ALPINE.f
  */
 function facePlane(u: N, v: N, fp: N, seed: number): [N, N] {
   const S = ALPINE.strataLen, R = ALPINE.reliefLen;
-  const warp = vnoise2(vec2(u.div(R * 0.9), v.div(R * 0.6)).add(seed)).sub(0.5).mul(2.6)
-    .add(vnoise2(vec2(u.div(S * 2.3), v.div(S * 1.1)).add(seed + 3.3)).sub(0.5).mul(0.9));
+  const h = float(0).toVar();
   // strata: soft ledges tilted 35% across the face and broken by the warp, so they never run level
-  const s = fract(v.add(u.mul(0.35)).div(S).add(warp));
-  const ledge = smoothstep(0.0, 0.75, s).sub(smoothstep(0.8, 1.0, s)).mul(S * 0.04).mul(keep(S * 1.5, fp));
-  // erosion: four octaves of fall-line streaks
-  let h: N = float(0);
+  const kS = keep(S * 1.5, fp);
+  If(kS.greaterThan(0.001), () => {
+    const warp = vnoise2(vec2(u.div(R * 0.9), v.div(R * 0.6)).add(seed)).sub(0.5).mul(2.6)
+      .add(vnoise2(vec2(u.div(S * 2.3), v.div(S * 1.1)).add(seed + 3.3)).sub(0.5).mul(0.9));
+    const s = fract(v.add(u.mul(0.35)).div(S).add(warp));
+    const ledge = smoothstep(0.0, 0.75, s).sub(smoothstep(0.8, 1.0, s)).mul(S * 0.04).mul(kS);
+    h.addAssign(ledge);
+  });
+  // erosion: four octaves of fall-line streaks, guarded when subpixel
   let amp = R * 0.11, len = R;
   for (let o = 0; o < 4; o++) {
-    const n = vnoise2(vec2(u.div(len), v.div(len * 2.4)).add(seed + o * 7.3));
-    h = h.add(n.sub(0.5).mul(amp).mul(keep(len, fp)));
+    const k = keep(len, fp);
+    If(k.greaterThan(0.001), () => {
+      const n = vnoise2(vec2(u.div(len), v.div(len * 2.4)).add(seed + o * 7.3));
+      h.addAssign(n.sub(0.5).mul(amp).mul(k));
+    });
     amp *= 0.5; len /= 2.15;
   }
-  // snow edge noise: ragged ribs, faded the same way so a far snowline is still clean
+  // snow edge noise: ragged ribs, faded & guarded the same way so a far snowline is still clean
   const [a, b, c] = ALPINE.snowNoise;
-  const e = vnoise2(vec2(u.div(a), v.div(a * 2.4)).add(seed + 40)).sub(0.5).mul(keep(a, fp))
-    .add(vnoise2(vec2(u.div(b), v.div(b * 3.2)).add(seed + 51)).sub(0.5).mul(0.3).mul(keep(b, fp)))
-    .add(vnoise2(vec2(u.div(c), v.div(c * 3.4)).add(seed + 63)).sub(0.5).mul(0.14).mul(keep(c, fp)));
-  return [h.add(ledge), e];
+  const e = float(0).toVar();
+  const kA = keep(a, fp);
+  If(kA.greaterThan(0.001), () => {
+    e.addAssign(vnoise2(vec2(u.div(a), v.div(a * 2.4)).add(seed + 40)).sub(0.5).mul(kA));
+  });
+  const kB = keep(b, fp);
+  If(kB.greaterThan(0.001), () => {
+    e.addAssign(vnoise2(vec2(u.div(b), v.div(b * 3.2)).add(seed + 51)).sub(0.5).mul(0.3).mul(kB));
+  });
+  const kC = keep(c, fp);
+  If(kC.greaterThan(0.001), () => {
+    e.addAssign(vnoise2(vec2(u.div(c), v.div(c * 3.4)).add(seed + 63)).sub(0.5).mul(0.14).mul(kC));
+  });
+  return [h, e];
 }
 
 function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalScale: number) {
@@ -68,7 +86,8 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
   /** Height above the range foot in the massif's own frame: the haze is laid in from this. */
   // Fold each copy along its own ridge line. Anchor the low foothills
   // and let the high rock break into horns and long asymmetric shoulders.
-  const phase = float(instanceIndex).mul(37.21);
+  const idx = attribute('alpineIdx', 'float');
+  const phase = idx.mul(37.21);
   const strike = positionGeometry.z.add(positionGeometry.x.mul(0.31));
   const rock = vec2(strike, positionGeometry.x);
   const uplift = vnoise2(rock.div(vec2(760, 1060)).add(phase));
@@ -81,7 +100,7 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
   m.positionNode = positionLocal.add(vec3(0, offset, 0));
   const vH: N = varying(positionGeometry.y.add(offset.mul(0.62)), 'vAlpineY');
   /** Which massif this is: 0 near, 1 its mirrored far end, 2.. the ranges standing behind. */
-  const vInst: N = varying(float(instanceIndex), 'vAlpineInst');
+  const vInst: N = varying(idx, 'vAlpineInst');
   const vLocal: N = varying(positionGeometry.xz, 'vAlpineXZ');
   const vNl: N = varying(normalGeometry, 'vAlpineN');
   m.colorNode = Fn(() => {
@@ -227,10 +246,36 @@ function alpineMaterial(map: Texture | null, normalMap: Texture | null, normalSc
   return m;
 }
 
+function shareGeometry(base: BufferGeometry, ids: number[]): BufferGeometry {
+  const g = new BufferGeometry();
+  for (const [k, a] of Object.entries(base.attributes)) g.setAttribute(k, a);
+  if (base.index) g.setIndex(base.index);
+  g.setAttribute('alpineIdx', new InstancedBufferAttribute(new Float32Array(ids), 1));
+  g.boundingBox = base.boundingBox;
+  g.boundingSphere = base.boundingSphere;
+  return g;
+}
+
+function positionsFloat32(g: BufferGeometry): Float32Array {
+  const pos = g.getAttribute('position');
+  if (pos instanceof BufferAttribute && pos.array instanceof Float32Array && pos.itemSize === 3) {
+    return pos.array;
+  }
+  const out = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    out[i * 3] = pos.getX(i);
+    out[i * 3 + 1] = pos.getY(i);
+    out[i * 3 + 2] = pos.getZ(i);
+  }
+  return out;
+}
+
 export class Mountains {
   readonly group = new Group();
   readonly ok: boolean;
-  private mesh: InstancedMesh | null = null;
+  private baseGeo: BufferGeometry | null = null;
+  private nearMesh: InstancedMesh | null = null;
+  private backMesh: InstancedMesh | null = null;
   private base = new Matrix4();
   private far = new Matrix4();
 
@@ -244,12 +289,46 @@ export class Mountains {
     const mat = (Array.isArray(s.material) ? s.material[0] : s.material) as Material;
     const t = mat as unknown as { map?: Texture | null; normalMap?: Texture | null; normalScale?: { x: number } };
     const geo = s.geometry as BufferGeometry;
-    const mesh = new InstancedMesh(geo, alpineMaterial(t.map ?? null, t.normalMap ?? null, (t.normalScale?.x ?? 1) * 0.6), 2 + ALPINE.back.length);
-    mesh.name = 'alpine_range';
-    mesh.frustumCulled = false;
-    this.mesh = mesh;
-    this.group.add(mesh);
+    geo.computeBoundingSphere();
+    geo.computeBoundingBox();
+    this.baseGeo = geo;
+    const alpineMat = alpineMaterial(t.map ?? null, t.normalMap ?? null, (t.normalScale?.x ?? 1) * 0.6);
+    const nearMesh = new InstancedMesh(shareGeometry(geo, [0, 1]), alpineMat, 2);
+    nearMesh.name = 'alpine_range';
+    nearMesh.frustumCulled = true;
+    const backIds = ALPINE.back.map((_, i) => 2 + i);
+    const backMesh = new InstancedMesh(shareGeometry(geo, backIds), alpineMat, ALPINE.back.length);
+    backMesh.name = 'alpine_range_back';
+    backMesh.frustumCulled = true;
+    this.nearMesh = nearMesh;
+    this.backMesh = backMesh;
+    this.group.add(nearMesh, backMesh);
     this.place(0, 0);
+  }
+
+  /** Build a ~15K-tri Meshopt LOD for the 3 distant ALPINE.back massifs (4-7 km away). */
+  async prepareDistanceMeshes() {
+    if (!MeshoptSimplifier.supported || !this.baseGeo || !this.nearMesh || !this.backMesh) return;
+    const g = this.baseGeo;
+    if (!g.index || g.index.count < 3000) return;
+    await MeshoptSimplifier.ready;
+    const src = g.index.array;
+    const count = src.length;
+    const tris = Math.floor(count / 3);
+    const target = 3 * Math.max(12, Math.min(15000, Math.floor(tris * 0.32)));
+    const [far] = MeshoptSimplifier.simplify(
+      new Uint32Array(src), positionsFloat32(g), 3, target, 25, ['Permissive', 'Prune', 'ErrorAbsolute'],
+    );
+    if (!far.length || far.length >= count * 0.85) return;
+    const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
+    indices.set(src, 0);
+    indices.set(far, count);
+    const idxAttr = new BufferAttribute(indices, 1);
+    g.setIndex(idxAttr);
+    this.nearMesh.geometry.setIndex(idxAttr);
+    this.nearMesh.geometry.setDrawRange(0, count);
+    this.backMesh.geometry.setIndex(idxAttr);
+    this.backMesh.geometry.setDrawRange(count, far.length);
   }
 
   /**
@@ -258,7 +337,7 @@ export class Mountains {
    * `dz` / `dy` slide it with the horizon in Endless.
    */
   place(dz: number, dy: number) {
-    if (!this.mesh) return;
+    if (!this.nearMesh || !this.backMesh) return;
     const [ox, oy, oz] = ALPINE.origin;
     const k = ALPINE.fall;
     // y' = y + k * z_local : shear in the Y row
@@ -275,15 +354,20 @@ export class Mountains {
       .multiply(new Matrix4().makeScale(1.15, 1.1 * tall, -1))
       .multiply(farShear)
       .multiply(new Matrix4().makeTranslation(0, 0, -endZ));
-    this.mesh.setMatrixAt(0, this.base);
-    this.mesh.setMatrixAt(1, this.far);
+    this.nearMesh.setMatrixAt(0, this.base);
+    this.nearMesh.setMatrixAt(1, this.far);
+    this.nearMesh.instanceMatrix.needsUpdate = true;
+    this.nearMesh.computeBoundingSphere();
+    if (this.nearMesh.boundingSphere) this.nearMesh.boundingSphere.radius += 600;
     // the massifs behind: the same mesh again, broader, far taller and deeper into the air, each
     // seated on the valley's fall at its own station so its foot stays buried
     ALPINE.back.forEach((b, i) => {
       const m = new Matrix4().makeTranslation(ox - b.west, oy + dy + k * b.along - 30, oz + dz + b.along)
         .multiply(shear).multiply(new Matrix4().makeScale(b.scale[0], b.scale[1], b.scale[2]));
-      this.mesh!.setMatrixAt(2 + i, m);
+      this.backMesh!.setMatrixAt(i, m);
     });
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.backMesh.instanceMatrix.needsUpdate = true;
+    this.backMesh.computeBoundingSphere();
+    if (this.backMesh.boundingSphere) this.backMesh.boundingSphere.radius += 1200;
   }
 }
