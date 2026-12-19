@@ -174,6 +174,13 @@ export class Hud {
   private shownKey = '';
   private shownChips: string[] = [];
   private barEl: HTMLElement | null = null;
+  private lastClockStr = '';
+  private lastFlowPx = -1;
+  private lastLineOpen = false;
+  private lastLineVal = -1;
+  private lastLineMult = '';
+  private lastAirHint = false;
+  private lastBarPct = -1;
   // the rail
   private grinds = 0;
   private railKind = '';
@@ -367,7 +374,7 @@ export class Hud {
 
   private padConnected() {
     if (this.root.classList.contains('in-lab')) return this.input.padInUse;
-    try { return [...(navigator.getGamepads?.() ?? [])].some((p) => p?.connected); } catch { return false; }
+    return this.input.padView.connected;
   }
 
   /** A run begins: the strip shows for at least KEYS_MIN seconds, and until the rider is moving. */
@@ -398,6 +405,7 @@ export class Hud {
   /** A fresh run (start or restart): nothing carried over from the last one. */
   resetRide() {
     this.lineFade = this.splitT = 0;
+    this.lastLineOpen = false;
     this.line.classList.remove('open');
     this.split.classList.remove('show');
     for (const event of this.active) event.el.remove();
@@ -491,15 +499,18 @@ export class Hud {
   // ---------------------------------------------------------------- per frame
 
   update(dt: number, s: { time: number; flow: number; lineOpen: boolean; lineTotal: number; mult: number; score: number; endless: boolean; distance: number }, ride?: RideFrame) {
-    this.clock.textContent = s.endless ? `${Math.round(s.distance)} m` : fmt(s.time);
-    this.flowBar.style.width = `${Math.round(s.flow * 1.2)}px`;
+    const clockStr = s.endless ? `${Math.round(s.distance)} m` : fmt(s.time);
+    if (clockStr !== this.lastClockStr) { this.lastClockStr = clockStr; this.clock.textContent = clockStr; }
+    const flowPx = Math.round(s.flow * 1.2);
+    if (flowPx !== this.lastFlowPx) { this.lastFlowPx = flowPx; this.flowBar.style.width = `${flowPx}px`; }
     if (s.lineOpen) {
-      this.line.classList.add('open');
-      this.lineVal.textContent = String(s.lineTotal);
-      this.lineMult.textContent = `line ×${s.mult.toFixed(1)}`;
+      if (!this.lastLineOpen) { this.lastLineOpen = true; this.line.classList.add('open'); }
+      if (s.lineTotal !== this.lastLineVal) { this.lastLineVal = s.lineTotal; this.lineVal.textContent = String(s.lineTotal); }
+      const multStr = `line ×${s.mult.toFixed(1)}`;
+      if (multStr !== this.lastLineMult) { this.lastLineMult = multStr; this.lineMult.textContent = multStr; }
     } else {
       this.lineFade -= dt;
-      if (this.lineFade <= 0) this.line.classList.remove('open');
+      if (this.lineFade <= 0 && this.lastLineOpen) { this.lastLineOpen = false; this.line.classList.remove('open'); }
     }
     if (this.splitT > 0) { this.splitT -= dt; if (this.splitT <= 0) this.split.classList.remove('show'); }
     for (let i = this.active.length - 1; i >= 0; i--) {
@@ -539,14 +550,14 @@ export class Hud {
     }
     this.renderTrick(view);
     const hint = air && ride.airT > 0.15 && !view && (this.jumps < 2 || this.keysPinned);
-    this.airHint.classList.toggle('show', hint);
+    if (hint !== this.lastAirHint) { this.lastAirHint = hint; this.airHint.classList.toggle('show', hint); }
     const railUp = ride.mode === 'grind' && (this.grinds <= RAIL_HINT_GRINDS || this.keysPinned);
     if (railUp !== this.railUp) { this.railUp = railUp; this.railHint.classList.toggle('show', railUp); this.applyPrompt(); }
   }
 
   private renderTrick(v: TrickView | null) {
     if (!v || (!v.chips.length && !v.badge)) {
-      if (this.shownKey !== '') { this.shownKey = ''; this.pill.classList.remove('show'); }
+      if (this.shownKey !== '') { this.shownKey = ''; this.lastBarPct = -1; this.pill.classList.remove('show'); }
       return;
     }
     const key = `${v.chips.join('|')}#${v.live}#${v.lost ? 1 : 0}#${v.badge ?? ''}#${v.score ?? ''}#${v.mult?.toFixed(1) ?? ''}#${v.stage ?? ''}`;
@@ -575,8 +586,12 @@ export class Hud {
       this.shownKey = key;
       this.shownChips = v.chips.slice();
       this.barEl = this.pill.querySelector('.tk-bar > b');
+      this.lastBarPct = -1;
     }
-    if (this.barEl && v.bar !== undefined) this.barEl.style.width = `${Math.round(Math.min(1, Math.max(0, v.bar)) * 100)}%`;
+    if (this.barEl && v.bar !== undefined) {
+      const pct = Math.round(Math.min(1, Math.max(0, v.bar)) * 100);
+      if (pct !== this.lastBarPct) { this.lastBarPct = pct; this.barEl.style.width = `${pct}%`; }
+    }
   }
 }
 

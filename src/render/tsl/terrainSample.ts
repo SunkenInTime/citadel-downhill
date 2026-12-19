@@ -1,6 +1,6 @@
 // GPU view of the world Heightfield: same Float32 heights, same triangulation, ring-addressed rows.
 import { DataTexture, RedFormat, FloatType, RGBAFormat, UnsignedByteType, NearestFilter, LinearFilter, ClampToEdgeWrapping, RepeatWrapping } from 'three/webgpu';
-import { Fn, uniform, textureLoad, texture, ivec2, float, floor, clamp, select, vec2, vec3, normalize, min, max } from 'three/tsl';
+import { Fn, uniform, frameGroup, textureLoad, texture, ivec2, float, floor, clamp, select, vec2, vec3, normalize, min, max } from 'three/tsl';
 import type { Heightfield } from '../../world/Heightfield';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -11,7 +11,13 @@ export class TerrainGPU {
   readonly ceilTex: DataTexture;
   readonly mapTex: DataTexture;
   readonly u = {
-    x0: uniform(0), z0: uniform(0), cell: uniform(1), nx: uniform(1), nz: uniform(1), rowLo: uniform(0), rowHi: uniform(1),
+    x0: uniform(0).setGroup(frameGroup),
+    z0: uniform(0).setGroup(frameGroup),
+    cell: uniform(1).setGroup(frameGroup),
+    nx: uniform(1).setGroup(frameGroup),
+    nz: uniform(1).setGroup(frameGroup),
+    rowLo: uniform(0).setGroup(frameGroup),
+    rowHi: uniform(1).setGroup(frameGroup),
   };
   private version = -1;
   private fullUploaded = false;

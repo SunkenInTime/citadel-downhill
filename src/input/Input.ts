@@ -27,6 +27,13 @@ export type PadButton = keyof typeof STD;
 export type InputSource = 'keyboard' | 'mouse' | 'touch' | 'gamepad';
 const BUTTONS = Object.keys(STD) as PadButton[];
 const STICK_AXES = [...PAD.steerAxes, ...PAD.weightAxes];
+const PAD_POLL_ACTIONS: readonly Action[] = ['light', 'trick', 'style', 'heavy', 'restart', 'backToGate', 'camera', 'hud', 'pause'];
+const MENU_DIRS = [
+  ['up', 'menu:up'],
+  ['down', 'menu:down'],
+  ['left', 'menu:left'],
+  ['right', 'menu:right'],
+] as const;
 
 /** The pad as it is right now, raw (before deadzones): what the HUD's input visualizer draws. */
 export interface PadView {
@@ -67,6 +74,7 @@ export class Input {
   private actionsByCode = new Map<string, Action[]>();
   private padPrev = new Map<string, boolean>();
   private padAnalog = 0;
+  private activePad: Gamepad | null = null;
   /** Keep an idle controller from changing prompts for a rider using keys. */
   private lastSource?: InputSource;
   get padInUse() { return this.padView.connected && (!this.lastSource || this.lastSource === 'gamepad'); }
@@ -181,13 +189,11 @@ export class Input {
   }
 
   private pad(): Gamepad | null {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    for (const p of pads) if (p && p.connected) return p;
-    return null;
+    return this.activePad;
   }
 
   private padHeld(a: Action): boolean {
-    const p = this.pad();
+    const p = this.activePad;
     if (!p) return false;
     if (a === 'light' && this.flickHeld) return true;
     const ids = (PAD as unknown as Record<string, readonly number[] | number | undefined>)[a];
@@ -197,7 +203,16 @@ export class Input {
 
   /** Poll gamepad edges (call once per rendered frame). */
   pollPad(browsing = false) {
-    const p = this.pad();
+    let p: Gamepad | null = null;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : null;
+    if (pads) {
+      for (let i = 0; i < pads.length; i++) {
+        const cand = pads[i];
+        if (cand && cand.connected) { p = cand; break; }
+      }
+    }
+    this.activePad = p;
+    this.padView.connected = !!p;
     if (!p) { this.padAnalog = 0; return; }
     // One bit per trigger, then one per stick axis. A held pedal cannot
     // reclaim keyboard hints or mask a new steering input.
@@ -217,33 +232,36 @@ export class Input {
       this.weightDownAt = -1e9;
       this.flickHeld = true;
     }
-    for (const a of ['light', 'trick', 'style', 'heavy', 'restart', 'backToGate', 'camera', 'hud', 'pause'] as Action[]) {
-      const now = this.padHeld(a);
+    for (let ai = 0; ai < PAD_POLL_ACTIONS.length; ai++) {
+      const a = PAD_POLL_ACTIONS[ai];
+      const nowHeld = this.padHeld(a);
       const was = this.padPrev.get(a) ?? false;
       if (browsing && (a === 'backToGate' || a === 'hud')) {
-        this.padPrev.set(a, now);
+        this.padPrev.set(a, nowHeld);
         continue;
       }
-      if (now && !was) {
+      if (nowHeld && !was) {
         this.lastSource = 'gamepad';
         this.pressed.add(a); this.anyInput = true; this.onAction?.(a, 'gamepad');
       }
-      if (!now && was) this.released.add(a);
-      this.padPrev.set(a, now);
+      if (!nowHeld && was) this.released.add(a);
+      this.padPrev.set(a, nowHeld);
     }
     // menus: d-pad or the left stick (never a held input in a run: the triggers are the bike)
     const sx = p.axes[PAD.steerAxes[0]] ?? 0, sy = p.axes[PAD.steerAxes[1]] ?? 0;
-    const menu = {
-      up: !!p.buttons[PAD.menuUp]?.pressed || sy < -0.6, down: !!p.buttons[PAD.menuDown]?.pressed || sy > 0.6,
-      left: !!p.buttons[STD.left]?.pressed || sx < -0.6, right: !!p.buttons[STD.right]?.pressed || sx > 0.6,
-    };
-    for (const a of ['up', 'down', 'left', 'right'] as const) {
-      const was = this.padPrev.get('menu:' + a) ?? false;
-      if (menu[a] && !was && (browsing || a === 'up' || a === 'down')) {
+    const menuUp = !!p.buttons[PAD.menuUp]?.pressed || sy < -0.6;
+    const menuDown = !!p.buttons[PAD.menuDown]?.pressed || sy > 0.6;
+    const menuLeft = !!p.buttons[STD.left]?.pressed || sx < -0.6;
+    const menuRight = !!p.buttons[STD.right]?.pressed || sx > 0.6;
+    for (let mi = 0; mi < MENU_DIRS.length; mi++) {
+      const [a, key] = MENU_DIRS[mi];
+      const active = mi === 0 ? menuUp : mi === 1 ? menuDown : mi === 2 ? menuLeft : menuRight;
+      const was = this.padPrev.get(key) ?? false;
+      if (active && !was && (browsing || mi < 2)) {
         this.lastSource = 'gamepad';
         this.onAction?.(a, 'gamepad');
       }
-      this.padPrev.set('menu:' + a, menu[a]);
+      this.padPrev.set(key, active);
     }
   }
 

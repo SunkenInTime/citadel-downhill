@@ -8,7 +8,7 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import {
-  Fn, uniform, vec2, vec4, float, int, ivec2, abs, max, If, globalId, texture, textureStore, normalize, clamp,
+  Fn, uniform, frameGroup, vec2, vec4, float, int, ivec2, abs, max, If, globalId, texture, textureStore, normalize, clamp,
 } from 'three/tsl';
 import { MEADOW } from '../../config/look';
 import { QUALITY } from '../../config/quality';
@@ -52,6 +52,8 @@ interface ClipLevel {
   uRectZ: N;
   kernelX: N;
   kernelZ: N;
+  dispatchX: [number, number, number];
+  dispatchZ: [number, number, number];
   ox: number;
   oz: number;
   initialized: boolean;
@@ -146,6 +148,7 @@ function createMainLevel(extent: number): ClipLevel & { texA: StorageTexture; te
     extent, texel, textures: [texA, texB, texC], texA, texB, texC, uRectX, uRectZ,
     kernelX: makeMainKernel(texA, texB, texC, texel, uRectX),
     kernelZ: makeMainKernel(texA, texB, texC, texel, uRectZ),
+    dispatchX: [1, 1, 1], dispatchZ: [1, 1, 1],
     ox: 0, oz: 0, initialized: false,
   };
 }
@@ -159,6 +162,7 @@ function createSingleLevel(extent: number, makeKernel: (t: StorageTexture, texel
     extent, texel, textures: [tex], tex, uRectX, uRectZ,
     kernelX: makeKernel(tex, texel, uRectX),
     kernelZ: makeKernel(tex, texel, uRectZ),
+    dispatchX: [1, 1, 1], dispatchZ: [1, 1, 1],
     ox: 0, oz: 0, initialized: false,
   };
 }
@@ -168,7 +172,8 @@ export class MeadowCache {
   private readonly l1: ClipLevel & { texA: StorageTexture; texB: StorageTexture; texC: StorageTexture };
   private readonly lt: ClipLevel & { tex: StorageTexture };
   private readonly lh: ClipLevel & { tex: StorageTexture };
-  private readonly uCenter0 = uniform(new Vector2(0, 0));
+  private readonly uCenter0 = uniform(new Vector2(0, 0)).setGroup(frameGroup);
+  private readonly pendingJobs: N[] = [];
 
   constructor() {
     this.l0 = createMainLevel(L0_EXTENT);
@@ -177,16 +182,24 @@ export class MeadowCache {
     this.lh = createSingleLevel(LH_EXTENT, makeHollowKernel);
   }
 
-  /** Incrementally bake only newly entered world-space texel strips for all clipmap levels. */
-  update(renderer: WebGPURenderer, cam: Vector3) {
-    this.updateLevel(renderer, this.l0, cam);
-    this.updateLevel(renderer, this.l1, cam);
-    this.updateLevel(renderer, this.lt, cam);
-    this.updateLevel(renderer, this.lh, cam);
+  /** Collect all dirty clipmap compute kernels so the caller can submit them in one batched `renderer.compute(jobs)` call. */
+  collectDispatches(cam: Vector3): N[] {
+    this.pendingJobs.length = 0;
+    this.collectLevel(this.l0, cam);
+    this.collectLevel(this.l1, cam);
+    this.collectLevel(this.lt, cam);
+    this.collectLevel(this.lh, cam);
     (this.uCenter0.value as Vector2).set(this.l0.ox * this.l0.texel, this.l0.oz * this.l0.texel);
+    return this.pendingJobs;
   }
 
-  private updateLevel(renderer: WebGPURenderer, lv: ClipLevel, cam: Vector3) {
+  /** Incrementally bake only newly entered world-space texel strips for all clipmap levels in one batched submission. */
+  update(renderer: WebGPURenderer, cam: Vector3) {
+    const jobs = this.collectDispatches(cam);
+    if (jobs.length) renderer.compute(jobs);
+  }
+
+  private collectLevel(lv: ClipLevel, cam: Vector3) {
     const nx = Math.round(cam.x / lv.texel);
     const nz = Math.round(cam.z / lv.texel);
     if (!lv.initialized || Math.abs(nx - lv.ox) >= SIZE || Math.abs(nz - lv.oz) >= SIZE) {
@@ -194,7 +207,9 @@ export class MeadowCache {
       lv.oz = nz;
       lv.initialized = true;
       (lv.uRectZ.value as Vector4).set(nx - HALF, nz - HALF, SIZE, SIZE);
-      renderer.compute(lv.kernelZ, [SIZE / 8, SIZE / 8, 1]);
+      lv.dispatchZ[0] = SIZE / 8; lv.dispatchZ[1] = SIZE / 8; lv.dispatchZ[2] = 1;
+      lv.kernelZ.dispatchSize = lv.dispatchZ;
+      this.pendingJobs.push(lv.kernelZ);
       return;
     }
     const dx = nx - lv.ox;
@@ -212,7 +227,9 @@ export class MeadowCache {
     if (stepX !== 0) {
       const sx = stepX > 0 ? lv.ox + HALF : tx - HALF;
       (lv.uRectX.value as Vector4).set(sx, tz - HALF, w, SIZE);
-      renderer.compute(lv.kernelX, [w >> 3, SIZE >> 3, 1]);
+      lv.dispatchX[0] = w >> 3; lv.dispatchX[1] = SIZE >> 3; lv.dispatchX[2] = 1;
+      lv.kernelX.dispatchSize = lv.dispatchX;
+      this.pendingJobs.push(lv.kernelX);
     }
     if (stepZ !== 0) {
       const h = Math.abs(stepZ);
@@ -222,7 +239,9 @@ export class MeadowCache {
       const zw = SIZE - w;
       if (zw > 0) {
         (lv.uRectZ.value as Vector4).set(zx, sz, zw, h);
-        renderer.compute(lv.kernelZ, [Math.ceil(zw / 8), h >> 3, 1]);
+        lv.dispatchZ[0] = Math.ceil(zw / 8); lv.dispatchZ[1] = h >> 3; lv.dispatchZ[2] = 1;
+        lv.kernelZ.dispatchSize = lv.dispatchZ;
+        this.pendingJobs.push(lv.kernelZ);
       }
     }
     lv.ox = tx;

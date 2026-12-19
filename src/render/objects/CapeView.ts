@@ -22,7 +22,7 @@ import {
   DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, NoColorSpace,
 } from 'three/webgpu';
 import {
-  Fn, attribute, positionWorld, cameraPosition, normalize, dot, saturate, pow, mix, float, select, uniform,
+  Fn, attribute, positionWorld, cameraPosition, normalize, dot, saturate, pow, mix, float, select, uniform, frameGroup,
   smoothstep, max, min, varying, vec2, vec3, texture, fwidth, dFdx, dFdy, cross, inverseSqrt, abs, fract,
 } from 'three/tsl';
 import { CAPE, REGALIA, SUN_COLOR } from '../../config/look';
@@ -253,8 +253,8 @@ export class CapeView {
   private tmp: Float32Array;
   /** The live drive (the renderer refreshes its anchors every frame, whether or not the sim ticks). */
   private drive: CapeDrive | null = null;
-  readonly lane = uniform(0);
-  readonly hemBoost = uniform(0);
+  readonly lane = uniform(0).setGroup(frameGroup);
+  readonly hemBoost = uniform(0).setGroup(frameGroup);
 
   constructor(dyn: SunMap) {
     const { cols, rows } = this.sim;

@@ -12,7 +12,7 @@
 import { MeshBasicNodeMaterial, DoubleSide, type Texture } from 'three/webgpu';
 import {
   Fn, normalWorld, positionWorld, positionLocal, positionGeometry, normalLocal, tangentLocal, cameraPosition, normalize, mix, dot, abs, pow,
-  float, vec3, faceDirection, smoothstep, attribute, uniform, texture, uv, dFdx, dFdy, cross, inverseSqrt, max, min, sqrt, saturate, sin,
+  float, vec3, faceDirection, smoothstep, attribute, uniform, frameGroup, texture, uv, dFdx, dFdy, cross, inverseSqrt, max, min, sqrt, saturate, sin,
   clamp, tangentWorld, exp, modelWorldMatrix, vec4, length, asin, cos, select,
 } from 'three/tsl';
 import { RIDER, SUN_COLOR, SUN_DIR } from '../../config/look';
@@ -27,13 +27,13 @@ type N = any;
 
 export const riderUniforms = {
   /** 1 = wheel spokes visible, fades to a 20% disc above 12 m/s. */
-  spokeAlpha: uniform(1),
+  spokeAlpha: uniform(1).setGroup(frameGroup),
   /** Rider speed (m/s): hair-tip flutter. */
-  speed: uniform(0),
+  speed: uniform(0).setGroup(frameGroup),
   /** World metres one pixel covers per metre of distance (2 tan(fov/2) / viewport height). */
-  pxAngle: uniform(0.001),
+  pxAngle: uniform(0.001).setGroup(frameGroup),
   /** 0 in open sun .. 1 in a wall's shadow lane (smoothed; the same value the cape dims by). */
-  lane: uniform(0),
+  lane: uniform(0).setGroup(frameGroup),
 };
 
 export interface RiderTex {

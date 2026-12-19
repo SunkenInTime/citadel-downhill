@@ -83,6 +83,8 @@ export class Particles {
   private axis = new Vector3();
   private maxW: number;
   private maxP: number;
+  private wasEmpty = true;
+  private wispDummyReady = false;
 
   constructor(max = 900) {
     this.maxW = max;
@@ -95,7 +97,9 @@ export class Particles {
     this.mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(this.maxW * 3).fill(1), 3);
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.mesh.count = 0;
+    this.mesh.visible = false;
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.name = 'particles';
 
     const pg = new IcosahedronGeometry(1, 2);
@@ -117,7 +121,9 @@ export class Particles {
     this.puffs.instanceColor = new InstancedBufferAttribute(new Float32Array(this.maxP * 3).fill(1), 3);
     this.puffs.instanceMatrix.setUsage(DynamicDrawUsage);
     this.puffs.count = 0;
+    this.puffs.visible = false;
     this.puffs.frustumCulled = false;
+    this.puffs.matrixAutoUpdate = false;
     this.puffs.name = 'particle-puffs';
     this.puffs.renderOrder = 2;
     this.mesh.add(this.puffs);
@@ -192,9 +198,16 @@ export class Particles {
   }
 
   update(dt: number) {
+    if (this.wisps.length === 0 && this.plumes.length === 0) {
+      if (this.wasEmpty) return;
+      this.mesh.visible = false;
+      this.puffs.visible = false;
+      this.wasEmpty = true;
+      return;
+    }
     const d = this.dummy;
     // ---- wisps
-    let i = 0;
+    let wi = 0;
     for (let n = this.wisps.length - 1; n >= 0; n--) {
       const p = this.wisps[n];
       p.life += dt;
@@ -204,6 +217,25 @@ export class Particles {
       if (p.flutter > 0) { const f = Math.sin(p.life * 9 + p.phase) * p.flutter * dt; p.vx += f; p.vz += f * 0.6; }
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
     }
+    // ---- puffs
+    let pi = 0;
+    for (let n = this.plumes.length - 1; n >= 0; n--) {
+      const p = this.plumes[n];
+      p.life += dt;
+      if (p.life >= p.max) { this.plumes.splice(n, 1); continue; }
+      const dr = Math.exp(-p.drag * dt);
+      p.vx *= dr; p.vz *= dr; p.vy = p.vy * dr + p.grav * dt; // dust hangs and lifts a little
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    }
+    if (this.wisps.length === 0 && this.plumes.length === 0) {
+      this.mesh.visible = false;
+      this.puffs.visible = false;
+      this.wasEmpty = true;
+      return;
+    }
+    this.wasEmpty = false;
+    this.mesh.visible = true;
+
     for (const p of this.wisps) {
       const t = p.life / p.max;
       const sp = Math.hypot(p.vx, p.vy, p.vz);
@@ -221,59 +253,73 @@ export class Particles {
       const wid = p.wid * (0.3 + 0.7 * fade);
       d.scale.set(wid, len, wid);
       d.updateMatrix();
-      this.mesh.setMatrixAt(i, d.matrix);
+      this.mesh.setMatrixAt(wi, d.matrix);
       this.c.setHex(p.color);
       // a hot spark cools toward its painted colour as it dies
       if (p.glow !== 1) this.c.multiplyScalar(1 + (p.glow - 1) * (1 - t * t));
-      this.mesh.setColorAt(i, this.c);
-      i++;
+      this.mesh.setColorAt(wi, this.c);
+      wi++;
     }
-    this.finish(this.mesh, i);
+    if (wi > 0) {
+      this.wispDummyReady = false;
+      this.finish(this.mesh, wi);
+    } else if (!this.wispDummyReady) {
+      this.wispDummyReady = true;
+      this.finishDummy(this.mesh);
+    } else {
+      this.mesh.count = 1;
+    }
 
-    // ---- puffs
-    i = 0;
-    for (let n = this.plumes.length - 1; n >= 0; n--) {
-      const p = this.plumes[n];
-      p.life += dt;
-      if (p.life >= p.max) { this.plumes.splice(n, 1); continue; }
-      const dr = Math.exp(-p.drag * dt);
-      p.vx *= dr; p.vz *= dr; p.vy = p.vy * dr + p.grav * dt; // dust hangs and lifts a little
-      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    this.puffs.visible = this.plumes.length > 0;
+    if (this.plumes.length > 0) {
+      d.quaternion.identity();
+      for (const p of this.plumes) {
+        const t = p.life / p.max;
+        const s = p.size * (1 + p.life * p.grow);
+        d.position.set(p.x, p.y, p.z);
+        d.scale.set(s, s * 0.82, s);
+        d.updateMatrix();
+        this.puffs.setMatrixAt(pi, d.matrix);
+        this.puffs.setColorAt(pi, this.c.setHex(p.color));
+        // in quickly (never a pop), out slowly
+        this.fade.setX(pi, p.alpha * Math.min(1, t * 9) * Math.pow(1 - t, 1.4));
+        pi++;
+      }
+      this.fade.clearUpdateRanges();
+      this.fade.addUpdateRange(0, pi);
+      this.fade.needsUpdate = true;
+      this.finish(this.puffs, pi);
     }
-    d.quaternion.identity();
-    for (const p of this.plumes) {
-      const t = p.life / p.max;
-      const s = p.size * (1 + p.life * p.grow);
-      d.position.set(p.x, p.y, p.z);
-      d.scale.set(s, s * 0.82, s);
-      d.updateMatrix();
-      this.puffs.setMatrixAt(i, d.matrix);
-      this.puffs.setColorAt(i, this.c.setHex(p.color));
-      // in quickly (never a pop), out slowly
-      this.fade.setX(i, p.alpha * Math.min(1, t * 9) * Math.pow(1 - t, 1.4));
-      i++;
-    }
-    if (i === 0) this.fade.setX(0, 0);
-    this.fade.needsUpdate = true;
-    this.finish(this.puffs, i);
-    // the wisp mesh carries the puffs: it stays in the scene while either has anything to draw
-    this.mesh.visible = this.wisps.length + this.plumes.length > 0;
   }
 
-  /** Upload a mesh's live instances. An empty one keeps a single collapsed instance so its draw stays valid. */
+  /** Upload a mesh's live instances using exact update ranges so only active particles copy to the GPU. */
   private finish(m: InstancedMesh, count: number) {
-    if (count === 0) {
-      this.dummy.position.set(0, -1e4, 0);
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      m.setMatrixAt(0, this.dummy.matrix);
-      this.dummy.scale.set(1, 1, 1);
-      count = 1;
-    }
     m.count = count;
+    m.instanceMatrix.clearUpdateRanges();
+    m.instanceMatrix.addUpdateRange(0, count * 16);
     m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    if (m.instanceColor) {
+      m.instanceColor.clearUpdateRanges();
+      m.instanceColor.addUpdateRange(0, count * 3);
+      m.instanceColor.needsUpdate = true;
+    }
   }
 
-  clear() { this.wisps.length = 0; this.plumes.length = 0; }
+  /** Keep a single collapsed instance on the parent wisp mesh while child puffs are still visible. */
+  private finishDummy(m: InstancedMesh) {
+    this.dummy.position.set(0, -1e4, 0);
+    this.dummy.scale.set(0, 0, 0);
+    this.dummy.updateMatrix();
+    m.setMatrixAt(0, this.dummy.matrix);
+    this.dummy.scale.set(1, 1, 1);
+    this.finish(m, 1);
+  }
+
+  clear() {
+    this.wisps.length = 0;
+    this.plumes.length = 0;
+    this.mesh.visible = false;
+    this.puffs.visible = false;
+    this.wasEmpty = true;
+  }
 }

@@ -8,7 +8,7 @@ import {
   type WebGPURenderer, type Scene,
 } from 'three/webgpu';
 import {
-  uniform, textureLoad, ivec2, vec4, vec3, vec2, float, floor, clamp, mix, step, dot, positionWorld, select, smoothstep, max, min, sqrt,
+  uniform, frameGroup, textureLoad, ivec2, vec4, vec3, vec2, float, floor, clamp, mix, step, dot, positionWorld, select, smoothstep, max, min, sqrt,
   saturate, screenCoordinate, cos, sin,
 } from 'three/tsl';
 import { SUN_DIR, SHADOW } from '../../config/look';
@@ -39,16 +39,16 @@ export class SunMap {
   readonly cam: OrthographicCamera;
   readonly rt: RenderTarget;
   readonly size: number;
-  readonly matrix = uniform(new Matrix4());
-  readonly camPos = uniform(new Vector3());
-  readonly center = uniform(new Vector3());
+  readonly matrix = uniform(new Matrix4()).setGroup(frameGroup);
+  readonly camPos = uniform(new Vector3()).setGroup(frameGroup);
+  readonly center = uniform(new Vector3()).setGroup(frameGroup);
   readonly halfWidth: number;
   /** Receiver bias: offset along the normal and toward the sun (metres). Uniforms: set any time. */
-  readonly normalBias = uniform(SHADOW.normalBias);
-  readonly depthBias = uniform(SHADOW.depthBias);
+  readonly normalBias = uniform(SHADOW.normalBias).setGroup(frameGroup);
+  readonly depthBias = uniform(SHADOW.depthBias).setGroup(frameGroup);
   /** Penumbra radius on the light plane (metres), and the same radius in map UV per axis. */
-  readonly penumbra = uniform(SHADOW.penumbra);
-  private readonly radiusUV = uniform(new Vector2(0, 0));
+  readonly penumbra = uniform(SHADOW.penumbra).setGroup(frameGroup);
+  private readonly radiusUV = uniform(new Vector2(0, 0)).setGroup(frameGroup);
   /** Where the map fades to "lit" toward its border, as |uv - 0.5| (0.5 is the edge). */
   private readonly edge: readonly [number, number];
   private readonly tmpInv = new Matrix4();
@@ -143,11 +143,14 @@ export class SunMap {
     const bg = scene.backgroundNode;
     const prevOverride = scene.overrideMaterial;
     const prevTarget = renderer.getRenderTarget();
+    const prevSort = renderer.sortObjects;
     scene.backgroundNode = null;
     scene.overrideMaterial = mat;
+    renderer.sortObjects = false;
     renderer.setRenderTarget(this.rt);
     renderer.setClearColor(0x000000, 0);
     renderer.render(scene, this.cam);
+    renderer.sortObjects = prevSort;
     renderer.setRenderTarget(prevTarget);
     scene.overrideMaterial = prevOverride;
     scene.backgroundNode = bg;

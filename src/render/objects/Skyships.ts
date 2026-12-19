@@ -1,5 +1,5 @@
 import { DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, type Vector3 } from 'three/webgpu';
-import { attribute, cameraPosition, dot, float, length, max, mix, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, uniform, uv, varying, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, dot, float, frameGroup, length, max, mix, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, uniform, uv, varying, vec3 } from 'three/tsl';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { REGALIA } from '../../config/look';
 import { QUALITY } from '../../config/quality';
@@ -33,8 +33,10 @@ const pigments = [
 export class Skyships {
   readonly mesh: InstancedMesh | undefined;
   private pose = new Object3D();
-  private clock = uniform(0);
+  private clock = uniform(0).setGroup(frameGroup);
   private readonly dye = new InstancedBufferAttribute(new Float32Array(ports.length * 3), 3).setUsage(DynamicDrawUsage);
+  private readonly lastDyeIdx = new Int8Array(ports.length).fill(-1);
+  private lastDyeSeed = NaN;
 
   constructor(model?: GLTF) {
     const hull = model?.scene.children.find((o): o is Mesh => o instanceof Mesh);
@@ -66,6 +68,7 @@ export class Skyships {
     this.mesh = new InstancedMesh(hull.geometry, m, ports.length);
     this.mesh.name = 'Vesper';
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   }
 
@@ -75,7 +78,12 @@ export class Skyships {
     this.clock.value = time;
     const pose = this.pose;
     const seed = course.spine?.recipe.seed ?? course.seed;
+    if (seed !== this.lastDyeSeed) {
+      this.lastDyeIdx.fill(-1);
+      this.lastDyeSeed = seed;
+    }
     let count = 0;
+    let dyeDirty = false;
     const flight = (x: number, y: number, z: number, radius: number, scale: number, phase: number) => {
       if (Math.abs(z - eye.z) > 1330) return;
       // Identity follows the home port, never the visible instance index.
@@ -89,8 +97,13 @@ export class Skyships {
       pose.rotation.set(-0.054 * u, Math.atan2(-0.42 * u, v), 0.023 * Math.cos(time * 0.2 + phase * 4), 'YXZ');
       const long = 0.91 + hull * 0.2;
       pose.scale.set(scale * long, scale * (1.1 - 0.19 * hull), scale);
-      const dye = pigments[Math.floor(hash2(key, 87, seed) * pigments.length)];
-      this.dye.setXYZ(count, dye[0], dye[1], dye[2]);
+      const dyeIdx = Math.floor(hash2(key, 87, seed) * pigments.length);
+      if (this.lastDyeIdx[count] !== dyeIdx) {
+        const dye = pigments[dyeIdx];
+        this.dye.setXYZ(count, dye[0], dye[1], dye[2]);
+        this.lastDyeIdx[count] = dyeIdx;
+        dyeDirty = true;
+      }
       pose.updateMatrix();
       mesh.setMatrixAt(count++, pose.matrix);
     };
@@ -106,8 +119,17 @@ export class Skyships {
     } else {
       for (const p of ports) flight(...p);
     }
-    this.dye.needsUpdate = true;
     mesh.count = count;
-    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = count > 0;
+    if (count > 0) {
+      if (dyeDirty) {
+        this.dye.clearUpdateRanges();
+        this.dye.addUpdateRange(0, count * 3);
+        this.dye.needsUpdate = true;
+      }
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, count * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }

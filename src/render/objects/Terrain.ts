@@ -2,7 +2,7 @@
 // The near grid matches the sim's triangulation exactly. Carries the sward between tufts and beyond the last skyline blades.
 import { BufferGeometry, Float32BufferAttribute, Uint32BufferAttribute, Mesh, MeshBasicNodeMaterial, Group, Vector3, Vector4 } from 'three/webgpu';
 import {
-  Fn, uniform, positionLocal, positionWorld, cameraPosition, vec2, vec3, vec4, float, normalize, varying, mix, max, abs, smoothstep, Discard, If,
+  Fn, uniform, frameGroup, positionLocal, positionWorld, cameraPosition, vec2, vec3, vec4, float, normalize, varying, mix, max, abs, smoothstep, Discard, If,
   mrt, saturate, dot, select, length, floor, step, exp, sin,
 } from 'three/tsl';
 import { MEADOW, CITADEL, SUN_DIR, EMBANK, AERIAL } from '../../config/look';
@@ -63,8 +63,8 @@ export interface GroundShading {
  */
 /** GPU mirror of Course.wallX(z) = WALL_X - at0 + a1*sin(z*k1+ph1) + a2*sin(z*k2+ph2) (0 on Descent). */
 export const wallCurveUniforms = {
-  u0: uniform(new Vector4(0, 0, 0, 0)), // (a1, k1, ph1, a2)
-  u1: uniform(new Vector4(0, 0, 0, 0)), // (k2, ph2, at0, 0)
+  u0: uniform(new Vector4(0, 0, 0, 0)).setGroup(frameGroup), // (a1, k1, ph1, a2)
+  u1: uniform(new Vector4(0, 0, 0, 0)).setGroup(frameGroup), // (k2, ph2, at0, 0)
 };
 
 export const wallXNode = (z: N): N => {

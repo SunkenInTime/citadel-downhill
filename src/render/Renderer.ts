@@ -3,7 +3,7 @@
 import {
   WebGPURenderer, Scene, Vector3, Vector2, Matrix4, NoToneMapping, SRGBColorSpace, PerspectiveCamera, type Object3D,
 } from 'three/webgpu';
-import { positionLocal, uniform, vec3 } from 'three/tsl';
+import { positionLocal, renderGroup, uniform, vec3 } from 'three/tsl';
 import { POST, SHADOW, CITADEL_PLACEMENT, SUN_DIR } from '../config/look';
 import { QUALITY } from '../config/quality';
 import { CAPE_SIM } from '../config/tuning';
@@ -65,7 +65,7 @@ export class GameView {
   private wideBuild = -1;
   /** How many times the wide map has been drawn (telemetry: it should tick once per `wideStep` of travel). */
   wideRenders = 0;
-  private casterCam = uniform(new Vector3());
+  private casterCam = uniform(new Vector3()).setGroup(renderGroup);
   private casterMat;
   terrainGPU!: TerrainGPU;
   trail!: TrailMap;
@@ -90,6 +90,9 @@ export class GameView {
   private citadelBakeZ = 0;
   private prevWheel = new Vector3();
   private capeAcc = 0;
+  private capeCollar = new Vector3();
+  private capeUploaded = false;
+  private capeShifted = false;
   private tmpWideCenter = new Vector3();
   private tmpTa = new Vector3();
   private tmpTb = new Vector3();
@@ -108,6 +111,8 @@ export class GameView {
   frameMs = 0;
 
   constructor(canvas: HTMLCanvasElement, riderOnly = false) {
+    this.scene.matrixAutoUpdate = false;
+    this.scene.matrixWorldAutoUpdate = false;
     this.renderer = new WebGPURenderer({ canvas, antialias: riderOnly, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = NoToneMapping;
     this.renderer.outputColorSpace = SRGBColorSpace;
@@ -171,9 +176,13 @@ export class GameView {
     this.pines = new PineForest(pines, this.terrainGPU);
     this.skyships = new Skyships(models.skyship);
     if (this.skyships.mesh) this.scene.add(this.skyships.mesh);
+    for (const g of [this.terrain.group, this.meadow.group, this.fortress.group, this.mountains.group, this.pines.group]) {
+      g.matrixAutoUpdate = false;
+    }
     const add = (o: Object3D) => this.scene.add(o);
     [this.terrain.group, this.meadow.group, this.fortress.group, this.citadel.group, this.mountains.group, this.pines.group, this.rider.root, this.cape.mesh,
       this.birds.mesh, this.windfx.rings, this.windfx.lines, this.particles.mesh, this.ghost.group].forEach(add);
+    this.scene.updateMatrixWorld(true);
     this.fortress.sync(course);
     this.setupBirds();
     this.pipeline = new Pipeline(this.renderer, this.scene, this.director.cam, {
@@ -226,11 +235,16 @@ export class GameView {
     this.meadow = new Meadow(sh, hasFirstInstance);
     this.shells = new GrassShells(sh);
     this.meadow.group.add(this.shells.group);
+    this.terrain.group.matrixAutoUpdate = false;
+    this.meadow.group.matrixAutoUpdate = false;
     this.scene.add(this.terrain.group, this.meadow.group);
     this.pines.setTerrain(this.pineAssets, this.terrainGPU);
     this.mountains.place(0, 0);
     // Endless drifts the Citadel along the horizon; every course starts with it back on its base
     this.citadel.group.position.copy(this.citadel.basePos);
+    this.citadel.group.updateMatrixWorld(true);
+    this.terrain.group.updateMatrixWorld(true);
+    this.meadow.group.updateMatrixWorld(true);
     this.fortress.sync(course);
     this.wideAt.x = Infinity;
     this.setupBirds();
@@ -412,7 +426,27 @@ export class GameView {
     this.cape.lane.value += ((info.shadowed ? 1 : 0) - this.cape.lane.value) * Math.min(1, dt * 8);
     riderUniforms.lane.value = this.cape.lane.value;
     this.cape.hemBoost.value = info.tier / 4;
-    this.cape.upload(time, snap.speed);
+    if (steps > 0 || reset || !this.capeUploaded) {
+      if (this.capeShifted) {
+        this.cape.mesh.position.set(0, 0, 0);
+        this.cape.mesh.updateMatrixWorld(true);
+        this.capeShifted = false;
+      }
+      this.cape.upload(time, snap.speed);
+      this.capeCollar.set(d.ac[0], d.ac[1], d.ac[2]);
+      this.capeUploaded = true;
+    } else {
+      // Sub-frame with no cloth tick: translate mesh by collar delta to keep shoulders 100% locked
+      // while skipping 80 KB of Catmull-Rom interpolation, normals, relief blur, curvature and GPU upload.
+      const dx = d.ac[0] - this.capeCollar.x;
+      const dy = d.ac[1] - this.capeCollar.y;
+      const dz = d.ac[2] - this.capeCollar.z;
+      if (dx * dx + dy * dy + dz * dz < 400) {
+        this.cape.mesh.position.set(dx, dy, dz);
+        this.cape.mesh.updateMatrixWorld(true);
+        this.capeShifted = true;
+      }
+    }
   }
 
   render(p: {
@@ -477,18 +511,20 @@ export class GameView {
     this.meadow.update(cam.position, camFwd.x, camFwd.z, riderPos, snap.speed, push, snap.vx, snap.vz, cam.fov, this.renderH, camFwd, cam.aspect, cam);
     // Use bare heightfield (not course.heightAt which includes overhead decks) to match the rendered shell surface
     this.shells.update(cam.position, (x, z) => this.course.hf.heightAt(x, z));
-    // update toroidal meadow field cache (incremental strips only) before meadow & shell passes read it
-    this.meadowCache.update(this.renderer, cam.position);
+    // update toroidal meadow field cache (incremental strips batched into one compute submission) before meadow & shell passes read it
+    const cacheJobs = this.meadowCache.collectDispatches(cam.position);
+    if (cacheJobs.length) this.renderer.compute(cacheJobs);
     // per-tuft meadow passes + shell lattice vertex compute: after sun & trail maps, before scene pass
     this.meadow.compute(this.renderer, this.shells.computeNode);
     // effects
     this.skyships.update(this.course, cam.position, p.flightTime);
-    this.birds.update(time, p.frozen ? 0 : dt, riderPos, snap.speed);
+    this.birds.update(time, p.frozen ? 0 : dt, riderPos, snap.speed, cam.position);
     this.tmpRiderMid.set(snap.x, snap.y + 0.9, snap.z);
     this.tmpRiderVel.set(snap.vx, snap.vy, snap.vz);
     this.windfx.update(this.course.rings, cam.position, time, this.tmpRiderMid, this.tmpRiderVel, p.tier, p.glide);
     this.particles.update(p.frozen ? 0 : dt);
     this.ghost.update(time, (x, z) => this.course.heightAt(x, z));
+    if (this.ghost.group.visible) this.ghost.group.updateMatrixWorld(true);
     // ground blur: reproject against a virtual previous camera displaced by velocity * shutter
     const shutter = 1 / 22;
     const prevCam = this.tmpPrevCam.copy(cam);

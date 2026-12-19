@@ -129,6 +129,8 @@ interface ShellTile {
   lcx: number;
   lcz: number;
   halfW: number;
+  bsWx: number;
+  bsWz: number;
 }
 
 export class GrassShells {
@@ -138,6 +140,10 @@ export class GrassShells {
   private mats: MeshBasicNodeMaterial[] = [];
   private off0 = uniform(new Vector3());
   private off1 = uniform(new Vector3());
+  private lastO0x = NaN;
+  private lastO0z = NaN;
+  private lastO1x = NaN;
+  private lastO1z = NaN;
 
   constructor(sh: GroundShading) {
     this.group.name = 'meadow-shells';
@@ -186,7 +192,7 @@ export class GrassShells {
       // after opaque blades, fortress, terrain and moss so hardware Early-Z rejects occluded shells
       mesh.renderOrder = 2;
       this.group.add(mesh);
-      this.tiles.push({ mesh, geo, lod: t.lod, lcx: t.lcx, lcz: t.lcz, halfW: t.halfW });
+      this.tiles.push({ mesh, geo, lod: t.lod, lcx: t.lcx, lcz: t.lcz, halfW: t.halfW, bsWx: NaN, bsWz: NaN });
     }
   }
 
@@ -625,21 +631,34 @@ export class GrassShells {
   }
 
   update(cam: Vector3, heightAt?: (x: number, z: number) => number) {
-    const o0 = this.off0.value as Vector3;
-    const o1 = this.off1.value as Vector3;
-    o0.set(Math.round(cam.x / (2 * S0)) * 2 * S0, 0, Math.round(cam.z / (2 * S0)) * 2 * S0);
-    o1.set(Math.round(cam.x / (2 * S1)) * 2 * S1, 0, Math.round(cam.z / (2 * S1)) * 2 * S1);
+    const o0x = Math.round(cam.x / (2 * S0)) * 2 * S0;
+    const o0z = Math.round(cam.z / (2 * S0)) * 2 * S0;
+    const o1x = Math.round(cam.x / (2 * S1)) * 2 * S1;
+    const o1z = Math.round(cam.z / (2 * S1)) * 2 * S1;
+    const moved0 = o0x !== this.lastO0x || o0z !== this.lastO0z;
+    const moved1 = o1x !== this.lastO1x || o1z !== this.lastO1z;
+    if (moved0) {
+      this.lastO0x = o0x; this.lastO0z = o0z;
+      (this.off0.value as Vector3).set(o0x, 0, o0z);
+    }
+    if (moved1) {
+      this.lastO1x = o1x; this.lastO1z = o1z;
+      (this.off1.value as Vector3).set(o1x, 0, o1z);
+    }
     const maxR = MEADOW.shellFade[1] + 6;
     for (const t of this.tiles) {
-      const off = t.lod === 0 ? o0 : o1;
-      const wx = off.x + t.lcx;
-      const wz = off.z + t.lcz;
+      const ox = t.lod === 0 ? o0x : o1x;
+      const oz = t.lod === 0 ? o0z : o1z;
+      const wx = ox + t.lcx;
+      const wz = oz + t.lcz;
       const hw = t.halfW;
       const dMin = Math.hypot(wx - cam.x, wz - cam.z) - hw * Math.SQRT2;
       t.mesh.visible = dMin <= maxR;
       if (!t.mesh.visible) continue;
-      const bs = t.geo.boundingSphere!;
       if (heightAt) {
+        if (wx === t.bsWx && wz === t.bsWz) continue;
+        t.bsWx = wx;
+        t.bsWz = wz;
         // 3x3 heightfield sample grid prevents false frustum culling on ridges/valleys inside a tile
         let yMin = Infinity, yMax = -Infinity;
         for (let sj = -1; sj <= 1; sj++) {
@@ -651,9 +670,11 @@ export class GrassShells {
         }
         const cy = (yMin + yMax) * 0.5;
         const hy = (yMax - yMin) * 0.5 + 18;
+        const bs = t.geo.boundingSphere!;
         bs.center.set(wx, cy, wz);
         bs.radius = Math.hypot(hw + 2, hy, hw + 2);
       } else {
+        const bs = t.geo.boundingSphere!;
         bs.center.set(wx, cam.y, wz);
         bs.radius = Math.hypot(hw + 2, 300, hw + 2);
       }

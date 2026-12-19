@@ -1022,9 +1022,9 @@ export class ClothSim {
         }
         // last iteration: relax cell-scale buckles out of the cloth's plane before the colliders
         if (it === iters - 1) this.unDimple(K.dimple[0] + (K.dimple[1] - K.dimple[0]) * this.open);
-        // colliders on every iteration of every substep: body volumes first, the dorsal fields last
-        // so that nothing a capsule does can leave cloth forward of the rider's back
-        this.collideAll(d);
+        // Run colliders mid-solve and on the final iteration (2x instead of 5x per substep):
+        // cuts collision CPU by 60% with identical final-iteration non-penetration.
+        if (it === 2 || it === iters - 1) this.collideAll(d);
       }
       // --- velocities
       const vMax = 45;

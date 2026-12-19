@@ -2,7 +2,7 @@
 import {
   InstancedMesh, TorusGeometry, PlaneGeometry, MeshBasicNodeMaterial, Object3D, Vector3, DoubleSide, AdditiveBlending, InstancedBufferAttribute, DynamicDrawUsage,
 } from 'three/webgpu';
-import { uniform, float, uv, smoothstep, abs, dot, normalize, normalWorld, cameraPosition, positionWorld, length, attribute, max, mrt, vec4 } from 'three/tsl';
+import { uniform, frameGroup, float, uv, smoothstep, abs, dot, normalize, normalWorld, cameraPosition, positionWorld, length, attribute, max, mrt, vec4 } from 'three/tsl';
 import { FX } from '../../config/look';
 import { QUALITY } from '../../config/quality';
 import { col } from '../tsl/palette';
@@ -15,7 +15,7 @@ const SPEED_LO = 24;
 export class WindFx {
   readonly rings: InstancedMesh;
   readonly lines: InstancedMesh;
-  readonly lineAlpha = uniform(0);
+  readonly lineAlpha = uniform(0).setGroup(frameGroup);
   private dummy = new Object3D();
   private passed = new Set<Ring>();
   private seeds: Vector3[] = [];
@@ -47,7 +47,9 @@ export class WindFx {
     }
     this.rings = new InstancedMesh(new TorusGeometry(1, FX.ringTube, 5, 96), rm, 64);
     this.rings.count = 0;
+    this.rings.visible = false;
     this.rings.frustumCulled = false;
+    this.rings.matrixAutoUpdate = false;
     this.rings.name = 'wind-rings';
 
     // A streak is a soft hairline a few metres long. Its opacity rises and falls over its pass, so
@@ -71,7 +73,9 @@ export class WindFx {
       lm.mrtNode = mrt({ mask: vec4(0, 0, 0, 0) });
     }
     this.lines = new InstancedMesh(lg, lm, LINES);
+    this.lines.visible = false;
     this.lines.frustumCulled = false;
+    this.lines.matrixAutoUpdate = false;
     this.lines.name = 'speed-lines';
     for (let i = 0; i < LINES; i++) this.seeds.push(new Vector3(Math.random(), Math.random(), Math.random()));
   }
@@ -94,13 +98,20 @@ export class WindFx {
     }
     this.rings.count = i;
     this.rings.visible = i > 0;
-    this.rings.instanceMatrix.needsUpdate = true;
+    if (i > 0) {
+      this.rings.instanceMatrix.clearUpdateRanges();
+      this.rings.instanceMatrix.addUpdateRange(0, i * 16);
+      this.rings.instanceMatrix.needsUpdate = true;
+    }
     // speed lines: only at real speed (past SPEED_LO m/s) or under the cape in a glide
     const sp = vel.length();
     const target = Math.max(Math.min(1, Math.max(0, (sp - SPEED_LO) / 10)) * 0.075, glide * 0.075);
     this.lineAlpha.value += (target - this.lineAlpha.value) * 0.06;
-    const want = this.lineAlpha.value > 0.002 ? 10 + Math.min(1, Math.max(0, (sp - SPEED_LO) / 10)) * 10 + tier * 2 : 0;
+    const showLines = this.lineAlpha.value > 0.002;
+    const want = showLines ? 10 + Math.min(1, Math.max(0, (sp - SPEED_LO) / 10)) * 10 + tier * 2 : 0;
     this.active += (want - this.active) * 0.05;
+    this.lines.visible = showLines;
+    if (!showLines) return;
     if (sp > 0.5) this.dir.copy(vel).divideScalar(sp);
     const dir = this.dir;
     const yaw = Math.atan2(-dir.x, -dir.z);
@@ -118,7 +129,6 @@ export class WindFx {
       this.life.setX(k, Math.pow(Math.sin(Math.PI * phase), 1.5) * Math.min(1, Math.max(0, this.active - k)));
     }
     this.lines.count = LINES;
-    this.lines.visible = this.lineAlpha.value > 0.002;
     this.lines.instanceMatrix.needsUpdate = true;
     this.life.needsUpdate = true;
   }

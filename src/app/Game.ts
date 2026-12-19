@@ -688,6 +688,7 @@ export class Game {
         const off = this.s.z * 0.985;
         const xShift = (this.course.wallX(this.s.z) - 30) * 0.45;
         this.view.citadel.group.position.set(CITADEL_PLACEMENT.pos[0] + xShift, CITADEL_PLACEMENT.pos[1] + (endlessBaseY(off) - 300), CITADEL_PLACEMENT.pos[2] + off);
+        this.view.citadel.group.updateMatrixWorld(true);
         this.slideCitadelShadow();
         // the range slides with the horizon too (snapped, so its two instance matrices rarely change)
         const mz = Math.round(off / 8) * 8;
@@ -745,7 +746,9 @@ export class Game {
       telemetry.wideRenders = this.view.wideRenders;
       telemetry.triangles = this.view.triangles;
       telemetry.cpuRenderMs = +this.view.frameMs.toFixed(2);
-      if (this.view.scaler) telemetry.resolution = this.view.scaler.snapshot();
+      if (this.view.scaler && (!telemetry.resolution || (telemetry.frames & 7) === 0 || this.view.scaler.width !== telemetry.resolution.width || this.view.scaler.height !== telemetry.resolution.height)) {
+        telemetry.resolution = this.view.scaler.snapshot();
+      }
       this.hud.update(dt, {
         time: s.runTime, flow: s.flow, lineOpen: s.line.open, lineTotal: s.line.total, mult: s.line.mult, score: s.score,
         endless: this.mode === 'endless', distance: s.distance,
