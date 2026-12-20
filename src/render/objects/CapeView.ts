@@ -236,14 +236,15 @@ export class CapeView {
   readonly mesh: Mesh;
   private geo: BufferGeometry;
   private posAttr: BufferAttribute;
-  private nrmAttr: BufferAttribute;
-  /** The exaggerated normal the sun is read off (see SHADE.relief). */
-  private relAttr: BufferAttribute;
+  /** Packed snorm8x4 (normal.xyz, cav) and (relief.xyz, fold*2-1): cuts per-frame cape writeBuffer 36.3 KB -> 16.5 KB (5 -> 3 calls). */
+  private nrmCavAttr: BufferAttribute;
+  private relFoldAttr: BufferAttribute;
+  private nrmCpu: Float32Array;
+  private relCpu: Float32Array;
+  private foldCpu: Float32Array;
+  private cavCpu: Float32Array;
   private blurA: Float32Array;
   private blurB: Float32Array;
-  private foldAttr: BufferAttribute;
-  /** Signed curvature seen from the outer face: + trough, - crest. */
-  private cavAttr: BufferAttribute;
   private cx: ReturnType<typeof splineTable>;
   private cy: ReturnType<typeof splineTable>;
   /** Precomputed pass-2 Catmull-Rom offsets (in `tmp` floats) and weights per (fine col, fine row). */
@@ -287,16 +288,16 @@ export class CapeView {
     this.geo = new BufferGeometry();
     this.posAttr = new BufferAttribute(new Float32Array(n * 3), 3);
     this.posAttr.setUsage(DynamicDrawUsage);
-    this.nrmAttr = new BufferAttribute(new Float32Array(n * 3), 3);
-    this.nrmAttr.setUsage(DynamicDrawUsage);
-    this.relAttr = new BufferAttribute(new Float32Array(n * 3), 3);
-    this.relAttr.setUsage(DynamicDrawUsage);
+    this.nrmCavAttr = new BufferAttribute(new Int8Array(n * 4), 4, true);
+    this.nrmCavAttr.setUsage(DynamicDrawUsage);
+    this.relFoldAttr = new BufferAttribute(new Int8Array(n * 4), 4, true);
+    this.relFoldAttr.setUsage(DynamicDrawUsage);
+    this.nrmCpu = new Float32Array(n * 3);
+    this.relCpu = new Float32Array(n * 3);
+    this.foldCpu = new Float32Array(n);
+    this.cavCpu = new Float32Array(n);
     this.blurA = new Float32Array(n * 3);
     this.blurB = new Float32Array(n * 3);
-    this.foldAttr = new BufferAttribute(new Float32Array(n), 1);
-    this.foldAttr.setUsage(DynamicDrawUsage);
-    this.cavAttr = new BufferAttribute(new Float32Array(n), 1);
-    this.cavAttr.setUsage(DynamicDrawUsage);
     // the weave is laid in metres of the flat cut (yoke widening to the hem), so threads keep their
     // size wherever the cape is wide or narrow; `edge` is metres to the hem, the nearer side, the
     // collar, and the coarse hem mask (packed: the geometry stays at seven vertex buffers)
@@ -319,10 +320,8 @@ export class CapeView {
         idx.push(a, d, b, b, d, e);
       }
     this.geo.setAttribute('position', this.posAttr);
-    this.geo.setAttribute('normal', this.nrmAttr);
-    this.geo.setAttribute('relief', this.relAttr);
-    this.geo.setAttribute('fold', this.foldAttr);
-    this.geo.setAttribute('cav', this.cavAttr);
+    this.geo.setAttribute('nrmCav', this.nrmCavAttr);
+    this.geo.setAttribute('relFold', this.relFoldAttr);
     this.geo.setAttribute('cloth', new BufferAttribute(cloth, 2));
     this.geo.setAttribute('edge', new BufferAttribute(edge, 4));
     this.geo.setIndex(idx);
@@ -334,14 +333,16 @@ export class CapeView {
       // the mesh lives in world space, so its normal attribute is the world normal of the outer
       // face (the side turned from the rider). Which face the eye is on is decided here, from the
       // geometry itself, so the shading can never be lit from the wrong side.
-      const No = normalize(varying(attribute('normal', 'vec3')));
+      const nrmCav = varying(attribute('nrmCav', 'vec4'));
+      const relFold = varying(attribute('relFold', 'vec4'));
+      const No = normalize(nrmCav.xyz);
       const V = normalize(cameraPosition.sub(positionWorld));
       const side = select(dot(No, V).greaterThanEqual(0), float(1), float(-1));
       const N = No.mul(side);
       const vis = dyn.visibility(positionWorld, N);
-      const Nr = normalize(varying(attribute('relief', 'vec3'))).mul(side);
-      const fold = saturate(attribute('fold', 'float').mul(1.4));
-      const cav = attribute('cav', 'float').mul(side);
+      const Nr = normalize(relFold.xyz).mul(side);
+      const fold = saturate(relFold.w.mul(0.5).add(0.5).mul(1.4));
+      const cav = nrmCav.w.mul(side);
       const trough = saturate(cav);
       const crest = saturate(cav.negate());
       const ed = attribute('edge', 'vec4');
@@ -526,7 +527,7 @@ export class CapeView {
       }
     }
     // pass 2: down the rows using precomputed Catmull-Rom offsets and weights
-    const P = this.posAttr.array as Float32Array, F = this.foldAttr.array as Float32Array;
+    const P = this.posAttr.array as Float32Array, F = this.foldCpu;
     const p2Off = this.p2Off, p2W = this.p2W;
     const nFine = fc * fr;
     for (let i = 0; i < nFine; i++) {
@@ -547,7 +548,7 @@ export class CapeView {
     if (amp > 1e-5) {
       const r0 = Math.floor(fr * 0.6);
       this.normals(r0);
-      const nr = this.nrmAttr.array as Float32Array;
+      const nr = this.nrmCpu;
       for (let r = r0; r < fr; r++) {
         const dv = (r / (fr - 1) - 0.6) / 0.4;
         const w = dv * dv * amp;
@@ -563,21 +564,36 @@ export class CapeView {
     this.normals(0);
     // the shading normal is the cloth's broad drape: what is left of a buckle below a coarse cell
     // never reaches the sun term
-    this.smooth(this.nrmAttr.array as Float32Array, 3, SHADE.normalPasses, true);
+    this.smooth(this.nrmCpu, 3, SHADE.normalPasses, true);
     this.relief();
     this.curvature();
+    // Quantize normals, relief, curvature & fold into 2 snorm8x4 attributes (2.2x smaller GPU upload)
+    const nr = this.nrmCpu, rel = this.relCpu, cav = this.cavCpu;
+    const ncOut = this.nrmCavAttr.array as Int8Array;
+    const rfOut = this.relFoldAttr.array as Int8Array;
+    for (let i = 0; i < nFine; i++) {
+      const i3 = i * 3, i4 = i * 4;
+      const nx = nr[i3], ny = nr[i3 + 1], nz = nr[i3 + 2], cv = cav[i];
+      ncOut[i4] = nx >= 1 ? 127 : nx <= -1 ? -127 : (nx * 127 + (nx >= 0 ? 0.5 : -0.5)) | 0;
+      ncOut[i4 + 1] = ny >= 1 ? 127 : ny <= -1 ? -127 : (ny * 127 + (ny >= 0 ? 0.5 : -0.5)) | 0;
+      ncOut[i4 + 2] = nz >= 1 ? 127 : nz <= -1 ? -127 : (nz * 127 + (nz >= 0 ? 0.5 : -0.5)) | 0;
+      ncOut[i4 + 3] = cv >= 1 ? 127 : cv <= -1 ? -127 : (cv * 127 + (cv >= 0 ? 0.5 : -0.5)) | 0;
+      const rx = rel[i3], ry = rel[i3 + 1], rz = rel[i3 + 2], fv = F[i] * 2 - 1;
+      rfOut[i4] = rx >= 1 ? 127 : rx <= -1 ? -127 : (rx * 127 + (rx >= 0 ? 0.5 : -0.5)) | 0;
+      rfOut[i4 + 1] = ry >= 1 ? 127 : ry <= -1 ? -127 : (ry * 127 + (ry >= 0 ? 0.5 : -0.5)) | 0;
+      rfOut[i4 + 2] = rz >= 1 ? 127 : rz <= -1 ? -127 : (rz * 127 + (rz >= 0 ? 0.5 : -0.5)) | 0;
+      rfOut[i4 + 3] = fv >= 1 ? 127 : fv <= -1 ? -127 : (fv * 127 + (fv >= 0 ? 0.5 : -0.5)) | 0;
+    }
     this.posAttr.needsUpdate = true;
-    this.nrmAttr.needsUpdate = true;
-    this.relAttr.needsUpdate = true;
-    this.foldAttr.needsUpdate = true;
-    this.cavAttr.needsUpdate = true;
+    this.nrmCavAttr.needsUpdate = true;
+    this.relFoldAttr.needsUpdate = true;
   }
 
   /** Smooth per-vertex normals of the outer face, from central differences on the fine lattice. */
   private normals(fromRow: number) {
     const fc = this.cx.fine, fr = this.cy.fine;
     const P = this.posAttr.array as Float32Array;
-    const nr = this.nrmAttr.array as Float32Array;
+    const nr = this.nrmCpu;
     for (let r = fromRow; r < fr; r++)
       for (let c = 0; c < fc; c++) {
         const i = r * fc + c;
@@ -595,7 +611,7 @@ export class CapeView {
   /** Relief normals: the true normal pushed away from a box-blurred copy of the normal field (O(1) sliding window). */
   private relief() {
     const fc = this.cx.fine, fr = this.cy.fine;
-    const nr = this.nrmAttr.array as Float32Array, out = this.relAttr.array as Float32Array;
+    const nr = this.nrmCpu, out = this.relCpu;
     const A = this.blurA, B = this.blurB;
     const R = SHADE.reliefBlur;
     // separable box blur: across (sliding window per row)
@@ -732,8 +748,8 @@ export class CapeView {
   private curvature() {
     const fc = this.cx.fine, fr = this.cy.fine;
     const P = this.posAttr.array as Float32Array;
-    const nr = this.nrmAttr.array as Float32Array;
-    const cav = this.cavAttr.array as Float32Array;
+    const nr = this.nrmCpu;
+    const cav = this.cavCpu;
     const S = SUB, fc1 = fc - 1, fr1 = fr - 1, gain = SHADE.cavGain;
     for (let r = 0; r < fr; r++) {
       const ru = (r > S ? r - S : 0) * fc;

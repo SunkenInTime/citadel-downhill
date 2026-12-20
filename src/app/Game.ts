@@ -262,31 +262,54 @@ export class Game {
    * and wait for the GPU to finish each one before the title is allowed to appear.
    */
   private async warmUp(dev: GPUDevice | undefined) {
-    // every kit piece is drawn during the warm-up wherever it stands (aqueducts, gates, the
-    // alabaster causeway far down the course), and one spray particle, so no pipeline is first
-    // built in the middle of a run
-    // Warm up one mesh per distinct material (not every spatial chunk) so all pipelines compile up front
+    // Compile EVERY distinct material's WebGPU render pipeline behind the loading screen —
+    // including meshes that start hidden or empty at z=0 (wheel speed discs, speed-lines, wind-rings,
+    // distant Fortress LOD buckets, WallMoss pools, particle-puffs) and TrailMap's quad pass —
+    // so zero pipelines are lazily compiled mid-ride.
     const seenMat = new Set<unknown>();
-    const kit: typeof this.view.fortress.group.children = [];
-    for (const m of this.view.fortress ? [...this.view.fortress.group.children, ...this.view.fortress.moss.group.children] : []) {
-      const mat = (m as { material?: unknown }).material;
-      if (mat && !seenMat.has(mat)) { seenMat.add(mat); kit.push(m); }
-    }
-    for (const m of kit) m.frustumCulled = false;
+    const saved: Array<{
+      obj: { visible: boolean; frustumCulled: boolean; count?: number };
+      visible: boolean;
+      frustumCulled: boolean;
+      count?: number;
+    }> = [];
+    this.view.scene.traverse((o) => {
+      const m = o as unknown as { isMesh?: boolean; isInstancedMesh?: boolean; material?: unknown; visible: boolean; frustumCulled: boolean; count?: number };
+      if (!m.isMesh || !m.material) return;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (!mat || seenMat.has(mat)) return;
+      seenMat.add(mat);
+      saved.push({ obj: m, visible: m.visible, frustumCulled: m.frustumCulled, count: m.isInstancedMesh ? m.count : undefined });
+      m.visible = true;
+      m.frustumCulled = false;
+      if (m.isInstancedMesh && (m.count ?? 0) === 0) m.count = 1;
+    });
     this.view.particles.emit('grass', this.s.x, this.s.y, this.s.z, 1, 0);
+    this.view.trail?.warmUp(this.view.renderer);
     for (let i = 0; i < 4; i++) {
-      // Force SpeedBlur_P1 (+ Bloom) to dispatch on frame 0 while the rider is stationary so
-      // its compute pipeline compiles behind the loading screen instead of stalling mid-ride.
+      // Force SpeedBlur_P1 (+ Bloom), wheel speed discs, and WindFx lines/rings to draw on frame 0
+      // while the rider is stationary so zero WebGPU pipelines lazily compile mid-ride.
       if (this.view.pipeline) this.view.pipeline.warmUpBlur = i === 0;
+      if (this.view.rider) this.view.rider.warmUpDiscs = i === 0;
+      if (this.view.windfx) this.view.windfx.warmUpFx = i === 0;
       try {
         this.frame();
       } finally {
         if (this.view.pipeline) this.view.pipeline.warmUpBlur = false;
+        if (this.view.rider) this.view.rider.warmUpDiscs = false;
+        if (this.view.windfx) this.view.windfx.warmUpFx = false;
+      }
+      if (i === 0) {
+        // Restore hidden/empty meshes after frame 0 compiled their pipelines
+        for (const s of saved) {
+          s.obj.visible = s.visible;
+          s.obj.frustumCulled = s.frustumCulled;
+          if (s.count !== undefined) s.obj.count = s.count;
+        }
       }
       if (dev?.queue?.onSubmittedWorkDone) await dev.queue.onSubmittedWorkDone();
       else await new Promise((r) => setTimeout(r, 60));
     }
-    for (const m of kit) m.frustumCulled = true;
     this.view.particles.clear();
     resetFrameWindow();
   }

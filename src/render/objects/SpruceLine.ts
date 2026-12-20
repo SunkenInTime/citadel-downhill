@@ -2,8 +2,8 @@
 // drooping boughs survive uphill views and gaps between neighbouring trees.
 // The boundary with the baked copses is geographical, never camera-relative.
 import {
-  BufferGeometry, DoubleSide, Float32BufferAttribute, Frustum,
-  InstancedMesh, Matrix4, MeshBasicNodeMaterial, type Camera,
+  BufferGeometry, DoubleSide, Float32BufferAttribute,
+  InstancedMesh, MeshBasicNodeMaterial, type Camera,
 } from 'three/webgpu';
 import {
   attribute, cameraPosition, dot, float, mix, normalLocal, normalize, positionWorld,
@@ -145,10 +145,8 @@ export class SpruceLine {
   private readonly cachedSin: Float32Array;
   private lastHf: Heightfield | null = null;
   private lastHfVer = -1;
-  private lastVp = new Float32Array(16);
+  private lastCamX = NaN;
   private lastCamZ = NaN;
-  private readonly frustum = new Frustum();
-  private readonly mat = new Matrix4();
 
   constructor(sites: number[]) {
     const rand = mulberry32(5317);
@@ -180,35 +178,25 @@ export class SpruceLine {
   }
 
   update(cam: Camera, hf: Heightfield) {
-    const { trees, treeCount, mesh, farMesh, mat, frustum, lastTurn, cachedBaseY, cachedCos, cachedSin, lastVp } = this;
+    const { trees, treeCount, mesh, farMesh, lastTurn, cachedBaseY, cachedCos, cachedSin } = this;
     const hfChanged = hf !== this.lastHf || hf.version !== this.lastHfVer;
     if (hfChanged) {
       lastTurn.fill(-0x7fffffff);
       this.lastHf = hf;
       this.lastHfVer = hf.version;
     }
-    mat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    const me = mat.elements;
-    if (!hfChanged && cam.position.z === this.lastCamZ) {
-      let same = true;
-      for (let k = 0; k < 16; k++) { if (me[k] !== lastVp[k]) { same = false; break; } }
-      if (same) return;
-    }
-    this.lastCamZ = cam.position.z;
-    for (let k = 0; k < 16; k++) lastVp[k] = me[k];
-    const len = PINES.tileZ, halfLen = len * 0.5, invLen = 1 / len;
     const camX = cam.position.x, camY = cam.position.y, camZ = cam.position.z;
+    // Horizon spruces are 100-900 m away: only re-bucket & upload when camera moves >= 24 m (or heightfield changes)
+    // instead of uploading 115 KB via writeBuffer every single frame (which overflowed Dawn Wire's 8 MiB ring!).
+    if (!hfChanged && Number.isFinite(this.lastCamZ) && Math.abs(camZ - this.lastCamZ) < 24 && Math.abs(camX - this.lastCamX) < 24) {
+      return;
+    }
+    this.lastCamX = camX;
+    this.lastCamZ = camZ;
+    const len = PINES.tileZ, halfLen = len * 0.5, invLen = 1 / len;
     const center = camZ - len * 0.22;
     const farDist = QUALITY.mobile ? 260 : 380;
     const farDistSq = farDist * farDist;
-    frustum.setFromProjectionMatrix(mat, cam.coordinateSystem);
-    const p = frustum.planes;
-    const p0x = p[0].normal.x, p0y = p[0].normal.y, p0z = p[0].normal.z, p0d = p[0].constant;
-    const p1x = p[1].normal.x, p1y = p[1].normal.y, p1z = p[1].normal.z, p1d = p[1].constant;
-    const p2x = p[2].normal.x, p2y = p[2].normal.y, p2z = p[2].normal.z, p2d = p[2].constant;
-    const p3x = p[3].normal.x, p3y = p[3].normal.y, p3z = p[3].normal.z, p3d = p[3].constant;
-    const p4x = p[4].normal.x, p4y = p[4].normal.y, p4z = p[4].normal.z, p4d = p[4].constant;
-    const p5x = p[5].normal.x, p5y = p[5].normal.y, p5z = p[5].normal.z, p5d = p[5].constant;
     const nearOut = mesh.instanceMatrix.array as Float32Array;
     const farOut = farMesh.instanceMatrix.array as Float32Array;
     const step = QUALITY.spruceStep;
@@ -219,6 +207,7 @@ export class SpruceLine {
       const tz = trees[i + 1];
       const turn = Math.round((center - tz) * invLen);
       const z = tz + turn * len;
+      if (z > camZ + 120) continue;
       const dz = z - center;
       const distZ = dz < 0 ? -dz : dz;
       const rawFade = (halfLen - distZ - 40) * (1 / 180);
@@ -239,13 +228,6 @@ export class SpruceLine {
       }
       const y = baseY - h * 0.25;
       const cy = y + 8 * h;
-      const negR = -12 * h;
-      if (p0x * x + p0y * cy + p0z * z + p0d < negR) continue;
-      if (p1x * x + p1y * cy + p1z * z + p1d < negR) continue;
-      if (p2x * x + p2y * cy + p2z * z + p2d < negR) continue;
-      if (p3x * x + p3y * cy + p3z * z + p3d < negR) continue;
-      if (p4x * x + p4y * cy + p4z * z + p4d < negR) continue;
-      if (p5x * x + p5y * cy + p5z * z + p5d < negR) continue;
       const w = trees[i + 4] * fade * widthScale;
       const co = cachedCos[t] * w, si = cachedSin[t] * w;
       const dx = x - camX, dy = cy - camY, dzc = z - camZ;

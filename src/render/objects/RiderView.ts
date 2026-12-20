@@ -190,6 +190,8 @@ export class RiderView {
   private bob = 0;
   private bobV = 0;
   readonly spokeAlpha = uniform(0);
+  /** Transient boot warm-up flag: keeps speed discs visible for 1 frame so their WebGPU pipeline compiles at boot. */
+  warmUpDiscs = false;
   private discs: Mesh[] = [];
   readonly meshes: Mesh[] = [];
   private hairMeshes: Mesh[] = [];
@@ -705,7 +707,7 @@ export class RiderView {
     if (x.bail > 0) this.trickPivot.rotation.set(x.bail * 7, x.bail * 2, x.bail * 5);
     this.spokeAlpha.value = Math.min(0.2, Math.max(0, (s.speed - 10) / 10) * 0.2);
     riderUniforms.speed.value = s.speed;
-    for (const d of this.discs) d.visible = this.spokeAlpha.value > 0.002;
+    for (const d of this.discs) d.visible = this.warmUpDiscs || this.spokeAlpha.value > 0.002;
     const last = this.last;
     last.look = lookLean; last.shoulder = shoulder; last.bars = bars; last.roll = roll; last.hip = hip; last.light = light - settle;
     last.railYaw = railYaw; last.sparks = 0;

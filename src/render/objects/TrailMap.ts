@@ -177,6 +177,20 @@ export class TrailMap {
     u.landK.value = Math.max(0, u.landK.value - dt * 8);
   }
 
+  /** Compile the trail decay/stamp WebGPU render pipeline behind the loading screen so the first roll doesn't hitch. */
+  warmUp(renderer: WebGPURenderer) {
+    const next = this.cur ^ 1;
+    this.prevTex.value = this.rts[this.cur].texture;
+    this.u.on.value = 0;
+    this.u.dt.value = 0;
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.rts[next]);
+    this.quad.render(renderer);
+    renderer.setRenderTarget(prev);
+    this.cur = next;
+    this.readTex.value = this.rts[this.cur].texture;
+  }
+
   /** k 0..1 from the landing's impact: harder landings throw a wider, deeper disc. */
   stampLanding(x: number, z: number, k: number) {
     this.u.land.value.set(x, z);

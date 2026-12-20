@@ -88,11 +88,11 @@ export const QUALITY = {
   spruceStep: MOBILE ? 2 : 1,
   spruceWidthScale: MOBILE ? 1.2 : 1,
 
-  /** Cloth simulation pacing (prevents fixed-timestep spiral of death on slower mobile JS cores). */
+  /** Cloth simulation pacing (prevents fixed-timestep spiral-of-death catch-up stutters after a frame hitch). */
   cape: {
     hz: MOBILE ? 90 : 120,
     substeps: 2,
     iterations: MOBILE ? 3 : 5,
-    maxStepsPerFrame: MOBILE ? 2 : 6,
+    maxStepsPerFrame: 2,
   },
 } as const;

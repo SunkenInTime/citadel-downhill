@@ -80,6 +80,8 @@ export class WindFx {
     for (let i = 0; i < LINES; i++) this.seeds.push(new Vector3(Math.random(), Math.random(), Math.random()));
   }
 
+  /** Transient boot warm-up flag: keeps speed lines & rings visible for 1 frame so their WebGPU pipelines compile at boot. */
+  warmUpFx = false;
   markPassed(r: Ring) { this.passed.add(r); }
   reset() { this.passed.clear(); }
 
@@ -96,8 +98,8 @@ export class WindFx {
       d.updateMatrix();
       this.rings.setMatrixAt(i++, d.matrix);
     }
-    this.rings.count = i;
-    this.rings.visible = i > 0;
+    this.rings.count = i > 0 ? i : (this.warmUpFx ? 1 : 0);
+    this.rings.visible = this.rings.count > 0;
     if (i > 0) {
       this.rings.instanceMatrix.clearUpdateRanges();
       this.rings.instanceMatrix.addUpdateRange(0, i * 16);
@@ -110,7 +112,7 @@ export class WindFx {
     const showLines = this.lineAlpha.value > 0.002;
     const want = showLines ? 10 + Math.min(1, Math.max(0, (sp - SPEED_LO) / 10)) * 10 + tier * 2 : 0;
     this.active += (want - this.active) * 0.05;
-    this.lines.visible = showLines;
+    this.lines.visible = this.warmUpFx || showLines;
     if (!showLines) return;
     if (sp > 0.5) this.dir.copy(vel).divideScalar(sp);
     const dir = this.dir;

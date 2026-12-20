@@ -245,7 +245,8 @@ export class Birds {
   setPerches(fn: (() => readonly Perch[]) | null) { this.perches = fn; }
 
   /** A new run: every roost is sitting again. */
-  reset() { this.flights.clear(); this.thermals.clear(); this.lastLaunch = -1e9; this.bellT = 1e9; this.bellPending = false; }
+  private uploadAccum = 1;
+  reset() { this.flights.clear(); this.thermals.clear(); this.lastLaunch = -1e9; this.bellT = 1e9; this.bellPending = false; this.uploadAccum = 1; }
 
   /** The bike bell: the flocks overhead lift and widen, and the next roost ahead takes off at once. */
   bell() { this.bellT = 0; this.bellPending = true; }
@@ -256,6 +257,16 @@ export class Birds {
     this.bellT += dt;
     this.near.copy(near);
     if (eye) { this.eye.copy(eye); this.hasEye = true; }
+    // Throttle distant soaring bird matrix uploads to 60 Hz during live riding (cuts writeBuffer IPC 3-4x at 180-240 FPS)
+    if (dt > 0 && !this.bellPending) {
+      this.uploadAccum += dt;
+      if (this.uploadAccum < 1 / 60) return;
+      const stepDt = this.uploadAccum;
+      this.uploadAccum = 0;
+      dt = stepDt;
+    } else {
+      this.uploadAccum = 0;
+    }
     const cap = this.inst.count;
     let i = 0;
     i = this.circlers(i, cap, t);

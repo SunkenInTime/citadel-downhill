@@ -230,6 +230,7 @@ export class MeadowCache {
   private readonly uDynCenter0 = uniform(new Vector2(0, 0)).setGroup(frameGroup);
   private readonly uDynCenter1 = uniform(new Vector2(0, 0)).setGroup(frameGroup);
   private readonly pendingJobs: N[] = [];
+  private warmedX = false;
 
   constructor() {
     this.l0 = createMainLevel(L0_EXTENT);
@@ -249,6 +250,17 @@ export class MeadowCache {
     this.collectLevel(this.l1, cam);
     this.collectLevel(this.lt, cam);
     this.collectLevel(this.lh, cam);
+    // Pre-warm all 4 X-strip compute pipelines on frame 0 behind the loading screen (w=0, h=0 no-op)
+    // so steering 8 texels sideways mid-ride never triggers lazy WebGPU compute pipeline compilation stalls!
+    if (!this.warmedX) {
+      this.warmedX = true;
+      for (const lv of [this.l0, this.l1, this.lt, this.lh]) {
+        (lv.uRectX.value as Vector4).set(0, 0, 0, 0);
+        lv.dispatchX[0] = 1; lv.dispatchX[1] = 1; lv.dispatchX[2] = 1;
+        lv.kernelX.dispatchSize = lv.dispatchX;
+        this.pendingJobs.push(lv.kernelX);
+      }
+    }
     (this.uCenter0.value as Vector2).set(this.l0.ox * this.l0.texel, this.l0.oz * this.l0.texel);
 
     // Per-frame 2-cascade dynamicField (meadowTone + windBand), snapped to texel multiples for zero swimming

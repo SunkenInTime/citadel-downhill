@@ -80,12 +80,12 @@ function classifyDevice(info: AdapterInfoLike | null): DeviceProfile {
 
   const isDiscrete = /nvidia|geforce|rtx|gtx|quadro|radeon\s*rx|radeon\s*pro|arc\s*[ab]\d|rtx\s*a\d/i.test(raw);
   if (isDiscrete) {
-    return { tier: 'discrete', gpuName, initialMaxPixels: 2.60e6, minScale: 0.50, emergencyMinScale: 0.45, minHeight: 480 };
+    return { tier: 'discrete', gpuName, initialMaxPixels: 3.70e6, minScale: 0.50, emergencyMinScale: 0.45, minHeight: 480 };
   }
 
   const isApple = vendor.toLowerCase() === 'apple' || /\bapple\b|metal/i.test(raw);
   if (isApple) {
-    return { tier: 'apple', gpuName, initialMaxPixels: 2.10e6, minScale: 0.50, emergencyMinScale: 0.45, minHeight: 480 };
+    return { tier: 'apple', gpuName, initialMaxPixels: 3.70e6, minScale: 0.50, emergencyMinScale: 0.45, minHeight: 480 };
   }
 
   const isIntegrated = /intel|uhd|iris|xe\s*graphics|gen-\d|xe-lp|gcn-|renoir|lucienne|cezanne|barcelo|rembrandt|phoenix|hawk\s*point|strix|vega|radeon\(tm\)\s*graphics|radeon\s+graphics|adreno|mali|powervr|immortalis|qualcomm|\barm\b/i.test(raw);
@@ -157,14 +157,18 @@ export class ResolutionScaler {
   // Adaptation pacing & anti-thrashing
   private lastChangeAt = 0;
   private framesSinceChange = 0;
-  private upBackoffMs = 2000;
+  private upBackoffMs = 3500;
+  /** Optional hook invoked if GPU timestamps prove unreliable so Pipeline stops issuing mapAsync readbacks. */
+  onTimestampsDisabled?: () => void;
   private pendingDownCheck: { prevIdx: number; beforeMs: number; usingGpu: boolean } | null = null;
   private floorLock: { idx: number; untilMs: number } | null = null;
   private fallbackProbeAt = 0;
 
   constructor(renderer: WebGPURenderer) {
     this.profile = classifyDevice(readAdapterInfo(renderer));
-    this.hasTimestamps = renderer.hasFeature('timestamp-query');
+    // Apple Metal TBDR drivers overlap concurrent pass timestamps (3-5x wall time) and mapAsync
+    // readbacks can stall the main thread for 130-216 ms on macOS — skip timestamp queries on Apple.
+    this.hasTimestamps = this.profile.tier !== 'apple' && renderer.hasFeature('timestamp-query');
     this.timestampsReliable = this.hasTimestamps;
 
     const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -209,6 +213,11 @@ export class ResolutionScaler {
 
   get scale(): number {
     return this.mode === 'fixed' ? this.fixedScale : SCALE_LADDER[this.scaleIdx];
+  }
+
+  /** Whether Pipeline should run periodic GPU timestamp queries for this device. */
+  get wantsGpuTimestamps(): boolean {
+    return this.mode === 'auto' && this.timestampsReliable;
   }
 
   get width(): number { return this.renderW; }
@@ -276,7 +285,10 @@ export class ResolutionScaler {
     if (this.timestampsReliable && rawGpuReady) {
       if (medGpu > medWall * 1.35) {
         this.overlapStrikes++;
-        if (this.overlapStrikes >= 2) this.timestampsReliable = false;
+        if (this.overlapStrikes >= 2) {
+          this.timestampsReliable = false;
+          this.onTimestampsDisabled?.();
+        }
       } else {
         this.overlapStrikes = Math.max(0, this.overlapStrikes - 1);
       }
@@ -308,7 +320,7 @@ export class ResolutionScaler {
       // --- Reliable hardware GPU timestamp path (immune to VSync clamping and CPU stalls) ---
       // 1. Hard 60 FPS floor (allowed down to minIdx)
       const hardOver = effGpu > 14.0 || (medWall > 18.2 && effGpu > 11.2);
-      if (hardOver && this.scaleIdx > minIdx && elapsed >= 650 && this.framesSinceChange >= 10) {
+      if (hardOver && this.scaleIdx > minIdx && elapsed >= 1200 && this.framesSinceChange >= 16) {
         const step = effGpu > 36.0 ? 3 : effGpu > 22.0 ? 2 : 1;
         const targetIdx = Math.max(minIdx, this.scaleIdx - step);
         this.pendingDownCheck = { prevIdx: this.scaleIdx, beforeMs: effGpu, usingGpu: true };
@@ -318,14 +330,14 @@ export class ResolutionScaler {
       // 2. High-refresh 120 FPS tier (trims gently down to hiFloorIdx so desktop stays >= ~756p/1008p)
       const softFloor = Math.max(minIdx, hiFloorIdx);
       const softOver = hiRefresh && (effGpu > 7.6 || (medWall > 9.6 && effGpu > 6.4));
-      if (softOver && this.scaleIdx > softFloor && elapsed >= 900 && this.framesSinceChange >= 16) {
+      if (softOver && this.scaleIdx > softFloor && elapsed >= 1500 && this.framesSinceChange >= 24) {
         const targetIdx = Math.max(softFloor, this.scaleIdx - 1);
         this.pendingDownCheck = { prevIdx: this.scaleIdx, beforeMs: effGpu, usingGpu: true };
         return this.applyIndex(targetIdx, nowMs, true);
       }
 
       // 3. Upscale when comfortably under budget with hysteresis
-      const canUp = this.scaleIdx < SCALE_LADDER.length - 1 && elapsed >= this.upBackoffMs && this.framesSinceChange >= 20;
+      const canUp = this.scaleIdx < SCALE_LADDER.length - 1 && elapsed >= this.upBackoffMs && this.framesSinceChange >= 30;
       if (canUp) {
         const under = hiRefresh
           ? (effGpu < 5.5 && medWall < 8.8)
@@ -337,25 +349,25 @@ export class ResolutionScaler {
     } else {
       // --- Universal wall-time path (Safari / iOS / Metal overlapped timestamps) ---
       const hardOver = medWall > 18.2;
-      if (hardOver && this.scaleIdx > minIdx && elapsed >= 650 && this.framesSinceChange >= 10) {
+      if (hardOver && this.scaleIdx > minIdx && elapsed >= 1200 && this.framesSinceChange >= 16) {
         const step = medWall > 40.0 ? 3 : medWall > 26.0 ? 2 : 1;
         const targetIdx = Math.max(minIdx, this.scaleIdx - step);
-        if (nowMs - this.fallbackProbeAt < 2500) this.upBackoffMs = Math.min(15000, Math.round(this.upBackoffMs * 1.7));
+        if (nowMs - this.fallbackProbeAt < 4000) this.upBackoffMs = Math.min(20000, Math.round(this.upBackoffMs * 1.7));
         this.pendingDownCheck = { prevIdx: this.scaleIdx, beforeMs: medWall, usingGpu: false };
         return this.applyIndex(targetIdx, nowMs, true);
       }
 
       const softFloor = Math.max(minIdx, hiFloorIdx);
       const softOver = hiRefresh && medWall > 9.8;
-      if (softOver && this.scaleIdx > softFloor && elapsed >= 950 && this.framesSinceChange >= 16) {
-        if (nowMs - this.fallbackProbeAt < 2500) this.upBackoffMs = Math.min(15000, Math.round(this.upBackoffMs * 1.7));
+      if (softOver && this.scaleIdx > softFloor && elapsed >= 1500 && this.framesSinceChange >= 24) {
+        if (nowMs - this.fallbackProbeAt < 4000) this.upBackoffMs = Math.min(20000, Math.round(this.upBackoffMs * 1.7));
         this.pendingDownCheck = { prevIdx: this.scaleIdx, beforeMs: medWall, usingGpu: false };
         return this.applyIndex(Math.max(softFloor, this.scaleIdx - 1), nowMs, true);
       }
 
       // Gentle upscale probe when smoothly holding well under target frame time
       const upTargetMs = hiRefresh ? 7.8 : 15.8;
-      if (this.scaleIdx < SCALE_LADDER.length - 1 && medWall <= upTargetMs && elapsed >= this.upBackoffMs && this.framesSinceChange >= 24) {
+      if (this.scaleIdx < SCALE_LADDER.length - 1 && medWall <= upTargetMs && elapsed >= this.upBackoffMs && this.framesSinceChange >= 32) {
         this.fallbackProbeAt = nowMs;
         return this.applyIndex(this.scaleIdx + 1, nowMs, true);
       }

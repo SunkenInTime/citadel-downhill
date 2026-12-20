@@ -47,7 +47,7 @@ const safeVec3 = (v: N, hi = 16): N => {
 };
 
 /** Time-based throttle cadence (ms) for auto-DRS GPU timestamp sampling when look-dev giTiming is off. */
-const TS_THROTTLE_MS = 150;
+const TS_THROTTLE_MS = 500;
 
 function makeStorageTex(type: any, filter: any, name: string): StorageTexture {
   const tex = new StorageTexture(1, 1);
@@ -1595,6 +1595,15 @@ export class Pipeline {
         backend.trackTimestamp = true;
       }
     }
+  }
+
+  /** Permanently shut off auto-DRS timestamp queries (e.g. if driver timestamps prove overlapped/unreliable). */
+  disableTimestamps() {
+    if (this.timing) return;
+    this.trackTimestamps = false;
+    this.tsSampling = false;
+    const backend = this.renderer.backend as unknown as { trackTimestamp?: boolean };
+    if (backend) backend.trackTimestamp = false;
   }
 
   /** Map Three.js compute timestamp UID `c:<call>:<nodeId>` to readable kernel name when available. */

@@ -198,9 +198,10 @@ export class GameView {
     this.fortress.sync(course);
     this.setupBirds();
     this.pipeline = new Pipeline(this.renderer, this.scene, this.director.cam, {
-      trackGpu: this.scaler.mode === 'auto',
+      trackGpu: this.scaler.wantsGpuTimestamps,
       onGpuTime: (renderMs, computeMs) => this.scaler.recordGpuTime(renderMs, computeMs),
     });
+    this.scaler.onTimestampsDisabled = () => this.pipeline.disableTimestamps();
     this.resize();
     addEventListener('resize', () => this.resize());
   }
