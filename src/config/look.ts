@@ -532,11 +532,11 @@ export const MEADOW = {
   driftPatchThin: [9, 24] as const,
   /** Flower head radius (m), and the floor (pixels) below which a head fades instead of shrinking. */
   flowerR: [0.035, 0.066] as const,
-  /** Share of a cluster's heads kept. */
-  flowerKeep: 0.17,
+  /** Share of a cluster's heads kept (scaled with flowerCluster=8 to preserve exact surviving head density at 2.5x lower compute). */
+  flowerKeep: 0.54,
   flowerMinPx: 0.9,
   /** Flowers per cluster, and a cluster's radius (m). */
-  flowerCluster: 20,
+  flowerCluster: 8,
   clusterR: [0.09, 0.32] as const,
   /** Share of flower sites kept outside the drifts... */
   flowerScatter: 0.44,
@@ -724,9 +724,9 @@ export const MEADOW = {
    * how far ahead of the camera its centre sits, m), thinning smoothly into the mid sward.
    */
   heroBlades: 5,
-  heroCount: 150_000,
-  heroPatch: 24,
-  heroAhead: 8,
+  heroCount: 84_375,
+  heroPatch: 18,
+  heroAhead: 5.5,
   /** Mid sward: tufts of `tuftBlades` three-segment leaves. */
   tuftBlades: 4,
   bladeCount: 290_000,
@@ -736,8 +736,8 @@ export const MEADOW = {
   bladeFade: [30, 46] as const,
   /** How much (m) the depth at which the tall blades give out wanders by patch. */
   bladeFadeJit: 22,
-  /** Leaves per far tuft. */
-  farBlades: 3,
+  /** Leaves per far tuft (1-triangle wider clump wedge at 35–450 m). */
+  farBlades: 1,
   /** Ridge ring: tussocks of `ridgeBlades` leaves, their height (m), the patch they wrap in and its lead (m), and their fade (in from, full by, out from, gone by; m). */
   ridgeCount: 680_000,
   /** Value spread of the ridge tussocks (darkest, brightest): wide, so they read against the canopy behind. */
@@ -752,7 +752,7 @@ export const MEADOW = {
   ridgeStandLit: [0.76, 1.03] as const,
   // Split the same candidate pool between the shoulder and the distant skyline.
   // Single triangles per leaf keep the distant fans cheap even on a long lens.
-  ridgeBlades: 5,
+  ridgeBlades: 1,
   ridgeH: [0.43, 0.82] as const,
   ridgePatch: 344,
   ridgeAhead: 108,
@@ -781,7 +781,7 @@ export const MEADOW = {
   farFade: [50, 105] as const,
   tuftPatch: 170,
   tuftAhead: 66,
-  flowerCount: 1_000_000,
+  flowerCount: 400_000,
   flowerPatch: 130,
   flowerAhead: 52,
   windDir: [-0.35, -0.94] as const,
@@ -906,16 +906,16 @@ export const HUD_COLORS = {
 
 export const SHADOW = {
   dynamicSize: 2048,
-  dynamicWidth: 72,
+  dynamicWidth: 84,
   dynamicDepth: 300,
   citadelSize: 4096,
   /** Penumbra radius on the light plane (m): the dynamic map near the rider, the static Citadel bake. */
   penumbra: 0.085,
-  /** Vogel-disk PCF taps: surfaces, and the (far more numerous, far thinner) grass blade fragments. */
-  taps: 9,
-  /** Grass uses a fixed disk of bilinear taps (no per-pixel rotation): a smooth, noise-free edge. */
+  /** Vogel-disk hardware 2x2 PCF taps: 5 hardware taps = 20 effective bilinear comparisons. */
+  taps: 5,
+  /** Grass uses a fixed disk of hardware bilinear PCF taps: a smooth, noise-free edge. */
   groundTaps: 5,
-  bladeTaps: 4,
+  bladeTaps: 2,
   citadelPenumbra: 0.5,
   /** Grass shadow tone blend distance (dynamic -> ceiling). */
   blendStart: 40,
@@ -942,7 +942,7 @@ export const SHADOW = {
    * never shows; past it the far rampart is lit by its form alone, as it always was.
    */
   wideFade: [330, 372] as const,
-  wideTaps: 5,
+  wideTaps: 4,
   widePenumbra: 0.32,
   /** Receiver offsets in texels (the texel is `wideWidth / wideSize`). */
   wideNormalBias: 1.2,

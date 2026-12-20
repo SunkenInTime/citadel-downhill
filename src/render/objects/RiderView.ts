@@ -18,16 +18,17 @@
 // power-slide and the rider sinks into the drift's stance with it; only a slide scrapes, so only a
 // slide throws sparks (a bright burst on the snap); rolled straight the tyres lift a little dust.
 import {
-  Group, Object3D, Mesh, SkinnedMesh, Vector3, Quaternion, Matrix4, CircleGeometry, MeshBasicNodeMaterial, DoubleSide, Euler,
-  type Material, type Texture,
+  BufferAttribute, Group, Object3D, Mesh, SkinnedMesh, Vector3, Quaternion, Matrix4, CircleGeometry, MeshBasicNodeMaterial, DoubleSide, Euler,
+  type BufferGeometry, type Material, type Texture,
 } from 'three/webgpu';
 import { uniform, vec4 } from 'three/tsl';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { RiderSnapshot } from '../../sim/RiderState';
 import { RIDER } from '../../config/look';
 import { col } from '../tsl/palette';
 import { riderMaterialFor, riderUniforms } from '../materials/RiderMaterial';
-import { type SunMap, LAYER_CASTER } from '../tsl/sunVisibility';
+import { type SunMap, LAYER_CASTER, LAYER_DYNAMIC } from '../tsl/sunVisibility';
 import type { BackField, CapeDrive } from '../../sim/cape/ClothSim';
 import { CAPE_SIM, DRIFT, GRIND, PHYS, TRICK, WALL } from '../../config/tuning';
 import { Particles } from './Particles';
@@ -47,10 +48,12 @@ const GRIP_IN_FOREARM_L = new Vector3(0.00439379, -0.08236206, -0.2655265);
 const GRIP_IN_FOREARM_R = new Vector3(-0.00439379, -0.08236206, -0.2655265);
 
 const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3(), v4 = new Vector3(), v5 = new Vector3(), v6 = new Vector3();
-const v7 = new Vector3(), v8 = new Vector3(), v9 = new Vector3(), v10 = new Vector3();
+const v7 = new Vector3(), v8 = new Vector3(), v9 = new Vector3(), v10 = new Vector3(), v11 = new Vector3();
 const q1 = new Quaternion(), q2 = new Quaternion(), q3 = new Quaternion(), q4 = new Quaternion(), q5 = new Quaternion(), q6 = new Quaternion();
 const e1 = new Euler();
 const m1 = new Matrix4(), m2 = new Matrix4(), m3 = new Matrix4();
+const SIDES = ['L', 'R'] as const;
+const CAPE_ANCHOR_NAMES = ['CapeAnchorLeft', 'CapeAnchorCenter', 'CapeAnchorRight'] as const;
 const X_AXIS = new Vector3(1, 0, 0);
 /** The spine's own long axis in the Torso bone's frame (lumbar joint to the base of the neck): twisting about it turns the shoulders without swinging the chest sideways. */
 const SPINE_AXIS = new Vector3(0, 0.26, -0.245).normalize();
@@ -187,8 +190,14 @@ export class RiderView {
   private bob = 0;
   private bobV = 0;
   readonly spokeAlpha = uniform(0);
+  /** Transient boot warm-up flag: keeps speed discs visible for 1 frame so their WebGPU pipeline compiles at boot. */
+  warmUpDiscs = false;
   private discs: Mesh[] = [];
   readonly meshes: Mesh[] = [];
+  private hairMeshes: Mesh[] = [];
+  private hairLods: { geo: BufferGeometry; nearCount: number; farStart: number; farCount: number }[] = [];
+  private hairFar = false;
+  private hairInit = false;
   /** Dorsal surfaces of the torso and hips, sampled from the skinned kit in each bone's frame. */
   private backs: { bone: Object3D; field: BackField }[] = [];
   private headLocal = new Vector3(0, 0.15, -0.07);
@@ -279,10 +288,14 @@ export class RiderView {
         // head's shadow
         if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
         const small = (m.geometry.boundingSphere?.radius ?? 1) < 0.085;
-        if (!/MetalAlloy|DarkTrim/.test(mat.name) && !strands && !small) m.layers.enable(LAYER_CASTER);
+        if (!/MetalAlloy|DarkTrim/.test(mat.name) && !strands && !small) {
+          m.layers.enable(LAYER_CASTER);
+          m.layers.enable(LAYER_DYNAMIC);
+        }
         m.frustumCulled = false;
         if (!shared.transparent) m.renderOrder = -5;
         this.meshes.push(m);
+        if (mat.name === 'Rider_Hair') this.hairMeshes.push(m);
         if ((m as SkinnedMesh).isSkinnedMesh) (m as SkinnedMesh).frustumCulled = false;
       }
     });
@@ -316,6 +329,59 @@ export class RiderView {
       this.discs.push(disc);
     }
     void vec4;
+  }
+
+  /** Append a clean ~25K-tri Meshopt LOD for Rider_Hair strands when viewed past 2.4 m. */
+  async prepareDistanceMeshes() {
+    if (!MeshoptSimplifier.supported || !this.hairMeshes.length) return;
+    await MeshoptSimplifier.ready;
+    for (const m of this.hairMeshes) {
+      const g = m.geometry;
+      if (!g.index || g.index.count < 6000) continue;
+      const src = g.index.array;
+      const count = src.length;
+      const tris = Math.floor(count / 3);
+      const posAttr = g.getAttribute('position');
+      let pos: Float32Array;
+      if (posAttr instanceof BufferAttribute && posAttr.array instanceof Float32Array && posAttr.itemSize === 3) {
+        pos = posAttr.array;
+      } else {
+        pos = new Float32Array(posAttr.count * 3);
+        for (let i = 0; i < posAttr.count; i++) {
+          pos[i * 3] = posAttr.getX(i);
+          pos[i * 3 + 1] = posAttr.getY(i);
+          pos[i * 3 + 2] = posAttr.getZ(i);
+        }
+      }
+      const [far] = MeshoptSimplifier.simplify(
+        new Uint32Array(src), pos, 3,
+        3 * Math.max(12, Math.floor(tris * 0.25)), 0.015, ['Permissive', 'Prune', 'ErrorAbsolute'],
+      );
+      if (!far.length || far.length >= count * 0.85) continue;
+      const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
+      indices.set(src, 0);
+      indices.set(far, count);
+      g.setIndex(new BufferAttribute(indices, 1));
+      g.setDrawRange(0, count);
+      this.hairLods.push({ geo: g, nearCount: count, farStart: count, farCount: far.length });
+    }
+  }
+
+  /** Swap Rider_Hair between full 103K tris (close-ups <= 2.4 m) and ~25K-tri LOD (chase/wide views). */
+  updateDetail(eye: Vector3) {
+    if (!this.hairLods.length) return;
+    const dx = eye.x - this.root.position.x;
+    const dy = eye.y - (this.root.position.y + 1.35);
+    const dz = eye.z - this.root.position.z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    const wantFar = !this.hairInit ? d2 > 2.4 * 2.4 : this.hairFar ? d2 > 2.25 * 2.25 : d2 > 2.55 * 2.55;
+    if (!this.hairInit || wantFar !== this.hairFar) {
+      this.hairFar = wantFar;
+      this.hairInit = true;
+      for (const l of this.hairLods) {
+        l.geo.setDrawRange(wantFar ? l.farStart : 0, wantFar ? l.farCount : l.nearCount);
+      }
+    }
   }
 
   private reset() {
@@ -403,27 +469,35 @@ export class RiderView {
    * and above the shoulder line and guarantees they start outside the back surface.
    */
   capeColliders(d: CapeDrive) {
-    const m = new Matrix4();
     d.backs.length = 0;
-    for (const b of this.backs) {
-      const e = m.copy(b.bone.matrixWorld).elements;
+    for (let bi = 0; bi < this.backs.length; bi++) {
+      const b = this.backs[bi];
+      const e = m1.copy(b.bone.matrixWorld).elements;
       const f = b.field;
-      for (const [axis, o] of [[f.ax, 0], [f.ay, 4], [f.az, 8]] as const) {
-        const l = Math.hypot(e[o], e[o + 1], e[o + 2]) || 1;
-        axis[0] = e[o] / l; axis[1] = e[o + 1] / l; axis[2] = e[o + 2] / l;
-      }
+      const lx = Math.hypot(e[0], e[1], e[2]) || 1;
+      f.ax[0] = e[0] / lx; f.ax[1] = e[1] / lx; f.ax[2] = e[2] / lx;
+      const ly = Math.hypot(e[4], e[5], e[6]) || 1;
+      f.ay[0] = e[4] / ly; f.ay[1] = e[5] / ly; f.ay[2] = e[6] / ly;
+      const lz = Math.hypot(e[8], e[9], e[10]) || 1;
+      f.az[0] = e[8] / lz; f.az[1] = e[9] / lz; f.az[2] = e[10] / lz;
       f.o[0] = e[12]; f.o[1] = e[13]; f.o[2] = e[14];
       d.backs.push(f);
     }
+    const caps = d.capsules;
+    const capLen = caps.length;
     let nc = 0;
     const cap = (a: Vector3, b: Vector3, r: number) => {
-      if (nc * 7 + 7 > d.capsules.length) return;
-      d.capsules.set([a.x, a.y, a.z, b.x, b.y, b.z, r], nc * 7);
+      const off = nc * 7;
+      if (off + 7 > capLen) return;
+      caps[off] = a.x; caps[off + 1] = a.y; caps[off + 2] = a.z;
+      caps[off + 3] = b.x; caps[off + 4] = b.y; caps[off + 5] = b.z;
+      caps[off + 6] = r;
       nc++;
     };
     const n = this.n;
     if (n.Head) { const c = n.Head.localToWorld(v1.copy(this.headLocal)); cap(c, c, this.headR); }
-    for (const side of ['L', 'R'] as const) {
+    for (let si = 0; si < 2; si++) {
+      const side = SIDES[si];
       const up = n[`UpperArm${side}`], fa = n[`Forearm${side}`];
       if (up && fa) cap(up.getWorldPosition(v1), fa.getWorldPosition(v2), 0.055);
     }
@@ -431,30 +505,34 @@ export class RiderView {
     d.capsuleCount = nc;
     let ne = 0;
     if (n.RearWheel) {
-      const e = m.copy(n.RearWheel.matrixWorld).elements;
+      const e = m1.copy(n.RearWheel.matrixWorld).elements;
       const lx = Math.hypot(e[0], e[1], e[2]) || 1;
       // the wheel spins about its own X: only that axis matters, build the other two from the bike
       const ax = v3.set(e[0] / lx, e[1] / lx, e[2] / lx);
       const up = v4.set(0, 1, 0).applyQuaternion(this.root.quaternion);
       const fw = v5.copy(ax).cross(up).normalize();
       const u2 = v6.copy(fw).cross(ax).normalize();
-      d.ellipsoids.set([e[12], e[13], e[14], ax.x, ax.y, ax.z, u2.x, u2.y, u2.z, fw.x, fw.y, fw.z, 0.07, 0.37, 0.37], 0);
+      const el = d.ellipsoids;
+      el[0] = e[12]; el[1] = e[13]; el[2] = e[14];
+      el[3] = ax.x; el[4] = ax.y; el[5] = ax.z;
+      el[6] = u2.x; el[7] = u2.y; el[8] = u2.z;
+      el[9] = fw.x; el[10] = fw.y; el[11] = fw.z;
+      el[12] = 0.07; el[13] = 0.37; el[14] = 0.37;
       ne = 1;
     }
     d.ellipsoidCount = ne;
     // collar: behind and above the shoulder line in the torso frame, and never inside the back
     const torso = n.Torso;
-    const names = ['CapeAnchorLeft', 'CapeAnchorCenter', 'CapeAnchorRight'] as const;
-    const outs = [d.al, d.ac, d.ar];
     for (let k = 0; k < 3; k++) {
-      const p = this.anchor(names[k], v1);
+      const p = this.anchor(CAPE_ANCHOR_NAMES[k], v1);
       if (torso) {
         const e = torso.matrixWorld.elements;
         p.x += e[8] * CAPE_SIM.collarBack + e[4] * CAPE_SIM.collarUp;
         p.y += e[9] * CAPE_SIM.collarBack + e[5] * CAPE_SIM.collarUp;
         p.z += e[10] * CAPE_SIM.collarBack + e[6] * CAPE_SIM.collarUp;
       }
-      for (const f of d.backs) {
+      for (let bi = 0; bi < d.backs.length; bi++) {
+        const f = d.backs[bi];
         const rx = p.x - f.o[0], ry = p.y - f.o[1], rz = p.z - f.o[2];
         const lx = rx * f.ax[0] + ry * f.ax[1] + rz * f.ax[2], ly = rx * f.ay[0] + ry * f.ay[1] + rz * f.ay[2], lz = rx * f.az[0] + ry * f.az[1] + rz * f.az[2];
         const gy = (ly - f.y0) / f.cell, gx = (lx - f.x0) / f.cell;
@@ -463,7 +541,8 @@ export class RiderView {
         const need = f.z[iy * f.nx + ix] + CAPE_SIM.skin * 0.5;
         if (lz < need) { p.x += f.az[0] * (need - lz); p.y += f.az[1] * (need - lz); p.z += f.az[2] * (need - lz); }
       }
-      outs[k][0] = p.x; outs[k][1] = p.y; outs[k][2] = p.z;
+      const out = k === 0 ? d.al : k === 1 ? d.ac : d.ar;
+      out[0] = p.x; out[1] = p.y; out[2] = p.z;
     }
   }
 
@@ -481,7 +560,7 @@ export class RiderView {
   private twoBone(upper: Object3D, lower: Object3D, effector: () => Vector3, target: Vector3, pole: Vector3) {
     const A = upper.getWorldPosition(v1);
     const B0 = lower.getWorldPosition(v2);
-    const C0 = effector().clone();
+    const C0 = v11.copy(effector());
     const l1 = A.distanceTo(B0), l2 = B0.distanceTo(C0);
     const toT = v3.copy(target).sub(A);
     let d = toT.length();
@@ -628,7 +707,7 @@ export class RiderView {
     if (x.bail > 0) this.trickPivot.rotation.set(x.bail * 7, x.bail * 2, x.bail * 5);
     this.spokeAlpha.value = Math.min(0.2, Math.max(0, (s.speed - 10) / 10) * 0.2);
     riderUniforms.speed.value = s.speed;
-    for (const d of this.discs) d.visible = this.spokeAlpha.value > 0.002;
+    for (const d of this.discs) d.visible = this.warmUpDiscs || this.spokeAlpha.value > 0.002;
     const last = this.last;
     last.look = lookLean; last.shoulder = shoulder; last.bars = bars; last.roll = roll; last.hip = hip; last.light = light - settle;
     last.railYaw = railYaw; last.sparks = 0;
@@ -807,11 +886,14 @@ export class RiderView {
       }
     }
     // the neck undoes most of the torso's pitch so the rider looks up the trail, not at the stem
-    if (n.Head) { n.Head.rotateX(0.06 - (torsoPitch + spine + reachPitch) * 0.85); n.Head.updateMatrixWorld(true); }
-
     // ---- head: eyes level and down the line. The head is turned toward where an upright rider
     // looking along the travel direction (and through the turn) would hold it, as far as a neck goes.
     if (n.Head) {
+      n.Head.rotateX(0.06 - (torsoPitch + spine + reachPitch) * 0.85);
+      // Update Head's own matrixWorld before reading its world quaternion, then update its subtree once.
+      n.Head.updateMatrix();
+      if (n.Head.parent) n.Head.matrixWorld.multiplyMatrices(n.Head.parent.matrixWorld, n.Head.matrix);
+      else n.Head.matrixWorld.copy(n.Head.matrix);
       const look = s.heading - lookLean + Math.sin(x.time * 0.4) * 0.04;
       q4.setFromEuler(e1.set(0.05 * wall + s.pitch * 0.5, look, 0, 'YXZ')).multiply(this.headRel);
       n.Head.getWorldQuaternion(q5);
@@ -823,13 +905,15 @@ export class RiderView {
       const cornering = Math.max(Math.abs(lean), Math.abs(carve), Math.abs(hip));
       const want = (0.5 + 0.3 * Math.max(wall, slide, grind, ground * sm(0.05, 0.3, cornering))) * (1 - sm(0.35, 1.1, rot)) * (1 - Math.min(1, x.bail * 4));
       if (ang > 1e-4 && want > 0) this.setWorldQuat(n.Head, q5.slerp(q4, want * Math.min(1, NECK / ang)));
+      else n.Head.updateMatrixWorld(true);
     }
 
     // ---- legs to pedals. In a slide the inside foot comes off and skims the turf; in a tailwhip
     // both feet are pulled up clear of the frame.
     const bikeQ = n.BikeRoot ? n.BikeRoot.getWorldQuaternion(q6) : q6.copy(r.quaternion);
     const kneeOut = 0.12 + 0.16 * tuck + 0.2 * wall + 0.1 * stand * go + 0.12 * curl + 0.08 * Math.max(brake, chute) + 0.1 * grind;
-    for (const side of ['L', 'R'] as const) {
+    for (let si = 0; si < 2; si++) {
+      const side = SIDES[si];
       const sg = side === 'L' ? -1 : 1;
       const pedal = side === 'L' ? n.PedalLeft : n.PedalRight;
       const thigh = n[`Thigh${side}`], shin = n[`Shin${side}`], boot = n[`Boot${side}`];
@@ -869,13 +953,13 @@ export class RiderView {
           pm.updateMatrixWorld(true);
         }
       }
-      this.soles[side]?.updateMatrixWorld(true);
     }
 
     // ---- arms to grips (wide for the banner, off the bars while they spin)
     const elbowBase = 0.3 + 0.55 * tuck + 0.5 * wall + 0.3 * slide + 0.3 * sprint + 0.25 * Math.max(0, sq) + 0.22 * stand * go * (1 - brake) - 0.12 * stand * (1 - go) + 0.2 * grind;
     last.handGap = 0;
-    for (const side of ['L', 'R'] as const) {
+    for (let si = 0; si < 2; si++) {
+      const side = SIDES[si];
       const sg = side === 'L' ? -1 : 1;
       const up = n[`UpperArm${side}`], fa = n[`Forearm${side}`];
       if (!up || !fa || !n.ForkGroup) continue;
@@ -892,7 +976,7 @@ export class RiderView {
       this.twoBone(up, fa, () => fa.localToWorld(v10.copy(effLocal)), tgt, pole);
       last.handGap = Math.max(last.handGap, fa.localToWorld(v10.copy(effLocal)).distanceTo(n.ForkGroup.localToWorld(v7.copy(gripLocal))));
     }
-    r.updateMatrixWorld(true);
+    // Every modified bone subtree above already updated its own matrixWorld; no redundant full-tree rebuild needed.
     // what was drawn (verification reads this): rolls in world, + = top to the right of travel
     const rollOf = (o: Object3D | undefined) => {
       if (!o) return 0;

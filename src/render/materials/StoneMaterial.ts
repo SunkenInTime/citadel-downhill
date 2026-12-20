@@ -10,7 +10,7 @@ import { MeshBasicNodeMaterial, DoubleSide, FrontSide, type Texture } from 'thre
 import {
   Fn, attribute, normalWorld, positionWorld, positionGeometry, cameraPosition, normalize, saturate, mix, vec3, vec2, float, dot,
   abs, max, min, faceDirection, smoothstep, pow, exp, floor, fract, sin, texture, uv, dFdx, dFdy, cross, inverseSqrt, varying,
-  instanceIndex, clamp, length, positionLocal, select, normalLocal, step, reflect, sqrt, If, fwidth,
+  instanceIndex, clamp, length, positionLocal, select, normalLocal, step, reflect, sqrt, If, fwidth, modelWorldMatrix,
 } from 'three/tsl';
 import { CITADEL, SKY_KEY, SUN_COLOR, AERIAL, SHADOW, SUN_DIR, CITADEL_PLACEMENT } from '../../config/look';
 import { QUALITY } from '../../config/quality';
@@ -53,7 +53,7 @@ export interface StoneOpts {
   /** The piece stands on the meadow with its origin at the ground (wall bays, turrets, gates, ramps). */
   foot?: boolean;
   /** Wall bays and turrets: which piece of the rampart (keys its far-field wall shadow and moss). */
-  rampart?: 'wall' | 'turretL' | 'turretS';
+  rampart?: 'wall' | 'turret';
   /** Course props (gates, aqueduct spans, ramps): lit as the Citadel, wherever on the course they stand. */
   citadel?: boolean;
   /** The piece's UVs index the props' palette-swatch map (stone, dome cream, bell brass). */
@@ -260,7 +260,7 @@ function citadelFill(N: N, ao: N, viewDir: N, extraLight = 0) {
 export function makeLimestone(ctx: StoneCtx, opts: { dome?: boolean; alabasterKit?: boolean } = {}, tex: StoneTex = {}) {
   const m = new MeshBasicNodeMaterial();
   m.name = opts.dome ? 'Citadel_DomeCream' : 'Citadel_Limestone';
-  m.side = opts.alabasterKit ? DoubleSide : FrontSide;
+  m.side = FrontSide;
   /** 1 on the inner spire: it stands in open sun behind the arch, wherever the static shadow bake had it. */
   let vSpire: N = float(0);
   if (!opts.alabasterKit) {
@@ -269,7 +269,7 @@ export function makeLimestone(ctx: StoneCtx, opts: { dome?: boolean; alabasterKi
     vSpire = varying(sp.flag, 'vCitSpire');
   }
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, viewDir } = commonInputs(!!opts.alabasterKit);
+    const { N: Ng, ao, viewDir } = commonInputs(false);
     let Nn: N = Ng;
     let grain: N = float(1);
     if (!opts.alabasterKit) {
@@ -339,12 +339,12 @@ export function makeLimestone(ctx: StoneCtx, opts: { dome?: boolean; alabasterKi
 export function makeCitadelKit(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {}) {
   const m = new MeshBasicNodeMaterial();
   m.name = 'Citadel_Kit';
-  m.side = DoubleSide;
+  m.side = FrontSide;
   const K = CITADEL_KIT;
   const foot = opts.foot ? 1 : 0;
   const vH: N = varying(positionGeometry.y, 'vCitKitY');
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, viewDir, V } = commonInputs(true);
+    const { N: Ng, ao, viewDir, V } = commonInputs(false);
     const p = positionWorld;
     const st = uv();
     const dist = length(p.sub(cameraPosition));
@@ -354,8 +354,15 @@ export function makeCitadelKit(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpt
     // the swatch map's own figure (veining, grain): a few percent of value, as on the Citadel
     const grain: N = swatch ? clamp(mix(float(1), grainOf(tex.map as Texture), CITADEL.mapGrain), 0.9, 1.08) : float(1);
 
-    const vis = kitVisSmooth(ctx, Ng);
-    const b = softBands(dot(Ng, sunDirNode).sub(0.1));
+    const sunDot = dot(Ng, sunDirNode);
+    const b = softBands(sunDot.sub(0.1));
+    const vis = float(0).toVar();
+    let needVis: N = b.a.add(b.b).greaterThan(0.001);
+    if (swatch) needVis = needVis.or(gold.greaterThan(0.5).and(sunDot.greaterThan(-0.2)));
+    if (opts.ramp) needVis = needVis.or(Ng.y.greaterThan(0.58).and(dist.lessThan(205)));
+    If(needVis, () => {
+      vis.assign(kitVisSmooth(ctx, Ng));
+    });
     const wA = b.a.mul(vis), wB = b.b.mul(vis);
     const wC = float(1).sub(wA).sub(wB);
     const aoK = smoothstep(K.ao[0], K.ao[1], ao);
@@ -464,14 +471,18 @@ export function makeRecess(ctx: StoneCtx) {
 export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {}) {
   const m = new MeshBasicNodeMaterial();
   m.name = 'Fortress_Stone';
-  m.side = DoubleSide;
+  m.side = FrontSide;
   const vInst: N = varying(attribute('kitInstId', 'float'), 'vKitInst');
   /** Height in the piece's own frame (the instance shear and offset never touch it). */
   const vH: N = varying(positionGeometry.y, 'vKitY');
+  // Vertex-hoist ultra-low-frequency world ageing fields (19 m fbm2 and 133 m flanks).
+  const alongV = positionWorld.z.add(positionWorld.x.mul(0.37));
+  const vBig: N = varying(fbm2(vec2(alongV, positionWorld.y.mul(1.5)).div(19)), 'vFortBig');
+  const vFlanks: N = opts.rampart ? varying(vnoise2(vec2(positionWorld.z.mul(0.0075), 4.6)), 'vFortFlanks') : float(0.5);
   const foot = opts.foot ? 1 : 0;
   const S = FORTRESS_SUN, L = FORTRESS_LIT, Sh = FORTRESS_SHADE, G = FORTRESS_GEOM, MO = FORTRESS_MOSS;
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, color, V } = commonInputs(true);
+    const { N: Ng, ao, color, V } = commonInputs(false);
     const kit = attribute('kitMat', 'float');
     const bid = attribute('blockId', 'float');
     const face = smoothstep(0.3, 0.7, color.y);
@@ -542,7 +553,7 @@ export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: Stone
     // --- block identity and world-space ageing
     const r1 = hash11(bid.mul(917.3).add(vInst.mul(13.37)).add(1.7));
     const along = p.z.add(p.x.mul(0.37));
-    const big = fbm2(vec2(along, p.y.mul(1.5)).div(19));
+    const big = vBig;
 
     // ================= VISUAL_BIBLE §7: M(p, N) =================
     // (4) solar desiccation vs sky-dew survival
@@ -609,12 +620,15 @@ export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: Stone
     const shade = vec3(0, 0, 0).toVar();
     const rimOut = float(0).toVar();
     If(D.lessThan(0.999), () => {
-      const spall = vnoise2(vec2(along, p.y).mul(0.95).add(vec2(3.1, 8.7)));
+      const spall = float(0.5).toVar();
+      If(detail.greaterThan(0.001), () => {
+        spall.assign(vnoise2(vec2(along, p.y).mul(0.95).add(vec2(3.1, 8.7))));
+      });
       const hN = saturate(h.div(G.walkwayH));
       const tiltUp = Nn.y.sub(Ng.y);
       const E = saturate(sky.sub(Sh.skyAt[0]).div(Sh.skyAt[1] - Sh.skyAt[0]).add(tiltUp.mul(Sh.relief))
         .add(r1.sub(0.5).mul(Sh.block).mul(detail.mul(0.6).add(0.4))).add(grain.sub(1).mul(Sh.albedo)).add(big.sub(0.5).mul(Sh.province))
-        .add(hN.sub(0.5).mul(Sh.height)).add(spall.sub(0.5).mul(0.08)).add(kit.mul(Sh.trim))).mul(1.08);
+        .add(hN.sub(0.5).mul(Sh.height)).add(spall.sub(0.5).mul(0.08).mul(detail)).add(kit.mul(Sh.trim))).mul(1.08);
       const open = rampOf(E, Sh.ramp).mul(mix(vec3(1, 1, 1), tint, Sh.tint)).mul(mix(float(0.45), float(1), aoS));
       const crev = mix(col(Sh.crevice[0]), col(Sh.crevice[1]), saturate(sky.mul(1.2)));
       const sC = mix(crev, open, face.mul(smoothstep(0.0, 0.35, aoS))).toVar();
@@ -673,7 +687,7 @@ export function makeFortressStone(ctx: StoneCtx, tex: StoneTex = {}, opts: Stone
     if (opts.rampart) {
       // Older, cool foundations, pale repair courses and quarry colour drift
       // across whole stretches of masonry, regardless of mesh boundaries.
-      const flanks = vnoise2(vec2(p.z.mul(0.0075), 4.6));
+      const flanks = vFlanks;
       const lime = smoothstep(0.27, 0.74, flanks.add(big.sub(0.5).mul(0.41)));
       const stone = mix(vec3(0.81, 0.93, 0.91), vec3(1.43, 1.28, 1.06), lime);
       const repair = float(0).toVar();
@@ -836,9 +850,15 @@ export function makeWallMoss(ctx: StoneCtx, form: 'cushion' | 'drape' | 'tuft' |
     // footprint widens around its root, so a far colony stays a colony instead of dissolving
     const at = attribute('mossAt', 'vec3');
     const dAt = length(at.sub(cameraPosition));
+    const nearLod = QUALITY.wallMoss.nearLod;
+    const winEnd = QUALITY.wallMoss.windowCushion;
     // past the near ring the colony hearts lose their clump lobes: the main lobes widen to cover for them
-    const grow = float(1).add(smoothstep(Wm.holdFrom[0], Wm.holdFrom[1], dAt).mul(Wm.hold)).add(smoothstep(Wm.nearLod - 12, Wm.nearLod + 4, dAt).mul(Wm.holdFar));
-    m.positionNode = at.add(positionLocal.sub(at).mul(grow));
+    const grow = float(1)
+      .add(smoothstep(Wm.holdFrom[0], Wm.holdFrom[1], dAt).mul(Wm.hold))
+      .add(smoothstep(nearLod - 12, nearLod + 4, dAt).mul(Wm.holdFar));
+    // dissolve distant 1 px cushions smoothly into the painted mossProvince bed before the window clips them
+    const fade = float(1).sub(smoothstep(winEnd - 25, winEnd, dAt));
+    m.positionNode = at.add(positionLocal.sub(at).mul(grow.mul(fade)));
   }
   const vInst: N = varying(inst, 'vMossInst');
   m.colorNode = Fn(() => {
@@ -943,7 +963,7 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
   const C = CLIFF_LOOK;
   const img = tex.map?.image as { width?: number } | undefined;
   const baked = !!(tex.map && img && (img.width ?? 0) >= 1024);
-  m.side = DoubleSide;
+  m.side = FrontSide;
   const top = opts.crown ?? 260;
   /** Height above the piece's own foot: where rock meets the terrace the sky is cut off. */
   const vH: N = varying(positionGeometry.y, 'vCliffY');
@@ -966,26 +986,53 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
   const shear = dip.mul(25).add(joint.mul(4).sub(2)).mul(rise);
   m.positionNode = positionLocal.add(vec3(retreat, height.mul(cut).add(bevel).mul(strata.w).negate(), shear));
   const vShelf: N = varying(worn, 'vRockShelf');
+  // Vertex-hoist ~50 m wavelength cliff province & damp fields into a single varying.
+  // Use vertex-stage normalLocal + modelWorldMatrix (never normalWorld, which reads front_facing on DoubleSide).
+  const nvV = normalLocal.transformDirection(modelWorldMatrix);
+  const wxV = abs(nvV.x), wzV = abs(nvV.z);
+  const invWV = float(1).div(wxV.add(wzV).add(0.001));
+  const pV = positionWorld;
+  const triV = (f: (u: N, v: N) => N): N =>
+    f(pV.z, pV.y).mul(wxV).add(f(pV.x.add(41.7), pV.y).mul(wzV)).mul(invWV);
+  const vCliffLow: N = varying(vec2(
+    triV((u, v) => fbm2lo(vec2(u.mul(0.019), v.mul(0.013)).add(vec2(9.1, 2.7)))),
+    triV((u, v) => fbm2lo(vec2(u, v).div(C.dampLen).add(vec2(31.7, 6.3)))),
+  ), 'vCliffLow');
   const kl = 1 / Math.hypot(C.key[0], C.key[1], C.key[2]);
   const key = vec3(C.key[0] * kl, C.key[1] * kl, C.key[2] * kl);
   m.colorNode = Fn(() => {
-    const { N: Ng, ao, color, viewDir } = commonInputs(true);
+    const { N: Ng, ao, color, viewDir } = commonInputs(false);
     const p = positionWorld;
     const st = uv();
     const dist = length(p.sub(cameraPosition));
-    const Nn: N = tex.normalMap ? bumpNormal(Ng, texture(tex.normalMap, st), float((tex.normalScale ?? 1) * tweak('cliffRelief', C.relief))) : Ng;
+    const Nn: N = Ng.toVar();
+    if (tex.normalMap) {
+      const dpxN: N = dFdx(p).toVar(), dpyN: N = dFdy(p).toVar();
+      const duxN: N = dFdx(st).toVar(), duyN: N = dFdy(st).toVar();
+      const cliffRelief = tweak('cliffRelief', C.relief);
+      const nFade = float(1).sub(smoothstep(550, 700, dist));
+      If(nFade.greaterThan(0.001), () => {
+        Nn.assign(bumpNormalGrad(Ng, texture(tex.normalMap!, st).grad(duxN, duyN), float((tex.normalScale ?? 1) * cliffRelief).mul(nFade), dpxN, dpyN, duxN, duyN));
+      });
+    }
 
-    // world-space fields, triplanar on the two walls: skip negligible projection (~40-50% fewer vnoise2 calls)
+    // world-space fields, triplanar on the two walls: skip minor projection (< 0.12) with smooth handoff
     const wx = abs(Ng.x), wz = abs(Ng.z);
-    const invW = float(1).div(wx.add(wz).add(0.001));
+    const wSum = wx.add(wz).add(1e-4);
+    const rx = wx.div(wSum), rz = wz.div(wSum);
+    const wX = select(rx.greaterThan(0.12), smoothstep(0.12, 0.22, rx).mul(wx), float(0));
+    const wZ = select(rz.greaterThan(0.12), smoothstep(0.12, 0.22, rz).mul(wz), float(0));
+    const useX = wX.greaterThan(0.0001).or(wZ.lessThanEqual(0.0001));
+    const wXSafe = select(wZ.lessThanEqual(0.0001), max(wX, float(1)), wX);
+    const invW = float(1).div(wXSafe.add(wZ));
     const tri = (f: (u: N, v: N) => N): N => {
       const acc = float(0).toVar();
-      If(wx.greaterThan(0.0005), () => { acc.addAssign(f(p.z, p.y).mul(wx)); });
-      If(wz.greaterThan(0.0005), () => { acc.addAssign(f(p.x.add(41.7), p.y).mul(wz)); });
+      If(useX, () => { acc.addAssign(f(p.z, p.y).mul(wXSafe)); });
+      If(wZ.greaterThan(0.0001), () => { acc.addAssign(f(p.x.add(41.7), p.y).mul(wZ)); });
       return acc.mul(invW);
     };
-    // bay-sized provinces: whole stretches of the face a value lighter or deeper
-    const province = tri((u, v) => fbm2lo(vec2(u.mul(0.019), v.mul(0.013)).add(vec2(9.1, 2.7))));
+    // bay-sized provinces (vertex-hoisted): whole stretches of the face a value lighter or deeper
+    const province = vCliffLow.x;
     // palette-knife strokes: a metre or two wide, tens of metres tall, wandering a little off vertical
     const stroke = tri((u, v) => vnoise2(vec2(u.mul(0.62).add(v.mul(0.035)), v.mul(0.028))).mul(0.6)
       .add(vnoise2(vec2(u.mul(1.7).sub(v.mul(0.05)), v.mul(0.07)).add(5.5)).mul(0.4))).sub(0.5);
@@ -1052,7 +1099,7 @@ export function makeCliff(ctx: StoneCtx, tex: StoneTex = {}, opts: StoneOpts = {
     // columns), spreads in colonies over the damp bays and hangs below ledges in short torn tongues.
     const up = max(smoothstep(0.45, 0.88, color.z), smoothstep(0.5, 0.82, Ng.y));
     const seam = float(1).sub(smoothstep(C.jointAo[0], C.jointAo[1], ao));
-    const damp = tri((u, v) => fbm2lo(vec2(u, v).div(C.dampLen).add(vec2(31.7, 6.3))));
+    const damp = vCliffLow.y;
     const wet = smoothstep(C.dampAt[0], C.dampAt[1], damp);
     const colony = tri((u, v) => vnoise2(vec2(u, v).div(C.colonyLen[0]).add(vec2(7.7, 3.1))).mul(0.58)
       .add(vnoise2(vec2(u, v).div(C.colonyLen[1]).add(11.3)).mul(0.42)));

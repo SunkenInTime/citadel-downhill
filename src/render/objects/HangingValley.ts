@@ -151,8 +151,7 @@ function waterfall() {
   mat.opacityNode = select(mist, spray, sheet);
   mat.colorNode = applyCliffAerial(mix(tint(L.water), tint(L.foam), foam), positionWorld, float(0.2), float(90));
   if (QUALITY.useMrt) {
-    const none = vec4(0, 0, 0, 0);
-    mat.mrtNode = QUALITY.gi > 0.5 ? mrt({ gbuf: none, nrm: none }) : mrt({ gbuf: none });
+    mat.mrtNode = mrt({ mask: vec4(0, 0, 0, 0) });
   }
   return { geo, mat };
 }

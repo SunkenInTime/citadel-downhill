@@ -10,7 +10,7 @@
 // painted slope behind it can never disagree.
 import { Matrix4, Vector2, Vector3, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three/webgpu';
 import {
-  Fn, uniform, vec2, vec3, vec4, float, smoothstep, mix, pow, saturate, dot, clamp, max, min, abs, sqrt, length, cameraPosition, texture,
+  Fn, uniform, frameGroup, vec2, vec3, vec4, float, smoothstep, mix, pow, saturate, dot, clamp, max, min, abs, sqrt, length, cameraPosition, texture,
 } from 'three/tsl';
 import { MEADOW, SUN_DIR, EMBANK } from '../../config/look';
 import { WALL_X } from '../../world/types';
@@ -27,40 +27,40 @@ export const WIND_DIR = vec2(MEADOW.windDir[0] / wl, MEADOW.windDir[1] / wl);
 const WIND_ACROSS = vec2(-MEADOW.windDir[1] / wl, MEADOW.windDir[0] / wl);
 
 export const meadowUniforms = {
-  time: uniform(0),
+  time: uniform(0).setGroup(frameGroup),
   /** Speed-driven streak gain (0..1+). */
-  flowGain: uniform(1),
+  flowGain: uniform(1).setGroup(frameGroup),
   /** Rear-wheel-to-front-wheel ground contact: bike position, unit heading (xz), 0 grounded .. 1 airborne. */
-  riderPos: uniform(new Vector3()),
-  riderFwd: uniform(new Vector2(0, -1)),
-  riderAir: uniform(0),
+  riderPos: uniform(new Vector3()).setGroup(frameGroup),
+  riderFwd: uniform(new Vector2(0, -1)).setGroup(frameGroup),
+  riderAir: uniform(0).setGroup(frameGroup),
 };
 
 /** Per-frame camera and rider state the instanced layers place themselves by. */
 export const meadowFrame = {
-  camXZ: uniform(new Vector2()),
+  camXZ: uniform(new Vector2()).setGroup(frameGroup),
   /** The camera itself, for the compute passes (which have no camera of their own). */
-  camPos: uniform(new Vector3()),
-  fwdXZ: uniform(new Vector2(0, -1)),
+  camPos: uniform(new Vector3()).setGroup(frameGroup),
+  fwdXZ: uniform(new Vector2(0, -1)).setGroup(frameGroup),
   /** Camera view axis (unit, world) and the cosine of the cone the compute passes cull outside of. */
-  camFwd: uniform(new Vector3(0, 0, -1)),
-  cullCos: uniform(0.5),
+  camFwd: uniform(new Vector3(0, 0, -1)).setGroup(frameGroup),
+  cullCos: uniform(0.5).setGroup(frameGroup),
   /** Camera view-projection matrix and clip-space sphere-padding scales (P[0][0]+1, P[1][1]+1) for exact frustum culling. */
-  viewProj: uniform(new Matrix4()),
-  projPad: uniform(new Vector2(2, 2)),
+  viewProj: uniform(new Matrix4()).setGroup(frameGroup),
+  projPad: uniform(new Vector2(2, 2)).setGroup(frameGroup),
   /** Conservative 2D XZ bounding cone of the view frustum for cheap pre-heightAt culling (coneCos = -2 disables). */
-  coneDirXZ: uniform(new Vector2(0, -1)),
-  coneCos: uniform(-2),
-  rider: uniform(new Vector3()),
-  riderSpeed: uniform(0),
+  coneDirXZ: uniform(new Vector2(0, -1)).setGroup(frameGroup),
+  coneCos: uniform(-2).setGroup(frameGroup),
+  rider: uniform(new Vector3()).setGroup(frameGroup),
+  riderSpeed: uniform(0).setGroup(frameGroup),
   /** 0..1.3: how hard the bike is working the grass (speed, carve lean). */
-  riderPush: uniform(0),
+  riderPush: uniform(0).setGroup(frameGroup),
   /** Camera-relative ground motion (world xz, m/s). */
-  camVel: uniform(new Vector2()),
+  camVel: uniform(new Vector2()).setGroup(frameGroup),
   /** tan(vfov / 2): lets screen-size limits follow the lens. */
-  tanHalfFov: uniform(0.47),
+  tanHalfFov: uniform(0.47).setGroup(frameGroup),
   /** World metres one pixel covers per metre of distance. */
-  pxAngle: uniform(0.001),
+  pxAngle: uniform(0.001).setGroup(frameGroup),
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -455,6 +455,25 @@ export const flowerDrift = Fn(([xz]: [N]) => {
   const knot = vnoise2(xz.div(3.7).add(vec2(1.7, 6.1)));
   return smoothstep(MEADOW.driftCut[0], MEADOW.driftCut[1], d.add(knot.sub(0.5).mul(0.12)));
 });
+
+/** 0..1 patch-scale depth jitter (subtract 0.5 for signed [-0.5, 0.5] fade jitter). */
+export const depthJitRaw = (xz: N): N =>
+  vnoise2(xz.div(MEADOW.fadePatch).add(vec2(9.7, 33.1))).mul(0.65)
+    .add(vnoise2(xz.div(MEADOW.fadePatch * 0.37).add(vec2(27.4, 5.2))).mul(0.35));
+
+/** 0..1 ridge tussock stand density field. */
+export const ridgeStandRaw = (xz: N): N =>
+  vnoise2(xz.div(MEADOW.ridgeStandSize).add(vec2(18.4, 7.7))).mul(0.62)
+    .add(vnoise2(xz.div(MEADOW.ridgeStandSize * 0.34).add(vec2(3.3, 22.1))).mul(0.38));
+
+/** 0..1 local group-lean field for near grass tufts. */
+export const groupLeanRaw = (xz: N): N =>
+  smoothstep(
+    0.22,
+    0.78,
+    vnoise2(xz.div(MEADOW.leanGroup).add(vec2(13.9, 44.2))).mul(0.7)
+      .add(vnoise2(xz.div(MEADOW.leanGroup * 0.4).add(vec2(2.1, 8.8))).mul(0.3)),
+  );
 
 /** Under the canopy: the ground the blades grow from and the dark between tufts. */
 export const groundDiffuse = Fn(([tone]: [N]) => {

@@ -10,10 +10,10 @@
 // means a reader outside the window would see the far side of it wrapped round: `window()` is the
 // mask every reader multiplies in, fading the map out before its edge.
 import {
-  RenderTarget, UnsignedByteType, LinearFilter, RepeatWrapping, QuadMesh, MeshBasicNodeMaterial, Vector2, type WebGPURenderer, type Texture,
+  RenderTarget, UnsignedByteType, LinearFilter, RepeatWrapping, QuadMesh, MeshBasicNodeMaterial, Vector2, type WebGPURenderer,
 } from 'three/webgpu';
 import {
-  Fn, uniform, texture, uv, vec2, vec4, float, fract, max, abs, length, clamp, dot, smoothstep, select, normalize, mix, sin, pow, texture as tex, If,
+  Fn, uniform, renderGroup, texture, uv, vec2, vec4, float, fract, max, abs, length, clamp, dot, smoothstep, select, mix, sin, pow, If,
 } from 'three/tsl';
 import { MEADOW } from '../../config/look';
 import { vnoise2 } from '../tsl/noise';
@@ -30,23 +30,27 @@ const CLOSE = [0.13, 0.3] as const;
 export class TrailMap {
   private rts: RenderTarget[];
   private quad: QuadMesh;
-  private mats: MeshBasicNodeMaterial[];
+  private mat: MeshBasicNodeMaterial;
+  private cur = 0;
+  private activeSec = 0;
+  private readonly prevTex: N;
+  private readonly readTex: N;
   readonly u = {
-    center: uniform(new Vector2()),
-    prevCenter: uniform(new Vector2()),
-    a: uniform(new Vector2()),
-    b: uniform(new Vector2()),
+    center: uniform(new Vector2()).setGroup(renderGroup),
+    prevCenter: uniform(new Vector2()).setGroup(renderGroup),
+    a: uniform(new Vector2()).setGroup(renderGroup),
+    b: uniform(new Vector2()).setGroup(renderGroup),
     /** 0 off the ground; otherwise how hard the tyre is working the grass (speed, carve lean). */
-    on: uniform(0),
-    dt: uniform(0),
-    land: uniform(new Vector2(1e6, 1e6)),
-    landK: uniform(0),
-    landR: uniform(1.2),
+    on: uniform(0).setGroup(renderGroup),
+    dt: uniform(0).setGroup(renderGroup),
+    land: uniform(new Vector2(1e6, 1e6)).setGroup(renderGroup),
+    landK: uniform(0).setGroup(renderGroup),
+    landR: uniform(1.2).setGroup(renderGroup),
   };
-  /** Sampler node source, swapped each frame. */
+  /** Sampler node source, swapped each ping-pong update. */
   readonly readNode: N;
 
-  constructor(res = 1024) {
+  constructor(res = 512) {
     this.rts = [0, 1].map(() => {
       const rt = new RenderTarget(res, res, { type: UnsignedByteType, depthBuffer: false });
       rt.texture.magFilter = rt.texture.minFilter = LinearFilter;
@@ -54,23 +58,24 @@ export class TrailMap {
       rt.texture.generateMipmaps = false;
       return rt;
     });
-    // rts[0] is the persistent state (what readers sample); rts[1] is scratch.
-    const copy = new MeshBasicNodeMaterial();
-    copy.outputNode = texture(this.rts[1].texture, uv());
-    this.mats = [this.makeMat(this.rts[0].texture), copy];
-    this.quad = new QuadMesh(this.mats[0]);
-    this.readNode = tex(this.rts[0].texture);
+    // Ping-pong directly between rts[0] and rts[1]: no redundant full-screen copy pass.
+    this.prevTex = texture(this.rts[0].texture);
+    this.readTex = texture(this.rts[0].texture);
+    this.mat = this.makeMat();
+    this.quad = new QuadMesh(this.mat);
+    this.readNode = this.readTex;
   }
 
-  private makeMat(prev: Texture) {
+  private makeMat() {
     const u = this.u;
+    const prevTex = this.prevTex;
     const m = new MeshBasicNodeMaterial();
     m.outputNode = Fn(() => {
       const st = uv();
       const S = float(TRAIL_SIZE);
       const w = u.center.add(fract(st.mul(S).sub(u.center).div(S).add(0.5)).sub(0.5).mul(S));
       const fresh = max(abs(w.x.sub(u.prevCenter.x)), abs(w.y.sub(u.prevCenter.y))).greaterThan(TRAIL_SIZE / 2 - 0.5);
-      const old = select(fresh, vec4(0.5, 0.5, 0, 0), texture(prev, st));
+      const old = select(fresh, vec4(0.5, 0.5, 0, 0), prevTex.sample(st));
       const decB = max(old.z.sub(u.dt.div(MEADOW.trailRecover)), 0);
       const decA = max(old.w.sub(u.dt.div(1.5)), 0);
       // distance to the wheel segment, and the way out from it
@@ -104,7 +109,7 @@ export class TrailMap {
     return m;
   }
 
-  get texture() { return this.rts[0].texture; }
+  get texture() { return this.rts[this.cur].texture; }
 
   /** 1 inside the rider-centred window, fading to 0 before the toroidal wrap. */
   window = (xz: N): N => {
@@ -119,7 +124,7 @@ export class TrailMap {
    * the corridor as the bike passes. `landed`: the disc a landing throws flat. All zero outside the window.
    */
   sample = (xz: N, phase: N = float(0)) => {
-    const s: N = texture(this.rts[0].texture, fract(xz.div(TRAIL_SIZE))).level(float(0));
+    const s: N = this.readTex.sample(fract(xz.div(TRAIL_SIZE))).level(float(0));
     const win = this.window(xz);
     const v: N = s.z;
     const trench = float(0).toVar();
@@ -146,21 +151,44 @@ export class TrailMap {
 
   update(renderer: WebGPURenderer, cx: number, cz: number, ax: number, az: number, bx: number, bz: number, power: number, dt: number) {
     const u = this.u;
+    if (power > 0 || u.landK.value > 0) {
+      this.activeSec = Math.max(MEADOW.trailRecover, 1.5) + 0.2;
+    } else if (dt <= 0 || this.activeSec <= 0) {
+      u.prevCenter.value.copy(u.center.value);
+      u.center.value.set(cx, cz);
+      return;
+    } else {
+      this.activeSec = Math.max(0, this.activeSec - dt);
+    }
     u.prevCenter.value.copy(u.center.value);
     u.center.value.set(cx, cz);
     u.a.value.set(ax, az);
     u.b.value.set(bx, bz);
     u.on.value = power;
     u.dt.value = dt;
+    const next = this.cur ^ 1;
+    this.prevTex.value = this.rts[this.cur].texture;
     const prev = renderer.getRenderTarget();
-    this.quad.material = this.mats[0];
-    renderer.setRenderTarget(this.rts[1]);
-    this.quad.render(renderer);
-    this.quad.material = this.mats[1];
-    renderer.setRenderTarget(this.rts[0]);
+    renderer.setRenderTarget(this.rts[next]);
     this.quad.render(renderer);
     renderer.setRenderTarget(prev);
+    this.cur = next;
+    this.readTex.value = this.rts[this.cur].texture;
     u.landK.value = Math.max(0, u.landK.value - dt * 8);
+  }
+
+  /** Compile the trail decay/stamp WebGPU render pipeline behind the loading screen so the first roll doesn't hitch. */
+  warmUp(renderer: WebGPURenderer) {
+    const next = this.cur ^ 1;
+    this.prevTex.value = this.rts[this.cur].texture;
+    this.u.on.value = 0;
+    this.u.dt.value = 0;
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.rts[next]);
+    this.quad.render(renderer);
+    renderer.setRenderTarget(prev);
+    this.cur = next;
+    this.readTex.value = this.rts[this.cur].texture;
   }
 
   /** k 0..1 from the landing's impact: harder landings throw a wider, deeper disc. */
@@ -168,5 +196,6 @@ export class TrailMap {
     this.u.land.value.set(x, z);
     this.u.landK.value = k;
     this.u.landR.value = 0.8 + 0.9 * k;
+    if (k > 0) this.activeSec = Math.max(this.activeSec, 1.7);
   }
 }

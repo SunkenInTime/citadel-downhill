@@ -17,7 +17,7 @@ import {
 } from 'three/webgpu';
 import {
   Fn, attribute, cameraPosition, normalize, saturate, mix, float, vec2, vec3, vec4, dot, max, min, abs, floor, cross, cos, sin, length, clamp,
-  smoothstep, texture, textureLoad, ivec2, varying, select, log2, screenSize, positionWorld, fwidth, fract, exp2,
+  smoothstep, texture, textureLoad, ivec2, varying, select, log2, screenSize, positionWorld, fwidth, fract, exp2, If,
 } from 'three/tsl';
 import { SpruceLine } from './SpruceLine';
 import { SUN_COLOR } from '../../config/look';
@@ -174,7 +174,7 @@ export class PineForest {
       group.push(sites[i], sites[i + 1], sites[i + 2], sites[i + 3]);
     }
     this.rim = new SpruceLine(rim);
-    this.group.add(this.rim.mesh);
+    this.group.add(this.rim.mesh, this.rim.farMesh);
     const inst = new Float32Array(far);
     const geo = stripGeometry(data);
     geo.setAttribute('copse', new InstancedBufferAttribute(inst, 4));
@@ -286,40 +286,48 @@ export class PineForest {
       const nrm: N = vec3(0, 0, 0).toVar();
       const crown: N = vec3(0, 0, 0).toVar();
       const dense: N = float(0).toVar();
+      const wSum: N = float(0).toVar();
       const tiles: N[] = [vT01.xy, vT01.zw, vT2.xy];
       const weights: N[] = [vW.x, vW.y, vW.z];
       for (let k = 0; k < 3; k++) {
-        const tile: N = floor(tiles[k].add(0.5));
-        // capture basis, decoded from its grid node (matches the baked table to 1e-15)
-        const a = tile.x.mul(2 / (GRID - 1)).sub(1), b = tile.y.mul(2 / (GRID - 1)).sub(1);
-        const vo: N = normalize(vec3(a.add(b).mul(0.5), float(1).sub(max(abs(a), abs(b))), a.sub(b).mul(0.5)));
-        const vr: N = normalize(vec3(vo.z, 0, vo.x.negate()));
-        const vu: N = cross(vo, vr);
-        const proj = (p: N): N => vec2(dot(p, vr), dot(p, vu).negate()).div(WIDTH);
-        const base: N = proj(pl).add(0.5);
-        const slope: N = proj(ray).div(dot(ray, vo));
-        const centerDepth = dot(pl, vo);
-        const origin: N = tile.mul(CELL);
-        let st: N = base;
-        for (let i = 0; i < 2; i++) {
-          const texel: N = clamp(floor(st.mul(CELL)), 0, CELL - 1).add(origin);
-          const depth = textureLoad(geometry, ivec2(texel.x as N, texel.y as N)).a;
-          st = base.add(slope.mul(float(1).sub(depth.mul(2)).mul(RADIUS).sub(centerDepth)));
-        }
-        const inside = select(max(abs(st.x.sub(0.5)), abs(st.y.sub(0.5))).lessThan(0.5), float(1), float(0));
-        const p: N = origin.add(clamp(st.mul(CELL), 0.5, CELL - 0.5)).div(ATLAS);
-        const c: N = (texture(albedo, p) as N).level(lod);
-        const n: N = (texture(geometry, p) as N).level(lod).xyz.mul(2).sub(1);
-        const w: N = weights[k].mul(c.a).mul(inside);
-        acc.addAssign(vec4(c.rgb.mul(w), w));
-        nrm.addAssign(n.mul(w));
-        // coverage gradient (cell x right, cell y down) -> outward crown lean in copse space
-        const a0: N = (texture(albedo, p) as N).level(lodC).a;
-        const gx: N = (texture(albedo, p.add(vec2(step, 0))) as N).level(lodC).a.sub(a0);
-        const gy: N = (texture(albedo, p.add(vec2(0, step))) as N).level(lodC).a.sub(a0);
-        dense.addAssign(a0.mul(weights[k]));
-        crown.addAssign(vo.mul(0.28).add(vr.mul(gx.negate().mul(5.5))).add(vu.mul(gy.mul(4.0))).add(vec3(0, 0.22, 0)).mul(weights[k]));
+        If(weights[k].greaterThan(0.02), () => {
+          const tile: N = floor(tiles[k].add(0.5));
+          // capture basis, decoded from its grid node (matches the baked table to 1e-15)
+          const a = tile.x.mul(2 / (GRID - 1)).sub(1), b = tile.y.mul(2 / (GRID - 1)).sub(1);
+          const vo: N = normalize(vec3(a.add(b).mul(0.5), float(1).sub(max(abs(a), abs(b))), a.sub(b).mul(0.5)));
+          const vr: N = normalize(vec3(vo.z, 0, vo.x.negate()));
+          const vu: N = cross(vo, vr);
+          const proj = (p: N): N => vec2(dot(p, vr), dot(p, vu).negate()).div(WIDTH);
+          const base: N = proj(pl).add(0.5);
+          const slope: N = proj(ray).div(dot(ray, vo));
+          const centerDepth = dot(pl, vo);
+          const origin: N = tile.mul(CELL);
+          const texel0: N = clamp(floor(base.mul(CELL)), 0, CELL - 1).add(origin);
+          const depth0 = textureLoad(geometry, ivec2(texel0.x as N, texel0.y as N)).a;
+          const st: N = base.add(slope.mul(float(1).sub(depth0.mul(2)).mul(RADIUS).sub(centerDepth))).toVar();
+          If(cardPx.greaterThanEqual(35), () => {
+            const texel1: N = clamp(floor(st.mul(CELL)), 0, CELL - 1).add(origin);
+            const depth1 = textureLoad(geometry, ivec2(texel1.x as N, texel1.y as N)).a;
+            st.assign(base.add(slope.mul(float(1).sub(depth1.mul(2)).mul(RADIUS).sub(centerDepth))));
+          });
+          const inside = select(max(abs(st.x.sub(0.5)), abs(st.y.sub(0.5))).lessThan(0.5), float(1), float(0));
+          const p: N = origin.add(clamp(st.mul(CELL), 0.5, CELL - 0.5)).div(ATLAS);
+          const c: N = (texture(albedo, p) as N).level(lod);
+          const n: N = (texture(geometry, p) as N).level(lod).xyz.mul(2).sub(1);
+          const w: N = weights[k].mul(c.a).mul(inside);
+          acc.addAssign(vec4(c.rgb.mul(w), w));
+          nrm.addAssign(n.mul(w));
+          wSum.addAssign(weights[k]);
+          // coverage gradient (cell x right, cell y down) -> outward crown lean in copse space
+          const a0: N = (texture(albedo, p) as N).level(lodC).a;
+          const gx: N = (texture(albedo, p.add(vec2(step, 0))) as N).level(lodC).a.sub(a0);
+          const gy: N = (texture(albedo, p.add(vec2(0, step))) as N).level(lodC).a.sub(a0);
+          dense.addAssign(a0.mul(weights[k]));
+          crown.addAssign(vo.mul(0.28).add(vr.mul(gx.negate().mul(5.5))).add(vu.mul(gy.mul(4.0))).add(vec3(0, 0.22, 0)).mul(weights[k]));
+        });
       }
+      const invW: N = float(1).div(max(wSum, 1e-4));
+      const denseN: N = dense.mul(invW);
       const alb: N = acc.rgb.div(max(acc.a, 1e-4));
       const nBake: N = normalize(nrm.add(vec3(0, 1e-4, 0)));
       // far away the crown carries the light (the baked needles average to nothing); near, the
@@ -350,7 +358,7 @@ export class PineForest {
       const shade: N = mix(col(PINES.shade), col(PINES.skyFill), saturate(nw.y.mul(0.5).add(0.25)).mul(0.25)).mul(mix(float(0.75), float(1.15), tone)).mul(tint);
       const skirt = mix(float(0.8), float(1), smoothstep(0.02, 0.3, vHeight));
       // deep inside a dense mass the boughs shade each other: the forest's interior goes pine-black
-      const ao = mix(float(1), float(0.7), smoothstep(0.6, 0.98, dense).mul(float(1).sub(upper.mul(0.5))));
+      const ao = mix(float(1), float(0.7), smoothstep(0.6, 0.98, denseN).mul(float(1).sub(upper.mul(0.5))));
       const c: N = mix(shade, lit.mul(col(SUN_COLOR)), D.mul(shelf).min(1)).mul(skirt).mul(ao).mul(mix(float(0.8), float(1), shelf));
       // distance: like the meadow, a copse pales into the far-meadow air, never into grey haze;
       // a little more at its foot, so a far belt stands in the valley's mist
@@ -358,7 +366,7 @@ export class PineForest {
       const far = mix(farMeadowColor(dir), skyColor(dir), 0.3);
       const air = float(1).sub(hazeTransmit(positionWorld)).mul(PINES.air).mul(mix(float(1.35), float(1), smoothstep(0.0, 0.5, vHeight)));
       // coverage: re-sharpened to a pixel-wide edge so a far silhouette keeps its stepped tiers
-      const cov: N = acc.a;
+      const cov: N = acc.a.mul(invW);
       const covS = saturate(cov.sub(0.42).div(max(fwidth(cov), 1e-4)).add(0.5));
       const outCol = mix(mix(c, far, saturate(air)), hazeColor(dir), endlessVeil(positionWorld));
       return vec4(outCol, covS);

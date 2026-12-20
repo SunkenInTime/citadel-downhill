@@ -1,6 +1,6 @@
 // Game state machine (Boot, Title, Run, Finish, Results) with a fixed 120 Hz sim and an
 // interpolated render. Render, audio and UI read snapshots and events; they never write sim state.
-import { Vector3, Matrix4, Box3 } from 'three/webgpu';
+import { Vector3, Matrix4, Box3, type Mesh, type Material, type Texture } from 'three/webgpu';
 import { DT, PHYS, TITLE_VISTA, DRIFT, GRIND } from '../config/tuning';
 import { HUD_COLORS } from '../config/look';
 import { EventBus, type GameEvent } from '../core/events';
@@ -159,9 +159,55 @@ export class Game {
       const g = this.models[id];
       if (g) this.perchTop[id] = new Box3().setFromObject(g.scene).max.y;
     }
+    // Snapshot unused PBR slots (roughness/metalness/AO/emissive maps) across all GLBs before
+    // view.init replaces materials on rider/citadel scenes, while keeping every live map/normalMap intact.
+    const liveTex = new Set<Texture>();
+    const liveImg = new Set<unknown>();
+    const unusedCandidates = new Set<Texture>();
+    const unusedMats = new Set<Material>();
+    for (const [id, gltf] of Object.entries(this.models)) {
+      if (!gltf) continue;
+      const isRampart = id === 'wall' || id === 'wallB' || id === 'wallC' || id === 'turretL' || id === 'turretLB' || id === 'turretS';
+      gltf.scene.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          unusedMats.add(mat);
+          const s = mat as unknown as {
+            map?: Texture | null; normalMap?: Texture | null; roughnessMap?: Texture | null;
+            metalnessMap?: Texture | null; aoMap?: Texture | null; emissiveMap?: Texture | null;
+          };
+          const dropMoss = isRampart && mat.name === 'Fortress_Moss';
+          for (const t of [s.map, s.normalMap]) {
+            if (!t) continue;
+            if (dropMoss) unusedCandidates.add(t);
+            else {
+              liveTex.add(t);
+              if (t.image) liveImg.add(t.image);
+            }
+          }
+          for (const t of [s.roughnessMap, s.metalnessMap, s.aoMap, s.emissiveMap]) {
+            if (t) unusedCandidates.add(t);
+          }
+        }
+      });
+    }
     telemetry.assetErrors = loaded.errors;
     this.view = new GameView(this.canvas, linked);
     await this.view.init(course, this.models, pines, linked);
+    // Release unused GLB textures, replaced GLB PBR materials, and all GLTF containers/parsers now that
+    // the scene holds only the live geometries, node materials and active textures.
+    for (const t of unusedCandidates) {
+      if (liveTex.has(t)) continue;
+      t.dispose();
+      if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap && !liveImg.has(t.image) && t.image.width > 0) {
+        t.image.close();
+      }
+    }
+    for (const mat of unusedMats) mat.dispose();
+    this.models = {};
     if (linked) this.view.setPractice(course, this.practice.spots);
     telemetry.backend = this.view.isWebGPU ? 'webgpu' : 'webgl2-fallback';
     const dev = (this.view.renderer.backend as unknown as { device?: GPUDevice }).device;
@@ -216,24 +262,54 @@ export class Game {
    * and wait for the GPU to finish each one before the title is allowed to appear.
    */
   private async warmUp(dev: GPUDevice | undefined) {
-    // every kit piece is drawn during the warm-up wherever it stands (aqueducts, gates, the
-    // alabaster causeway far down the course), and one spray particle, so no pipeline is first
-    // built in the middle of a run
-    // Warm up one mesh per distinct material (not every spatial chunk) so all pipelines compile up front
+    // Compile EVERY distinct material's WebGPU render pipeline behind the loading screen —
+    // including meshes that start hidden or empty at z=0 (wheel speed discs, speed-lines, wind-rings,
+    // distant Fortress LOD buckets, WallMoss pools, particle-puffs) and TrailMap's quad pass —
+    // so zero pipelines are lazily compiled mid-ride.
     const seenMat = new Set<unknown>();
-    const kit: typeof this.view.fortress.group.children = [];
-    for (const m of this.view.fortress ? [...this.view.fortress.group.children, ...this.view.fortress.moss.group.children] : []) {
-      const mat = (m as { material?: unknown }).material;
-      if (mat && !seenMat.has(mat)) { seenMat.add(mat); kit.push(m); }
-    }
-    for (const m of kit) m.frustumCulled = false;
+    const saved: Array<{
+      obj: { visible: boolean; frustumCulled: boolean; count?: number };
+      visible: boolean;
+      frustumCulled: boolean;
+      count?: number;
+    }> = [];
+    this.view.scene.traverse((o) => {
+      const m = o as unknown as { isMesh?: boolean; isInstancedMesh?: boolean; material?: unknown; visible: boolean; frustumCulled: boolean; count?: number };
+      if (!m.isMesh || !m.material) return;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (!mat || seenMat.has(mat)) return;
+      seenMat.add(mat);
+      saved.push({ obj: m, visible: m.visible, frustumCulled: m.frustumCulled, count: m.isInstancedMesh ? m.count : undefined });
+      m.visible = true;
+      m.frustumCulled = false;
+      if (m.isInstancedMesh && (m.count ?? 0) === 0) m.count = 1;
+    });
     this.view.particles.emit('grass', this.s.x, this.s.y, this.s.z, 1, 0);
+    this.view.trail?.warmUp(this.view.renderer);
     for (let i = 0; i < 4; i++) {
-      this.frame();
+      // Force SpeedBlur_P1 (+ Bloom), wheel speed discs, and WindFx lines/rings to draw on frame 0
+      // while the rider is stationary so zero WebGPU pipelines lazily compile mid-ride.
+      if (this.view.pipeline) this.view.pipeline.warmUpBlur = i === 0;
+      if (this.view.rider) this.view.rider.warmUpDiscs = i === 0;
+      if (this.view.windfx) this.view.windfx.warmUpFx = i === 0;
+      try {
+        this.frame();
+      } finally {
+        if (this.view.pipeline) this.view.pipeline.warmUpBlur = false;
+        if (this.view.rider) this.view.rider.warmUpDiscs = false;
+        if (this.view.windfx) this.view.windfx.warmUpFx = false;
+      }
+      if (i === 0) {
+        // Restore hidden/empty meshes after frame 0 compiled their pipelines
+        for (const s of saved) {
+          s.obj.visible = s.visible;
+          s.obj.frustumCulled = s.frustumCulled;
+          if (s.count !== undefined) s.obj.count = s.count;
+        }
+      }
       if (dev?.queue?.onSubmittedWorkDone) await dev.queue.onSubmittedWorkDone();
       else await new Promise((r) => setTimeout(r, 60));
     }
-    for (const m of kit) m.frustumCulled = true;
     this.view.particles.clear();
     resetFrameWindow();
   }
@@ -611,9 +687,10 @@ export class Game {
 
   private frame() {
     const now = performance.now();
-    let dt = (now - this.last) / 1000;
+    const rawDtMs = now - this.last;
+    let dt = rawDtMs / 1000;
     this.last = now;
-    recordFrame(dt * 1000);
+    recordFrame(rawDtMs);
     dt = Math.min(dt, 0.1);
     if (this.mode === 'park' && this.practice.slow) dt *= 0.5;
     if (this.frozen) dt = 0;
@@ -687,6 +764,7 @@ export class Game {
         const off = this.s.z * 0.985;
         const xShift = (this.course.wallX(this.s.z) - 30) * 0.45;
         this.view.citadel.group.position.set(CITADEL_PLACEMENT.pos[0] + xShift, CITADEL_PLACEMENT.pos[1] + (endlessBaseY(off) - 300), CITADEL_PLACEMENT.pos[2] + off);
+        this.view.citadel.group.updateMatrixWorld(true);
         this.slideCitadelShadow();
         // the range slides with the horizon too (snapped, so its two instance matrices rarely change)
         const mz = Math.round(off / 8) * 8;
@@ -733,6 +811,8 @@ export class Game {
       this.hud.anchor.x = Math.min(0.85, Math.max(0.15, ap.x * 0.5 + 0.5 + 0.08));
       this.hud.anchor.y = 0.5 - ap.y * 0.5;
       const grounded = s.mode === 'ground';
+      const drsActive = (this.state === 'run' || this.state === 'title') && !this.frozen && !this.shot && !document.hidden;
+      this.view.updateResolution(rawDtMs, now, drsActive);
       this.view.render({
         snap, time: this.time, flightTime: this.state === 'title' ? this.time : s.runTime, dt, tier: s.tier, glide: s.gliding ? 1 : 0, grounded,
         flowGain: 0.7 + s.tier * 0.15, landed: this.landedPop, blurSpeed: s.speed, frozen: this.frozen,
@@ -742,6 +822,9 @@ export class Game {
       telemetry.wideRenders = this.view.wideRenders;
       telemetry.triangles = this.view.triangles;
       telemetry.cpuRenderMs = +this.view.frameMs.toFixed(2);
+      if (this.view.scaler && (!telemetry.resolution || (telemetry.frames & 7) === 0 || this.view.scaler.width !== telemetry.resolution.width || this.view.scaler.height !== telemetry.resolution.height)) {
+        telemetry.resolution = this.view.scaler.snapshot();
+      }
       this.hud.update(dt, {
         time: s.runTime, flow: s.flow, lineOpen: s.line.open, lineTotal: s.line.total, mult: s.line.mult, score: s.score,
         endless: this.mode === 'endless', distance: s.distance,

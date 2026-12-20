@@ -3,7 +3,7 @@
 import {
   WebGPURenderer, Scene, Vector3, Vector2, Matrix4, NoToneMapping, SRGBColorSpace, PerspectiveCamera, type Object3D,
 } from 'three/webgpu';
-import { positionLocal, uniform, vec3 } from 'three/tsl';
+import { positionLocal, renderGroup, uniform, vec3 } from 'three/tsl';
 import { POST, SHADOW, CITADEL_PLACEMENT, SUN_DIR } from '../config/look';
 import { QUALITY } from '../config/quality';
 import { CAPE_SIM } from '../config/tuning';
@@ -11,7 +11,7 @@ import type { Course } from '../world/Course';
 import type { RiderSnapshot } from '../sim/RiderState';
 import { skyBackground, skyUniforms } from './tsl/skyColor';
 import { TerrainGPU } from './tsl/terrainSample';
-import { SunMap, makeCasterMaterial, LAYER_CASTER, LAYER_CITADEL, LAYER_KIT } from './tsl/sunVisibility';
+import { SunMap, makeCasterMaterial, LAYER_CASTER, LAYER_CITADEL, LAYER_KIT, LAYER_DYNAMIC } from './tsl/sunVisibility';
 import { meadowUniforms } from './tsl/wind';
 import { PHYS } from '../config/tuning';
 import { aerialUniforms } from './tsl/aerial';
@@ -36,6 +36,7 @@ import { Ghost } from './objects/Ghost';
 import { Whitebox, Workbench } from './Whitebox';
 import type { TestSpot } from '../world/course/yard';
 import { Pipeline } from './post/Pipeline';
+import { ResolutionScaler } from './ResolutionScaler';
 import { CameraDirector } from './camera/CameraDirector';
 import type { Models } from './assets';
 import type { CapeDrive } from '../sim/cape/ClothSim';
@@ -49,7 +50,14 @@ export class GameView {
   private practice = false;
   readonly director: CameraDirector;
   pipeline!: Pipeline;
+  scaler!: ResolutionScaler;
+  renderW = 1920;
+  renderH = 1080;
   readonly dyn: SunMap;
+  private readonly dynStatic: SunMap;
+  private dynStaticAt = new Vector3(Infinity, 0, 0);
+  private dynStaticBuild = -1;
+  private tmpDynCenter = new Vector3();
   readonly cit: SunMap;
   /**
    * The rampart's own shadow map: a long strip of the wall ahead of the camera, static kit only,
@@ -61,7 +69,7 @@ export class GameView {
   private wideBuild = -1;
   /** How many times the wide map has been drawn (telemetry: it should tick once per `wideStep` of travel). */
   wideRenders = 0;
-  private casterCam = uniform(new Vector3());
+  private casterCam = uniform(new Vector3()).setGroup(renderGroup);
   private casterMat;
   terrainGPU!: TerrainGPU;
   trail!: TrailMap;
@@ -86,6 +94,9 @@ export class GameView {
   private citadelBakeZ = 0;
   private prevWheel = new Vector3();
   private capeAcc = 0;
+  private capeCollar = new Vector3();
+  private capeUploaded = false;
+  private capeShifted = false;
   private tmpWideCenter = new Vector3();
   private tmpTa = new Vector3();
   private tmpTb = new Vector3();
@@ -104,6 +115,8 @@ export class GameView {
   frameMs = 0;
 
   constructor(canvas: HTMLCanvasElement, riderOnly = false) {
+    this.scene.matrixAutoUpdate = false;
+    this.scene.matrixWorldAutoUpdate = false;
     this.renderer = new WebGPURenderer({ canvas, antialias: riderOnly, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = NoToneMapping;
     this.renderer.outputColorSpace = SRGBColorSpace;
@@ -111,10 +124,11 @@ export class GameView {
     this.renderer.info.autoReset = false;
     this.director = new CameraDirector(innerWidth / innerHeight);
     this.dyn = new SunMap(QUALITY.shadow.dynamicSize, SHADOW.dynamicWidth, SHADOW.dynamicDepth, LAYER_CASTER);
+    this.dynStatic = new SunMap(QUALITY.shadow.dynamicSize, SHADOW.dynamicWidth, SHADOW.dynamicDepth, LAYER_KIT);
     const dynTexelScale = SHADOW.dynamicSize / QUALITY.shadow.dynamicSize;
     if (dynTexelScale !== 1) {
-      this.dyn.normalBias.value = SHADOW.normalBias * dynTexelScale;
-      this.dyn.depthBias.value = SHADOW.depthBias * dynTexelScale;
+      this.dyn.normalBias.value = this.dynStatic.normalBias.value = SHADOW.normalBias * dynTexelScale;
+      this.dyn.depthBias.value = this.dynStatic.depthBias.value = SHADOW.depthBias * dynTexelScale;
     }
     this.cit = new SunMap(QUALITY.shadow.citadelSize, 1, 1, LAYER_CITADEL);
     this.wide = new SunMap(QUALITY.shadow.wideSize, SHADOW.wideWidth, SHADOW.wideDepth, LAYER_KIT, SHADOW.wideHeight, SHADOW.wideEdge);
@@ -134,6 +148,7 @@ export class GameView {
   async init(course: Course, models: Models, pines: PineAssets | null = null, riderOnly = false) {
     await this.renderer.init();
     this.isWebGPU = !!(this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
+    this.scaler = new ResolutionScaler(this.renderer);
     this.rider = new RiderView(models.rider, this.dyn);
     this.cape = new CapeView(this.dyn);
     this.birds = new Birds(300);
@@ -141,6 +156,7 @@ export class GameView {
     this.particles = new Particles();
     this.ghost = new Ghost();
     if (riderOnly) {
+      await this.rider.prepareDistanceMeshes();
       this.resize();
       addEventListener('resize', () => this.resize());
       return;
@@ -159,19 +175,33 @@ export class GameView {
     this.meadow.group.add(this.shells.group);
     const stoneCtx = { dyn: this.dyn, cit: this.cit, wide: this.wide };
     this.fortress = new Fortress(models, stoneCtx);
-    await this.fortress.prepareDistanceMeshes();
     this.citadel = new Citadel(models.citadel, stoneCtx);
     this.mountains = new Mountains(models.mountains);
     this.pineAssets = pines;
     this.pines = new PineForest(pines, this.terrainGPU);
     this.skyships = new Skyships(models.skyship);
+    await Promise.all([
+      this.fortress.prepareDistanceMeshes(),
+      this.citadel.prepareDistanceMeshes(),
+      this.mountains.prepareDistanceMeshes(),
+      this.skyships.prepareDistanceMeshes(),
+      this.rider.prepareDistanceMeshes(),
+    ]);
     if (this.skyships.mesh) this.scene.add(this.skyships.mesh);
+    for (const g of [this.terrain.group, this.meadow.group, this.fortress.group, this.mountains.group, this.pines.group]) {
+      g.matrixAutoUpdate = false;
+    }
     const add = (o: Object3D) => this.scene.add(o);
     [this.terrain.group, this.meadow.group, this.fortress.group, this.citadel.group, this.mountains.group, this.pines.group, this.rider.root, this.cape.mesh,
       this.birds.mesh, this.windfx.rings, this.windfx.lines, this.particles.mesh, this.ghost.group].forEach(add);
+    this.scene.updateMatrixWorld(true);
     this.fortress.sync(course);
     this.setupBirds();
-    this.pipeline = new Pipeline(this.renderer, this.scene, this.director.cam);
+    this.pipeline = new Pipeline(this.renderer, this.scene, this.director.cam, {
+      trackGpu: this.scaler.wantsGpuTimestamps,
+      onGpuTime: (renderMs, computeMs) => this.scaler.recordGpuTime(renderMs, computeMs),
+    });
+    this.scaler.onTimestampsDisabled = () => this.pipeline.disableTimestamps();
     this.resize();
     addEventListener('resize', () => this.resize());
   }
@@ -218,13 +248,19 @@ export class GameView {
     this.meadow = new Meadow(sh, hasFirstInstance);
     this.shells = new GrassShells(sh);
     this.meadow.group.add(this.shells.group);
+    this.terrain.group.matrixAutoUpdate = false;
+    this.meadow.group.matrixAutoUpdate = false;
     this.scene.add(this.terrain.group, this.meadow.group);
     this.pines.setTerrain(this.pineAssets, this.terrainGPU);
     this.mountains.place(0, 0);
     // Endless drifts the Citadel along the horizon; every course starts with it back on its base
     this.citadel.group.position.copy(this.citadel.basePos);
+    this.citadel.group.updateMatrixWorld(true);
+    this.terrain.group.updateMatrixWorld(true);
+    this.meadow.group.updateMatrixWorld(true);
     this.fortress.sync(course);
     this.wideAt.x = Infinity;
+    this.dynStaticAt.x = Infinity;
     this.setupBirds();
     this.windfx.reset();
   }
@@ -254,6 +290,38 @@ export class GameView {
     );
   }
 
+  private updateDynShadow(snap: RiderSnapshot, fwd: Vector3): boolean {
+    if (!this.isWebGPU) {
+      const center = this.tmpCenter.set(snap.x, snap.y, snap.z).addScaledVector(fwd, 14);
+      this.dyn.fit(center, SHADOW.dynamicDepth);
+      this.fortress.setShadowLod('dyn');
+      this.dyn.render(this.renderer, this.scene, this.casterMat, this.casterCam);
+      this.fortress.setShadowLod('scene');
+      return false;
+    }
+    const step = 16;
+    const dx = snap.x - this.dynStaticAt.x, dz = snap.z - this.dynStaticAt.z;
+    let dirty = !Number.isFinite(this.dynStaticAt.x) || dx * dx + dz * dz >= step * step;
+    if (!dirty && this.dynStaticBuild !== this.fortress.builds) {
+      const half = this.dynStatic.halfWidth + 40;
+      const minZ = this.dynStatic.center.value.z - half, maxZ = this.dynStatic.center.value.z + half;
+      if (this.fortress.changedMaxZ >= minZ && this.fortress.changedMinZ <= maxZ) dirty = true;
+      else this.dynStaticBuild = this.fortress.builds;
+    }
+    if (dirty) {
+      this.tmpDynCenter.set(snap.x, snap.y, snap.z).addScaledVector(fwd, 20);
+      this.dynStatic.fit(this.tmpDynCenter, SHADOW.dynamicDepth);
+      this.fortress.setShadowLod('dyn');
+      this.dynStatic.render(this.renderer, this.scene, this.casterMat, this.casterCam);
+      this.fortress.setShadowLod('scene');
+      this.dynStaticAt.set(snap.x, snap.y, snap.z);
+      this.dynStaticBuild = this.fortress.builds;
+    }
+    this.dyn.copyFrom(this.renderer, this.dynStatic);
+    this.dyn.renderDynamicOverlay(this.renderer, this.scene, this.casterMat, LAYER_DYNAMIC);
+    return dirty;
+  }
+
   private updateWide(cam: Vector3) {
     const dx = cam.x - this.wideAt.x, dz = cam.z - this.wideAt.z;
     const moved = !Number.isFinite(this.wideAt.x) || dx * dx + dz * dz >= SHADOW.wideStep * SHADOW.wideStep;
@@ -272,7 +340,9 @@ export class GameView {
     const z = cam.z - SHADOW.wideAhead;
     this.tmpWideCenter.set(this.course.wallX(z) + WALL_THICK / 2, this.course.wallBase(z) + MERLON_H * 0.5, z);
     this.wide.fit(this.tmpWideCenter, SHADOW.wideDepth);
+    this.fortress.setShadowLod('wide');
     this.wide.render(this.renderer, this.scene, this.casterMat, this.casterCam);
+    this.fortress.setShadowLod('scene');
     this.wideAt.copy(cam);
     this.wideBuild = this.fortress.builds;
     this.wideRenders++;
@@ -306,10 +376,28 @@ export class GameView {
 
   resize() {
     const w = innerWidth, h = innerHeight;
-    this.renderer.setSize(w, h, false);
+    const sz = this.scaler ? this.scaler.setViewport(w, h) : { width: w, height: h };
+    this.renderW = sz.width;
+    this.renderH = sz.height;
+    this.renderer.setSize(this.renderW, this.renderH, false);
     this.director.cam.aspect = w / h;
     this.director.cam.updateProjectionMatrix();
     if (this.pipeline) this.pipeline.u.aspect.value = w / h;
+  }
+
+  /** Apply any scale update chosen by ResolutionScaler (resizes drawing buffer + render targets). */
+  applyResolution() {
+    if (!this.scaler) return;
+    if (this.renderW === this.scaler.width && this.renderH === this.scaler.height) return;
+    this.renderW = this.scaler.width;
+    this.renderH = this.scaler.height;
+    this.renderer.setSize(this.renderW, this.renderH, false);
+  }
+
+  /** Step closed-loop dynamic resolution scaling and apply buffer resize if scale changed. */
+  updateResolution(dtMs: number, nowMs: number, active: boolean) {
+    if (!this.scaler) return;
+    if (this.scaler.onFrame(dtMs, nowMs, active)) this.applyResolution();
   }
 
   /** Static Citadel shadow, rendered once (and again only if the Citadel drifts far in Endless). */
@@ -333,6 +421,7 @@ export class GameView {
       this.cit.normalBias.value = 1.1;
       this.cit.depthBias.value = 1.4;
     }
+    c.setFar(false);
     this.cit.render(this.renderer, this.scene, this.casterMat, this.casterCam);
     this.citadelBaked = true;
     this.citadelBakeZ = c.group.position.z;
@@ -386,7 +475,27 @@ export class GameView {
     this.cape.lane.value += ((info.shadowed ? 1 : 0) - this.cape.lane.value) * Math.min(1, dt * 8);
     riderUniforms.lane.value = this.cape.lane.value;
     this.cape.hemBoost.value = info.tier / 4;
-    this.cape.upload(time, snap.speed);
+    if (steps > 0 || reset || !this.capeUploaded) {
+      if (this.capeShifted) {
+        this.cape.mesh.position.set(0, 0, 0);
+        this.cape.mesh.updateMatrixWorld(true);
+        this.capeShifted = false;
+      }
+      this.cape.upload(time, snap.speed);
+      this.capeCollar.set(d.ac[0], d.ac[1], d.ac[2]);
+      this.capeUploaded = true;
+    } else {
+      // Sub-frame with no cloth tick: translate mesh by collar delta to keep shoulders 100% locked
+      // while skipping 80 KB of Catmull-Rom interpolation, normals, relief blur, curvature and GPU upload.
+      const dx = d.ac[0] - this.capeCollar.x;
+      const dy = d.ac[1] - this.capeCollar.y;
+      const dz = d.ac[2] - this.capeCollar.z;
+      if (dx * dx + dy * dy + dz * dz < 400) {
+        this.cape.mesh.position.set(dx, dy, dz);
+        this.cape.mesh.updateMatrixWorld(true);
+        this.capeShifted = true;
+      }
+    }
   }
 
   render(p: {
@@ -400,7 +509,8 @@ export class GameView {
     if (this.practice && this.sandbox) {
       const draft = this.editing ? this.workbench : undefined;
       const yard = draft ?? this.sandbox;
-      riderUniforms.pxAngle.value = (2 * Math.tan(cam.fov * Math.PI / 360)) / Math.max(1, innerHeight);
+      this.rider.updateDetail((draft?.cam ?? cam).position);
+      riderUniforms.pxAngle.value = (2 * Math.tan(cam.fov * Math.PI / 360)) / Math.max(1, this.renderH);
       meadowUniforms.time.value = time;
       this.dyn.fit(draft?.focus ?? this.tmpCenter.set(snap.x, snap.y, snap.z - 12), SHADOW.dynamicDepth);
       this.dyn.render(this.renderer, yard.scene, this.casterMat, this.casterCam);
@@ -411,9 +521,11 @@ export class GameView {
     this.terrainGPU.sync(this.renderer);
     this.fortress.moss.setEye(cam.position);
     this.fortress.sync(this.course);
-    this.fortress.updateDetail(cam.position, 0.5 * innerHeight * cam.projectionMatrix.elements[5]);
+    this.fortress.updateDetail(cam.position, 0.5 * this.renderH * cam.projectionMatrix.elements[5]);
+    this.rider.updateDetail(cam.position);
     // Citadel shadow map translates exactly in Endless (Game.slideCitadelShadow); only rebake initially or after huge drift
     if (!this.citadelBaked || Math.abs(this.citadel.group.position.z - this.citadelBakeZ) > 20000) this.bakeCitadel();
+    this.citadel.updateDetail(cam.position);
     this.cit.matrix.value; // keep
     // uniforms
     skyUniforms.time.value = time;
@@ -428,13 +540,12 @@ export class GameView {
     meadowUniforms.riderFwd.value.set(-Math.sin(snap.heading), -Math.cos(snap.heading));
     const lift = snap.y - this.course.heightAt(snap.x, snap.z, snap.y + 1);
     meadowUniforms.riderAir.value = Math.min(1, Math.max(0, (lift - 0.08) / 0.5));
-    riderUniforms.pxAngle.value = (2 * Math.tan((cam.fov * Math.PI) / 360)) / Math.max(1, innerHeight);
-    // dynamic sun map: centred a little ahead of the rider so camera + rider + nearby kit fit
+    riderUniforms.pxAngle.value = (2 * Math.tan((cam.fov * Math.PI) / 360)) / Math.max(1, this.renderH);
+    // dynamic sun map: cached static fortress depth + per-frame moving rider/cape overlay
     const fwd = this.tmpFwd.set(-Math.sin(snap.heading), 0, -Math.cos(snap.heading));
-    const center = this.tmpCenter.set(snap.x, snap.y, snap.z).addScaledVector(fwd, 14);
-    this.dyn.fit(center, SHADOW.dynamicDepth);
-    this.dyn.render(this.renderer, this.scene, this.casterMat, this.casterCam);
-    this.updateWide(cam.position);
+    const dynRedrew = this.updateDynShadow(snap, fwd);
+    // Stagger wide shadow redraw off dynStatic redraw frames to eliminate double-shadow p99 spikes
+    if (!dynRedrew || !Number.isFinite(this.wideAt.x)) this.updateWide(cam.position);
     // trail map: segment between the previous and current rear-wheel contact
     const wheel = this.tmpWheel.set(snap.x, snap.y, snap.z).addScaledVector(fwd, -0.52);
     if (this.prevWheel.distanceTo(wheel) > 5) this.prevWheel.copy(wheel);
@@ -448,21 +559,21 @@ export class GameView {
     const camFwd = this.tmpCamFwd;
     cam.getWorldDirection(camFwd);
     const riderPos = this.tmpRiderPos.set(snap.x, snap.y, snap.z);
-    this.meadow.update(cam.position, camFwd.x, camFwd.z, riderPos, snap.speed, push, snap.vx, snap.vz, cam.fov, innerHeight, camFwd, cam.aspect, cam);
+    this.meadow.update(cam.position, camFwd.x, camFwd.z, riderPos, snap.speed, push, snap.vx, snap.vz, cam.fov, this.renderH, camFwd, cam.aspect, cam);
     // Use bare heightfield (not course.heightAt which includes overhead decks) to match the rendered shell surface
     this.shells.update(cam.position, (x, z) => this.course.hf.heightAt(x, z));
-    // update toroidal meadow field cache (incremental strips only) before meadow & shell passes read it
-    this.meadowCache.update(this.renderer, cam.position);
-    // per-tuft meadow passes + shell lattice vertex compute: after sun & trail maps, before scene pass
-    this.meadow.compute(this.renderer, this.shells.computeNode);
+    // Batch MeadowCache + dynamicField + GrassShells + Meadow compute into ONE single WebGPU submit!
+    const cacheJobs = this.meadowCache.collectDispatches(cam.position);
+    this.meadow.compute(this.renderer, this.shells.computeNode, cacheJobs);
     // effects
     this.skyships.update(this.course, cam.position, p.flightTime);
-    this.birds.update(time, p.frozen ? 0 : dt, riderPos, snap.speed);
+    this.birds.update(time, p.frozen ? 0 : dt, riderPos, snap.speed, cam.position);
     this.tmpRiderMid.set(snap.x, snap.y + 0.9, snap.z);
     this.tmpRiderVel.set(snap.vx, snap.vy, snap.vz);
     this.windfx.update(this.course.rings, cam.position, time, this.tmpRiderMid, this.tmpRiderVel, p.tier, p.glide);
     this.particles.update(p.frozen ? 0 : dt);
     this.ghost.update(time, (x, z) => this.course.heightAt(x, z));
+    if (this.ghost.group.visible) this.ghost.group.updateMatrixWorld(true);
     // ground blur: reproject against a virtual previous camera displaced by velocity * shutter
     const shutter = 1 / 22;
     const prevCam = this.tmpPrevCam.copy(cam);

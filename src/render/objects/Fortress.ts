@@ -1,9 +1,10 @@
 // Instanced kit pieces (wall bays, turrets, cliff, aqueducts, gates, ramps, parapets, cairns).
-// One InstancedMesh per (asset, material family, alabaster): Fortress_Stone and Fortress_TrimLight
-// of a piece are merged into one draw (told apart by a `kitMat` vertex flag), which pays for the
-// extra wall-bay, turret and cliff variants without growing the draw-call count.
+// One AssetGroup per (asset, alabaster): Fortress_Stone and Fortress_TrimLight of a piece are
+// merged into one draw (told apart by a `kitMat` vertex flag), and multi-LOD primitives are
+// bucketed per instance into three distance-tiered InstancedMeshes (LOD0 / LOD1 / LOD2) sharing
+// one vertex/index buffer so distant instances never force nearby chunks onto LOD0 or vice versa.
 import {
-  Group, InstancedMesh, Matrix4, Mesh, BufferGeometry, BoxGeometry, BufferAttribute, InstancedBufferAttribute, Quaternion, Vector3, Euler,
+  Group, InstancedMesh, Matrix4, Mesh, BufferGeometry, BoxGeometry, BufferAttribute, InstancedBufferAttribute, Quaternion, Vector3, Euler, Box3, Sphere,
   type Material, type Texture,
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -22,7 +23,7 @@ import { HangingValley } from './HangingValley';
 import { WallMoss, reshapeBank, type MossItem } from './WallMoss';
 
 interface Prim {
-  geo: BufferGeometry; mat: string; tex: StoneTex; casts: boolean; foot?: boolean; rampart?: 'wall' | 'turretL' | 'turretS';
+  geo: BufferGeometry; mat: string; tex: StoneTex; casts: boolean; foot?: boolean; rampart?: 'wall' | 'turret';
   /** Lit as the Citadel (CITADEL_LIT pieces); its UVs index the props' palette-swatch map. */
   citadel?: boolean;
   ramp?: boolean;
@@ -34,8 +35,8 @@ interface Prim {
 const FOOTED: ReadonlySet<AssetId> = new Set<AssetId>(['wall', 'wallB', 'wallC', 'turretL', 'turretLB', 'turretS', 'gate', 'ramp']);
 
 /** The rampart proper: these take the dark-body / sunlit-crown light, each from its own crown height. */
-const RAMPART: Partial<Record<AssetId, 'wall' | 'turretL' | 'turretS'>> = {
-  wall: 'wall', wallB: 'wall', wallC: 'wall', turretL: 'turretL', turretLB: 'turretL', turretS: 'turretS',
+const RAMPART: Partial<Record<AssetId, 'wall' | 'turret'>> = {
+  wall: 'wall', wallB: 'wall', wallC: 'wall', turretL: 'turret', turretLB: 'turret', turretS: 'turret',
 };
 
 /**
@@ -142,6 +143,32 @@ function smoothBlockNormals(g: BufferGeometry, root: Int32Array) {
   }
 }
 
+/**
+ * Flip any triangle whose geometric normal `(p1-p0) x (p2-p0)` disagrees with its stored vertex
+ * normals `n0+n1+n2` so `FrontSide` hardware backface culling never drops outward masonry faces.
+ */
+function fixWinding(g: BufferGeometry) {
+  const pos = g.getAttribute('position');
+  const nor = g.getAttribute('normal');
+  const index = g.getIndex();
+  if (!pos || !nor || !index) return;
+  const arr = index.array as Uint16Array | Uint32Array;
+  for (let t = 0; t < arr.length; t += 3) {
+    const i0 = arr[t], i1 = arr[t + 1], i2 = arr[t + 2];
+    const ax = pos.getX(i1) - pos.getX(i0), ay = pos.getY(i1) - pos.getY(i0), az = pos.getZ(i1) - pos.getZ(i0);
+    const bx = pos.getX(i2) - pos.getX(i0), by = pos.getY(i2) - pos.getY(i0), bz = pos.getZ(i2) - pos.getZ(i0);
+    const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+    const nx = nor.getX(i0) + nor.getX(i1) + nor.getX(i2);
+    const ny = nor.getY(i0) + nor.getY(i1) + nor.getY(i2);
+    const nz = nor.getZ(i0) + nor.getZ(i1) + nor.getZ(i2);
+    if (cx * nx + cy * ny + cz * nz < 0) {
+      arr[t + 1] = i2;
+      arr[t + 2] = i1;
+    }
+  }
+  index.needsUpdate = true;
+}
+
 /** Reduce a geometry to the shared attribute set every kit material reads. */
 function normalise(g: BufferGeometry, kit: number, withBlocks: boolean) {
   g.morphAttributes = {};
@@ -153,6 +180,7 @@ function normalise(g: BufferGeometry, kit: number, withBlocks: boolean) {
   for (const name of Object.keys(src)) g.deleteAttribute(name);
   g.setAttribute('position', floatAttr(src.position, n, 3, 0));
   g.setAttribute('normal', floatAttr(src.normal, n, 3, 0));
+  if (src.normal) fixWinding(g);
   if (blocks?.root && kit === 0 && src.normal) smoothBlockNormals(g, blocks.root);
   g.setAttribute('uv', floatAttr(src.uv, n, 2, 0));
   g.setAttribute('color', floatAttr(src.color, n, 4, 1));
@@ -287,57 +315,118 @@ export function placementMatrix(p: Placement, out: Matrix4) {
   return out;
 }
 
-const SPARSE_ASSETS: ReadonlySet<AssetId> = new Set<AssetId>(['turretL', 'turretLB', 'gate', 'aqueduct', 'ramp']);
-// Descent is a static 2.9 km course: coarser chunks eliminate ~90 draw calls & ~360 uniform writeBuffers/frame
-// when looking down the valley from the top, while keeping near/far LOD switches strictly conservative.
-// Endless streams dynamically (~640 m window), so it uses finer chunks for tight streaming & shadow invalidation.
-const chunkStepFor = (asset: AssetId, isEndless: boolean) => {
-  if (QUALITY.mobile) {
-    if (asset.startsWith('cliff')) return 320;
-    if (SPARSE_ASSETS.has(asset)) return 320;
-    return 160;
-  }
-  if (asset.startsWith('cliff')) return isEndless ? 480 : 560;
-  if (SPARSE_ASSETS.has(asset)) return isEndless ? 640 : 1200;
-  return isEndless ? 240 : 400;
-};
-const chunkStepForBaseKey = (baseKey: string, isEndless: boolean) => {
-  const id = (baseKey.endsWith(':a') ? baseKey.slice(0, -2) : baseKey) as AssetId;
-  return chunkStepFor(id, isEndless);
-};
+const tmpSphere = new Sphere();
+const tmpMat4 = new Matrix4();
 
-// The near and far draw ranges share one vertex buffer and one shader. Append
-// the simplified index stream only after the moss sampler has read the masonry.
-function addDistantRange(g: BufferGeometry, targetRatio = 0.06, maxError = 0.13) {
+interface LodRange { start: number; count: number }
+interface LodInfo {
+  kind: 'rampart' | 'cliff';
+  near: LodRange;
+  lod1: LodRange;
+  lod2: LodRange;
+}
+
+interface TierSlot {
+  mesh: InstancedMesh;
+  idAttr: InstancedBufferAttribute;
+  formAttr: InstancedBufferAttribute | null;
+}
+
+interface PrimBinding {
+  prim: Prim;
+  lod: LodInfo | null;
+  /** If `lod !== null`, `[lod0, lod1, lod2]`; otherwise `[single]`. */
+  tiers: TierSlot[];
+  /** Per-placement last assigned tier (0, 1, 2, or 255 = unassigned/culled) for hysteresis & dirty skip. */
+  lastTier: Uint8Array;
+}
+
+interface AssetGroup {
+  baseKey: string;
+  asset: AssetId;
+  alabaster: boolean;
+  isCliff: boolean;
+  cap: number;
+  cast: boolean;
+  count: number;
+  mats: Float32Array;
+  ids: Float32Array;
+  forms: Float32Array | null;
+  /** World-space bounding spheres `(cx, cy, cz, r)` per placement. */
+  bounds: Float32Array;
+  bindings: PrimBinding[];
+  hasLod: boolean;
+}
+
+// The near, LOD1 and LOD2 draw ranges share one vertex buffer and one shader. Append
+// the simplified index streams only after the moss sampler has read the masonry.
+function addDistantRanges(
+  g: BufferGeometry,
+  kind: 'rampart' | 'cliff',
+  r1: number, e1: number,
+  r2: number, e2: number,
+) {
   if (!g.index || g.index.count < 3000) return;
   const src = g.index.array;
   const count = src.length;
-  const [far] = MeshoptSimplifier.simplify(
-    new Uint32Array(src), g.getAttribute('position').array as Float32Array,
-    3, 3 * Math.floor(count * targetRatio), maxError, ['Permissive', 'Prune', 'ErrorAbsolute'],
+  const tris = Math.floor(count / 3);
+  const src32 = new Uint32Array(src);
+  const pos = g.getAttribute('position').array as Float32Array;
+  const [i1] = MeshoptSimplifier.simplify(
+    src32, pos, 3, 3 * Math.max(12, Math.floor(tris * r1)), e1, ['Permissive', 'Prune', 'ErrorAbsolute'],
   );
-  if (!far.length || far.length >= count * 0.85) return;
-  const indices = src instanceof Uint16Array ? new Uint16Array(count + far.length) : new Uint32Array(count + far.length);
-  indices.set(src);
-  indices.set(far, count);
+  const has1 = i1.length > 0 && i1.length < count * 0.88;
+  const [i2] = MeshoptSimplifier.simplify(
+    src32, pos, 3, 3 * Math.max(12, Math.floor(tris * r2)), e2, ['Permissive', 'Prune', 'ErrorAbsolute'],
+  );
+  const has2 = i2.length > 0 && i2.length < (has1 ? i1.length : count) * 0.88;
+  if (!has1 && !has2) return;
+  const total = count + (has1 ? i1.length : 0) + (has2 ? i2.length : 0);
+  const indices = src instanceof Uint16Array ? new Uint16Array(total) : new Uint32Array(total);
+  indices.set(src, 0);
+  let off = count;
+  const near: LodRange = { start: 0, count };
+  let lod1: LodRange = near;
+  if (has1) {
+    indices.set(i1, off);
+    lod1 = { start: off, count: i1.length };
+    off += i1.length;
+  }
+  let lod2: LodRange = lod1;
+  if (has2) {
+    indices.set(i2, off);
+    lod2 = { start: off, count: i2.length };
+  }
   g.setIndex(new BufferAttribute(indices, 1));
   g.setDrawRange(0, count);
+  g.userData.lod = { kind, near, lod1, lod2 } satisfies LodInfo;
 }
 
-/** Shallow BufferGeometry sharing `base`'s vertex/index buffers with a per-chunk `kitInstId` attribute. */
-function chunkGeometry(base: BufferGeometry, instIds: Float32Array): BufferGeometry {
+/** Shallow BufferGeometry sharing `base`'s vertex/index buffers with per-tier instanced attributes and drawRange. */
+function tierGeometry(base: BufferGeometry, cap: number, range: LodRange | null, isCliff: boolean): {
+  geo: BufferGeometry;
+  idAttr: InstancedBufferAttribute;
+  formAttr: InstancedBufferAttribute | null;
+} {
   const g = new BufferGeometry();
   for (const [k, a] of Object.entries(base.attributes)) g.setAttribute(k, a);
   if (base.index) g.setIndex(base.index);
-  g.setDrawRange(0, base.drawRange.count);
-  g.setAttribute('kitInstId', new InstancedBufferAttribute(instIds, 1));
+  if (range) g.setDrawRange(range.start, range.count);
+  else g.setDrawRange(base.drawRange.start, base.drawRange.count);
+  const idAttr = new InstancedBufferAttribute(new Float32Array(cap), 1);
+  g.setAttribute('kitInstId', idAttr);
+  let formAttr: InstancedBufferAttribute | null = null;
+  if (isCliff) {
+    formAttr = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    g.setAttribute('formation', formAttr);
+  }
   g.boundingBox = base.boundingBox;
   g.boundingSphere = base.boundingSphere;
-  return g;
+  return { geo: g, idAttr, formAttr };
 }
 
-/** Dispose only the chunk-owned `kitInstId` GPU buffer without destroying shared base vertex/index buffers. */
-function disposeChunkGeometry(g: BufferGeometry) {
+/** Dispose only the tier-owned instanced attribute GPU buffers without destroying shared base vertex/index buffers. */
+function disposeTierGeometry(g: BufferGeometry) {
   g.setIndex(null);
   for (const k of Object.keys(g.attributes)) {
     if (k !== 'kitInstId' && k !== 'formation') g.deleteAttribute(k);
@@ -345,20 +434,50 @@ function disposeChunkGeometry(g: BufferGeometry) {
   g.dispose();
 }
 
+function commitTier(
+  slot: TierSlot,
+  count: number,
+  minX: number, minY: number, minZ: number,
+  maxX: number, maxY: number, maxZ: number,
+  pad: number,
+) {
+  const mesh = slot.mesh;
+  mesh.count = count;
+  mesh.visible = count > 0;
+  if (count > 0) {
+    mesh.instanceMatrix.clearUpdateRanges();
+    mesh.instanceMatrix.addUpdateRange(0, count * 16);
+    mesh.instanceMatrix.needsUpdate = true;
+    slot.idAttr.clearUpdateRanges();
+    slot.idAttr.addUpdateRange(0, count);
+    slot.idAttr.needsUpdate = true;
+    if (slot.formAttr) {
+      slot.formAttr.clearUpdateRanges();
+      slot.formAttr.addUpdateRange(0, count * 4);
+      slot.formAttr.needsUpdate = true;
+    }
+    mesh.boundingBox!.min.set(minX - pad, minY - pad, minZ - pad);
+    mesh.boundingBox!.max.set(maxX + pad, maxY + pad, maxZ + pad);
+    mesh.boundingBox!.getBoundingSphere(mesh.boundingSphere!);
+  }
+}
+
 export class Fortress {
   readonly group = new Group();
   private prims = new Map<AssetId, Prim[]>();
-  private meshes: InstancedMesh[] = [];
-  private chunkCache = new Map<string, { baseKey: string; cap: number; sig: string; meshes: InstancedMesh[] }>();
-  /** Pool of hidden InstancedMesh chunks per baseKey so Endless recycles already-compiled WebGPU RenderObjects without NodeBuilder stalls. */
-  private chunkPool = new Map<string, { cap: number; meshes: InstancedMesh[] }[]>();
+  private baseSpheres = new Map<AssetId, Sphere>();
+  private groups = new Map<string, AssetGroup>();
+  private prevPlacementZ = new Map<string, number>();
   private version = -1;
   private synced: Course | null = null;
   /** Bumped every time the instance buffers are rebuilt: anything baked from them (the wide sun map) is stale. */
   builds = 0;
-  /** World-Z range [changedMinZ, changedMaxZ] of chunks created or removed on the last build (Infinity..-Infinity if none). */
+  /** World-Z range [changedMinZ, changedMaxZ] of placements added or removed on the last build (Infinity..-Infinity if none). */
   changedMinZ = Infinity;
   changedMaxZ = -Infinity;
+  private lastBucketEye = new Vector3(Infinity, Infinity, Infinity);
+  private lastBucketZoom = -1;
+  private lastBucketBuild = -1;
   private ctx: StoneCtx;
   private mats = new Map<string, Material>();
   private fixes = new Map<string, Matrix4 | null>();
@@ -415,6 +534,59 @@ export class Fortress {
       const prims = this.prims.get(id);
       if (prims) this.prims.set(id, prims.filter((x) => x.mat !== 'Fortress_Moss'));
     }
+    for (const [id, prims] of this.prims) {
+      const box = new Box3();
+      for (const pr of prims) {
+        pr.geo.computeBoundingBox();
+        pr.geo.computeBoundingSphere();
+        if (pr.geo.boundingBox) box.union(pr.geo.boundingBox);
+      }
+      const sphere = new Sphere();
+      if (!box.isEmpty()) box.getBoundingSphere(sphere);
+      this.baseSpheres.set(id, sphere);
+    }
+    // Release unused kit GLB textures (roughness/metalness/AO/emissive maps and dropped Fortress_Moss maps)
+    // plus the cloned-away original kit geometries & GLB PBR materials. Never touch any texture kept by a live prim.
+    const keptTex = new Set<Texture>();
+    const keptImg = new Set<unknown>();
+    for (const prims of this.prims.values()) {
+      for (const pr of prims) {
+        for (const t of [pr.tex.map, pr.tex.normalMap, pr.tex.mapB, pr.tex.normalMapB]) {
+          if (!t) continue;
+          keptTex.add(t);
+          if (t.image) keptImg.add(t.image);
+        }
+      }
+    }
+    const disposedTex = new Set<Texture>();
+    const disposedMat = new Set<Material>();
+    for (const id of KIT_ASSETS) {
+      const g = models[id];
+      if (!g) continue;
+      g.scene.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh) return;
+        m.geometry?.dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!mat || disposedMat.has(mat)) continue;
+          disposedMat.add(mat);
+          const s = mat as unknown as {
+            map?: Texture | null; normalMap?: Texture | null; roughnessMap?: Texture | null;
+            metalnessMap?: Texture | null; aoMap?: Texture | null; emissiveMap?: Texture | null;
+          };
+          for (const t of [s.roughnessMap, s.metalnessMap, s.aoMap, s.emissiveMap, s.map, s.normalMap]) {
+            if (!t || keptTex.has(t) || disposedTex.has(t)) continue;
+            disposedTex.add(t);
+            t.dispose();
+            if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap && !keptImg.has(t.image) && t.image.width > 0) {
+              t.image.close();
+            }
+          }
+          mat.dispose();
+        }
+      });
+    }
     this.group.add(this.moss.group, this.valley.group, this.signals.group, this.grilles);
   }
 
@@ -423,27 +595,208 @@ export class Fortress {
     await MeshoptSimplifier.ready;
     for (const [id, prims] of this.prims) {
       if (RAMPART[id] || CITADEL_LIT.has(id)) {
-        for (const p of prims) if (p.casts) addDistantRange(p.geo);
-      } else if (QUALITY.mobile && id.startsWith('cliff')) {
-        for (const p of prims) addDistantRange(p.geo, 0.18, 1.5);
+        for (const p of prims) if (p.casts) addDistantRanges(p.geo, 'rampart', 0.22, 0.22, 0.05, 0.65);
+      } else if (id.startsWith('cliff')) {
+        for (const p of prims) addDistantRanges(p.geo, 'cliff', 0.25, 0.42, 0.08, 1.6);
       }
     }
   }
 
-  // Keep the nearest corner of each chunk inside the full-detail area until
-  // a 13 cm feature is comfortably subpixel. The long opening lens sees farther.
+  /**
+   * Bucket every multi-LOD asset's placements per instance into LOD0 / LOD1 / LOD2 InstancedMeshes.
+   * Only runs when the camera has moved >= 12 m, zoom changed materially, or placements rebuilt;
+   * unchanged asset groups skip all matrix copies and GPU buffer uploads.
+   */
   updateDetail(eye: Vector3, focalPx: number) {
-    const far = Math.max(QUALITY.mobile ? 120 : 420, focalPx * 0.35);
-    for (const mesh of this.meshes) {
-      const g = mesh.geometry;
-      if (!g.index || !mesh.boundingBox) continue;
-      const nearCount = g.drawRange.start || g.drawRange.count;
-      if (nearCount >= g.index.count) continue;
-      const threshold = far + (g.drawRange.start ? 0 : 35);
-      if (mesh.boundingBox.distanceToPoint(eye) > threshold) {
-        g.setDrawRange(nearCount, g.index.count - nearCount);
-      } else {
-        g.setDrawRange(0, nearCount);
+    const zoom = Math.min(1.35, Math.max(1, focalPx / 1250));
+    const dx = eye.x - this.lastBucketEye.x;
+    const dy = eye.y - this.lastBucketEye.y;
+    const dz = eye.z - this.lastBucketEye.z;
+    const forceRebuild = this.lastBucketBuild !== this.builds;
+    if (!forceRebuild && dx * dx + dy * dy + dz * dz < 144 && Math.abs(zoom - this.lastBucketZoom) < 0.05) {
+      return;
+    }
+    this.lastBucketEye.copy(eye);
+    this.lastBucketZoom = zoom;
+    this.lastBucketBuild = this.builds;
+
+    const scale = (QUALITY.mobile ? 0.72 : 1) * zoom;
+    const rLod1 = 155 * scale, rLod2 = 360 * scale;
+    const cLod1 = 420 * scale, cLod2 = 820 * scale;
+    const ex = eye.x, ey = eye.y, ez = eye.z;
+    const behindZ = ez + 140;
+
+    for (const group of this.groups.values()) {
+      if (!group.hasLod || group.count === 0) continue;
+      const n = group.count;
+      const pad = group.isCliff ? 65 : 0;
+      const mats = group.mats;
+      const ids = group.ids;
+      const forms = group.forms;
+      const bounds = group.bounds;
+
+      for (const binding of group.bindings) {
+        const lod = binding.lod;
+        if (!lod) continue;
+        const isCliffLod = lod.kind === 'cliff';
+        const t1 = isCliffLod ? cLod1 : rLod1;
+        const t2 = isCliffLod ? cLod2 : rLod2;
+        const hyst = isCliffLod ? 24 : 14;
+        const collapse2to1 = lod.lod2.start === lod.lod1.start;
+        const collapse1to0 = lod.lod1.start === lod.near.start;
+        const lastTier = binding.lastTier;
+
+        // Pass 1: classify placements & check whether any instance changed tier since last bucket.
+        let dirty = forceRebuild;
+        for (let i = 0; i < n; i++) {
+          const bOff = i * 4;
+          const cx = bounds[bOff];
+          const cy = bounds[bOff + 1];
+          const cz = bounds[bOff + 2];
+          const r = bounds[bOff + 3];
+          const prev = lastTier[i];
+
+          let tier: number;
+          // Cull placements strictly far behind the camera (+Z uphill), well past dynStatic (±42 m) and wide (+50 m).
+          if (cz - r - pad > behindZ) {
+            tier = 255;
+          } else {
+            const ddx = cx - ex, ddy = cy - ey, ddz = cz - ez;
+            const dist = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz) - r;
+            // Upgrade immediately on approach; apply gentle hysteresis only on downgrade to avoid flicker.
+            if (dist < t1) {
+              tier = 0;
+            } else if (prev === 0 && dist < t1 + hyst) {
+              tier = 0;
+            } else if (dist < t2) {
+              tier = 1;
+            } else if (prev <= 1 && dist < t2 + hyst) {
+              tier = 1;
+            } else {
+              tier = 2;
+            }
+            if (tier === 2 && collapse2to1) tier = 1;
+            if (tier === 1 && collapse1to0) tier = 0;
+          }
+          if (tier !== prev) {
+            lastTier[i] = tier;
+            dirty = true;
+          }
+        }
+        if (!dirty) continue;
+
+        // Pass 2: scatter into LOD0 / LOD1 / LOD2 instance buffers with zero allocations.
+        const s0 = binding.tiers[0], s1 = binding.tiers[1], s2 = binding.tiers[2];
+        const m0 = s0.mesh.instanceMatrix.array as Float32Array;
+        const m1 = s1.mesh.instanceMatrix.array as Float32Array;
+        const m2 = s2.mesh.instanceMatrix.array as Float32Array;
+        const id0 = s0.idAttr.array as Float32Array;
+        const id1 = s1.idAttr.array as Float32Array;
+        const id2 = s2.idAttr.array as Float32Array;
+        const f0 = s0.formAttr ? (s0.formAttr.array as Float32Array) : null;
+        const f1 = s1.formAttr ? (s1.formAttr.array as Float32Array) : null;
+        const f2 = s2.formAttr ? (s2.formAttr.array as Float32Array) : null;
+
+        let c0 = 0, c1 = 0, c2 = 0;
+        let min0x = Infinity, min0y = Infinity, min0z = Infinity, max0x = -Infinity, max0y = -Infinity, max0z = -Infinity;
+        let min1x = Infinity, min1y = Infinity, min1z = Infinity, max1x = -Infinity, max1y = -Infinity, max1z = -Infinity;
+        let min2x = Infinity, min2y = Infinity, min2z = Infinity, max2x = -Infinity, max2y = -Infinity, max2z = -Infinity;
+
+        for (let i = 0; i < n; i++) {
+          const tier = lastTier[i];
+          if (tier === 255) continue;
+          const bOff = i * 4;
+          const cx = bounds[bOff], cy = bounds[bOff + 1], cz = bounds[bOff + 2], r = bounds[bOff + 3];
+          const sOff = i * 16;
+          if (tier === 0) {
+            const dOff = c0 * 16;
+            m0[dOff] = mats[sOff]; m0[dOff + 1] = mats[sOff + 1]; m0[dOff + 2] = mats[sOff + 2]; m0[dOff + 3] = mats[sOff + 3];
+            m0[dOff + 4] = mats[sOff + 4]; m0[dOff + 5] = mats[sOff + 5]; m0[dOff + 6] = mats[sOff + 6]; m0[dOff + 7] = mats[sOff + 7];
+            m0[dOff + 8] = mats[sOff + 8]; m0[dOff + 9] = mats[sOff + 9]; m0[dOff + 10] = mats[sOff + 10]; m0[dOff + 11] = mats[sOff + 11];
+            m0[dOff + 12] = mats[sOff + 12]; m0[dOff + 13] = mats[sOff + 13]; m0[dOff + 14] = mats[sOff + 14]; m0[dOff + 15] = mats[sOff + 15];
+            id0[c0] = ids[i];
+            if (f0 && forms) {
+              const fOff = c0 * 4;
+              f0[fOff] = forms[bOff]; f0[fOff + 1] = forms[bOff + 1]; f0[fOff + 2] = forms[bOff + 2]; f0[fOff + 3] = forms[bOff + 3];
+            }
+            if (cx - r < min0x) min0x = cx - r; if (cx + r > max0x) max0x = cx + r;
+            if (cy - r < min0y) min0y = cy - r; if (cy + r > max0y) max0y = cy + r;
+            if (cz - r < min0z) min0z = cz - r; if (cz + r > max0z) max0z = cz + r;
+            c0++;
+          } else if (tier === 1) {
+            const dOff = c1 * 16;
+            m1[dOff] = mats[sOff]; m1[dOff + 1] = mats[sOff + 1]; m1[dOff + 2] = mats[sOff + 2]; m1[dOff + 3] = mats[sOff + 3];
+            m1[dOff + 4] = mats[sOff + 4]; m1[dOff + 5] = mats[sOff + 5]; m1[dOff + 6] = mats[sOff + 6]; m1[dOff + 7] = mats[sOff + 7];
+            m1[dOff + 8] = mats[sOff + 8]; m1[dOff + 9] = mats[sOff + 9]; m1[dOff + 10] = mats[sOff + 10]; m1[dOff + 11] = mats[sOff + 11];
+            m1[dOff + 12] = mats[sOff + 12]; m1[dOff + 13] = mats[sOff + 13]; m1[dOff + 14] = mats[sOff + 14]; m1[dOff + 15] = mats[sOff + 15];
+            id1[c1] = ids[i];
+            if (f1 && forms) {
+              const fOff = c1 * 4;
+              f1[fOff] = forms[bOff]; f1[fOff + 1] = forms[bOff + 1]; f1[fOff + 2] = forms[bOff + 2]; f1[fOff + 3] = forms[bOff + 3];
+            }
+            if (cx - r < min1x) min1x = cx - r; if (cx + r > max1x) max1x = cx + r;
+            if (cy - r < min1y) min1y = cy - r; if (cy + r > max1y) max1y = cy + r;
+            if (cz - r < min1z) min1z = cz - r; if (cz + r > max1z) max1z = cz + r;
+            c1++;
+          } else {
+            const dOff = c2 * 16;
+            m2[dOff] = mats[sOff]; m2[dOff + 1] = mats[sOff + 1]; m2[dOff + 2] = mats[sOff + 2]; m2[dOff + 3] = mats[sOff + 3];
+            m2[dOff + 4] = mats[sOff + 4]; m2[dOff + 5] = mats[sOff + 5]; m2[dOff + 6] = mats[sOff + 6]; m2[dOff + 7] = mats[sOff + 7];
+            m2[dOff + 8] = mats[sOff + 8]; m2[dOff + 9] = mats[sOff + 9]; m2[dOff + 10] = mats[sOff + 10]; m2[dOff + 11] = mats[sOff + 11];
+            m2[dOff + 12] = mats[sOff + 12]; m2[dOff + 13] = mats[sOff + 13]; m2[dOff + 14] = mats[sOff + 14]; m2[dOff + 15] = mats[sOff + 15];
+            id2[c2] = ids[i];
+            if (f2 && forms) {
+              const fOff = c2 * 4;
+              f2[fOff] = forms[bOff]; f2[fOff + 1] = forms[bOff + 1]; f2[fOff + 2] = forms[bOff + 2]; f2[fOff + 3] = forms[bOff + 3];
+            }
+            if (cx - r < min2x) min2x = cx - r; if (cx + r > max2x) max2x = cx + r;
+            if (cy - r < min2y) min2y = cy - r; if (cy + r > max2y) max2y = cy + r;
+            if (cz - r < min2z) min2z = cz - r; if (cz + r > max2z) max2z = cz + r;
+            c2++;
+          }
+        }
+
+        commitTier(s0, c0, min0x, min0y, min0z, max0x, max0y, max0z, pad);
+        commitTier(s1, c1, min1x, min1y, min1z, max1x, max1y, max1z, pad);
+        commitTier(s2, c2, min2x, min2y, min2z, max2x, max2y, max2z, pad);
+      }
+    }
+  }
+
+  /**
+   * Swap fortress caster drawRanges and distant tier visibility for shadow passes, then restore scene state.
+   * - `'dyn'` (±42 m around rider): hides LOD1 & LOD2 meshes completely and draws LOD0 casters at LOD1.
+   * - `'wide'` (0..430 m ahead): draws LOD0 & LOD1 casters at LOD2 (LOD2 stays at LOD2 and frustum-culls).
+   * - `'scene'`: restores each tier's exact scene drawRange and visibility (`count > 0`).
+   */
+  setShadowLod(mode: 'dyn' | 'wide' | 'scene') {
+    for (const group of this.groups.values()) {
+      if (!group.hasLod || group.count === 0) continue;
+      if (mode !== 'scene' && !group.cast) continue;
+      for (const binding of group.bindings) {
+        const lod = binding.lod;
+        if (!lod) continue;
+        if (mode !== 'scene' && !binding.prim.casts) continue;
+        const [s0, s1, s2] = binding.tiers;
+        if (mode === 'scene') {
+          s0.mesh.geometry.setDrawRange(lod.near.start, lod.near.count);
+          s0.mesh.visible = s0.mesh.count > 0;
+          s1.mesh.geometry.setDrawRange(lod.lod1.start, lod.lod1.count);
+          s1.mesh.visible = s1.mesh.count > 0;
+          s2.mesh.geometry.setDrawRange(lod.lod2.start, lod.lod2.count);
+          s2.mesh.visible = s2.mesh.count > 0;
+        } else if (mode === 'dyn') {
+          s0.mesh.geometry.setDrawRange(lod.lod1.start, lod.lod1.count);
+          s0.mesh.visible = s0.mesh.count > 0;
+          s1.mesh.visible = false;
+          s2.mesh.visible = false;
+        } else {
+          s0.mesh.geometry.setDrawRange(lod.lod2.start, lod.lod2.count);
+          s0.mesh.visible = s0.mesh.count > 0;
+          s1.mesh.geometry.setDrawRange(lod.lod2.start, lod.lod2.count);
+          s1.mesh.visible = s1.mesh.count > 0;
+          s2.mesh.visible = s2.mesh.count > 0;
+        }
       }
     }
   }
@@ -453,8 +806,8 @@ export class Fortress {
 
   /** Kit pieces carry copies of the same few maps; one material per distinct set, not per GLB. */
   private material(pr: Prim, alabaster: boolean) {
-    const id = (x?: Texture | null) => (x ? `${x.name}:${(x.image as { width?: number } | null)?.width ?? 0}` : '-');
-    const key = [pr.mat, alabaster ? 'a' : '', pr.foot ? 'f' : '', pr.rampart ?? '', pr.ramp ? 'r' : pr.citadel ? 'c' : '', pr.crown ? Math.round(pr.crown) : '', id(pr.tex.map), id(pr.tex.normalMap), id(pr.tex.mapB)].join('|');
+    const id = (x?: Texture | null) => (x ? x.uuid : '-');
+    const key = [pr.mat, alabaster ? 'a' : '', pr.foot ? 'f' : '', pr.rampart ?? '', pr.ramp ? 'r' : pr.citadel ? 'c' : '', pr.crown ? Math.round(pr.crown) : '', id(pr.tex.map), id(pr.tex.normalMap), id(pr.tex.mapB), id(pr.tex.normalMapB)].join('|');
     let m = this.mats.get(key);
     if (!m) {
       m = pr.mat === 'Standard' ? standardMaterial() : stoneMaterialFor(pr.mat, this.ctx, alabaster, pr.tex, { foot: !!pr.foot, rampart: pr.rampart, citadel: pr.citadel, swatch: pr.citadel, ramp: pr.ramp, crown: pr.crown });
@@ -482,7 +835,56 @@ export class Fortress {
     return { asset: a, fix };
   }
 
-  /** (Re)build instance buffers when the course's placements change, spatially chunked along Z for frustum & shadow culling. */
+  private createBindings(asset: AssetId, alabaster: boolean, cap: number): { bindings: PrimBinding[]; hasLod: boolean } {
+    const prims = this.prims.get(asset)!;
+    const bindings: PrimBinding[] = [];
+    let hasLod = false;
+    for (const pr of prims) {
+      const lod = (pr.geo.userData.lod as LodInfo | undefined) ?? null;
+      const isCliff = pr.mat === 'Cliff_Basalt';
+      const mat = this.material(pr, alabaster);
+      const makeSlot = (range: LodRange | null, suffix: string): TierSlot => {
+        const { geo, idAttr, formAttr } = tierGeometry(pr.geo, cap, range, isCliff);
+        const mesh = new InstancedMesh(geo, mat, cap);
+        mesh.name = `${asset}:${pr.mat}${alabaster ? ':alabaster' : ''}${suffix}`;
+        mesh.matrixAutoUpdate = false;
+        mesh.count = 0;
+        mesh.visible = false;
+        // Draw after FrontSide WallMoss (renderOrder=0) so hardware Early-Z rejects wall stone hidden behind thick moss!
+        mesh.renderOrder = 1;
+        mesh.boundingBox = new Box3();
+        mesh.boundingSphere = new Sphere();
+        return { mesh, idAttr, formAttr };
+      };
+      if (lod) {
+        hasLod = true;
+        const s0 = makeSlot(lod.near, ':lod0');
+        const s1 = makeSlot(lod.lod1, ':lod1');
+        const s2 = makeSlot(lod.lod2, ':lod2');
+        // Add LOD2 first so Game.warmUp (which picks the first child per distinct material) warms up
+        // far-down-course materials (alabaster causeway, aqueducts, gates, ramps) during the loading screen.
+        this.group.add(s2.mesh, s1.mesh, s0.mesh);
+        bindings.push({ prim: pr, lod, tiers: [s0, s1, s2], lastTier: new Uint8Array(cap).fill(255) });
+      } else {
+        const single = makeSlot(null, '');
+        this.group.add(single.mesh);
+        bindings.push({ prim: pr, lod: null, tiers: [single], lastTier: new Uint8Array(0) });
+      }
+    }
+    return { bindings, hasLod };
+  }
+
+  private disposeBindings(bindings: PrimBinding[]) {
+    for (const b of bindings) {
+      for (const t of b.tiers) {
+        this.group.remove(t.mesh);
+        disposeTierGeometry(t.mesh.geometry);
+        t.mesh.dispose();
+      }
+    }
+  }
+
+  /** (Re)build flat CPU placement buffers when the course's placements change; multi-LOD assets are bucketed in updateDetail(). */
   sync(course: Course) {
     // keyed on the course as well as its version: the Descent and a fresh Endless course both sit
     // at version 1, and a bare version check left the Descent's wall standing on Endless terrain
@@ -491,25 +893,31 @@ export class Fortress {
     this.synced = course;
     this.version = course.version;
     this.builds++;
+    this.lastBucketBuild = -1;
     this.valley.sync(course);
     this.signals.sync(course);
     this.changedMinZ = resetCourse ? -Infinity : Infinity;
     this.changedMaxZ = resetCourse ? Infinity : -Infinity;
-    if (resetCourse) {
-      // Park all existing chunks into the pool (hidden) so switching Descent <-> Endless reuses compiled RenderObjects!
-      for (const entry of this.chunkCache.values()) {
-        for (const m of entry.meshes) { m.visible = false; m.count = 0; }
-        let list = this.chunkPool.get(entry.baseKey);
-        if (!list) this.chunkPool.set(entry.baseKey, (list = []));
-        list.push({ cap: entry.cap, meshes: entry.meshes });
-      }
-      this.chunkCache.clear();
-    }
     this.grilles.count = 0;
+
     const mossItems: MossItem[] = [];
     const globalIdx = new Map<string, number>();
     const isEndless = course.kind === 'endless';
-    const buckets = new Map<string, { baseKey: string; asset: AssetId; alabaster: boolean; cast: boolean; chunk: number; mats: Matrix4[]; ids: number[]; sigParts: string[] }>();
+    const seed = course.spine?.recipe.seed ?? course.seed;
+    const nextPlacementZ = isEndless ? new Map<string, number>() : null;
+
+    interface BucketAccum {
+      baseKey: string;
+      asset: AssetId;
+      alabaster: boolean;
+      cast: boolean;
+      mats: number[];
+      ids: number[];
+      bounds: number[];
+      forms: number[] | null;
+    }
+    const buckets = new Map<string, BucketAccum>();
+
     for (const p of course.placements) {
       const r = this.resolve(p.asset);
       if (!this.prims.has(r.asset)) continue;
@@ -521,145 +929,187 @@ export class Fortress {
         ? Math.abs(Math.round(p.z * 0.25) * 31 + Math.round(p.x * 0.5) * 7) % 8192
         : (globalIdx.get(baseKey) ?? 0);
       if (!isEndless) globalIdx.set(baseKey, id + 1);
-      const step = chunkStepFor(r.asset, isEndless);
-      const chunk = Math.floor(p.z / step);
-      const key = `${baseKey}#${chunk}`;
-      let b = buckets.get(key);
-      if (!b) buckets.set(key, (b = { baseKey, asset: r.asset, alabaster, cast: p.castShadow, chunk, mats: [], ids: [], sigParts: [] }));
-      const m = placementMatrix(p, new Matrix4());
+
+      if (nextPlacementZ) {
+        const pKey = `${baseKey}:${Math.round(p.x * 10)},${Math.round(p.y * 10)},${Math.round(p.z * 10)}`;
+        nextPlacementZ.set(pKey, p.z);
+        if (!resetCourse && !this.prevPlacementZ.has(pKey)) {
+          if (p.z - 40 < this.changedMinZ) this.changedMinZ = p.z - 40;
+          if (p.z + 40 > this.changedMaxZ) this.changedMaxZ = p.z + 40;
+        }
+      }
+
+      const isCliff = r.asset.startsWith('cliff');
+      let b = buckets.get(baseKey);
+      if (!b) {
+        b = { baseKey, asset: r.asset, alabaster, cast: false, mats: [], ids: [], bounds: [], forms: isCliff ? [] : null };
+        buckets.set(baseKey, b);
+      }
+      if (p.castShadow) b.cast = true;
+
+      const needOwnedMat = !!RAMPART[r.asset];
+      const m = placementMatrix(p, needOwnedMat ? new Matrix4() : tmpMat4);
       if (r.fix) m.multiply(r.fix);
       if (r.asset === 'wallC') this.grilles.setMatrixAt(this.grilles.count++, m);
-      b.mats.push(m);
-      b.ids.push(p.asset === 'gate' ? livery(p.z, course.spine?.recipe.seed ?? course.seed) : id);
-      b.sigParts.push(`${id}:${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${p.rotY.toFixed(3)},${p.sx.toFixed(3)},${p.sy.toFixed(3)},${p.sz.toFixed(3)},${p.shear.toFixed(4)}`);
-      if (RAMPART[r.asset]) mossItems.push({ asset: r.asset, p, m });
+      if (needOwnedMat) mossItems.push({ asset: r.asset, p, m });
+
+      const me = m.elements;
+      for (let k = 0; k < 16; k++) b.mats.push(me[k]);
+      b.ids.push(p.asset === 'gate' ? livery(p.z, seed) : id);
+
+      const baseSphere = this.baseSpheres.get(r.asset)!;
+      tmpSphere.copy(baseSphere).applyMatrix4(m);
+      b.bounds.push(tmpSphere.center.x, tmpSphere.center.y, tmpSphere.center.z, tmpSphere.radius);
+
+      if (b.forms) {
+        const f = formation(seed, cliffCell(me[14]));
+        b.forms.push(f.bedding, f.lean, f.rubble, me[5]);
+      }
     }
+
+    if (nextPlacementZ) {
+      if (!resetCourse) {
+        for (const [pKey, pz] of this.prevPlacementZ) {
+          if (!nextPlacementZ.has(pKey)) {
+            if (pz - 40 < this.changedMinZ) this.changedMinZ = pz - 40;
+            if (pz + 40 > this.changedMaxZ) this.changedMaxZ = pz + 40;
+          }
+        }
+      }
+      this.prevPlacementZ = nextPlacementZ;
+    } else {
+      this.prevPlacementZ.clear();
+    }
+
     this.grilles.visible = this.grilles.count > 0;
     this.grilles.instanceMatrix.needsUpdate = true;
     this.grilles.computeBoundingSphere();
-    const writeChunk = (meshes: InstancedMesh[], prims: Prim[], b: { mats: Matrix4[]; ids: number[]; cast: boolean }) => {
-      const count = b.mats.length;
-      for (let pi = 0; pi < meshes.length; pi++) {
-        const mesh = meshes[pi];
-        const pr = prims[pi];
-        mesh.count = count;
-        mesh.visible = count > 0;
-        for (let i = 0; i < count; i++) mesh.setMatrixAt(i, b.mats[i]);
-        mesh.instanceMatrix.needsUpdate = true;
-        const idAttr = mesh.geometry.getAttribute('kitInstId') as InstancedBufferAttribute;
-        const arr = idAttr.array as Float32Array;
-        for (let i = 0; i < count; i++) arr[i] = b.ids[i];
-        idAttr.needsUpdate = true;
-        const shape = mesh.geometry.getAttribute('formation') as InstancedBufferAttribute | undefined;
-        if (shape) {
-          const seed = course.spine?.recipe.seed ?? course.seed;
-          for (let i = 0; i < count; i++) {
-            const matrix = b.mats[i].elements;
-            const f = formation(seed, cliffCell(matrix[14]));
-            shape.setXYZW(i, f.bedding, f.lean, f.rubble, matrix[5]);
-          }
-          shape.needsUpdate = true;
+
+    // Park AssetGroups not present in this course/window (zero disposal so WebGPU pipelines stay warm).
+    for (const [baseKey, group] of this.groups) {
+      if (buckets.has(baseKey)) continue;
+      group.count = 0;
+      for (const binding of group.bindings) {
+        binding.lastTier.fill(255);
+        for (const slot of binding.tiers) {
+          slot.mesh.count = 0;
+          slot.mesh.visible = false;
         }
-        mesh.computeBoundingSphere();
-        mesh.computeBoundingBox();
-        // Upper rock can lean along the skyline or step back into the range.
-        if (shape) {
-          mesh.boundingSphere!.radius += 65;
-          mesh.boundingBox!.expandByScalar(65);
-        }
-        if (b.cast && pr.casts) { mesh.layers.enable(LAYER_CASTER); mesh.layers.enable(LAYER_KIT); }
-        else { mesh.layers.disable(LAYER_CASTER); mesh.layers.disable(LAYER_KIT); }
       }
-    };
-    const recycle = (baseKey: string, cap: number, meshes: InstancedMesh[]) => {
-      for (const m of meshes) { m.visible = false; m.count = 0; }
-      let list = this.chunkPool.get(baseKey);
-      if (!list) this.chunkPool.set(baseKey, (list = []));
-      list.push({ cap, meshes });
-    };
-    // Park chunks removed by Endless streaming; update changed chunks in-place when capacity allows
-    for (const [key, cached] of [...this.chunkCache]) {
-      const b = buckets.get(key);
-      if (!b) {
-        const hashIdx = key.lastIndexOf('#');
-        const cIdx = Number(key.slice(hashIdx + 1));
-        if (Number.isFinite(cIdx)) {
-          const step = chunkStepForBaseKey(cached.baseKey, isEndless);
-          const z0 = cIdx * step, z1 = z0 + step;
-          if (z0 < this.changedMinZ) this.changedMinZ = z0;
-          if (z1 > this.changedMaxZ) this.changedMaxZ = z1;
-        }
-        recycle(cached.baseKey, cached.cap, cached.meshes);
-        this.chunkCache.delete(key);
-      } else {
-        const sig = b.sigParts.join(';');
-        if (cached.sig !== sig) {
-          const step = chunkStepFor(b.asset, isEndless);
-          const z0 = b.chunk * step, z1 = z0 + step;
-          if (z0 < this.changedMinZ) this.changedMinZ = z0;
-          if (z1 > this.changedMaxZ) this.changedMaxZ = z1;
-          if (b.mats.length <= cached.cap) {
-            writeChunk(cached.meshes, this.prims.get(b.asset)!, b);
-            cached.sig = sig;
+    }
+
+    for (const [baseKey, b] of buckets) {
+      const count = b.ids.length;
+      const isCliff = b.forms !== null;
+      let group = this.groups.get(baseKey);
+      if (!group) {
+        const cap = isEndless ? Math.max(32, Math.ceil(count * 1.5)) : Math.max(4, count);
+        const { bindings, hasLod } = this.createBindings(b.asset, b.alabaster, cap);
+        group = {
+          baseKey,
+          asset: b.asset,
+          alabaster: b.alabaster,
+          isCliff,
+          cap,
+          cast: b.cast,
+          count,
+          mats: new Float32Array(cap * 16),
+          ids: new Float32Array(cap),
+          forms: isCliff ? new Float32Array(cap * 4) : null,
+          bounds: new Float32Array(cap * 4),
+          bindings,
+          hasLod,
+        };
+        this.groups.set(baseKey, group);
+      } else if (count > group.cap) {
+        const newCap = Math.max(32, Math.ceil(count * 1.5));
+        this.disposeBindings(group.bindings);
+        const { bindings, hasLod } = this.createBindings(b.asset, b.alabaster, newCap);
+        group.cap = newCap;
+        group.mats = new Float32Array(newCap * 16);
+        group.ids = new Float32Array(newCap);
+        group.forms = isCliff ? new Float32Array(newCap * 4) : null;
+        group.bounds = new Float32Array(newCap * 4);
+        group.bindings = bindings;
+        group.hasLod = hasLod;
+      }
+
+      group.cast = b.cast;
+      group.count = count;
+      group.mats.set(b.mats);
+      group.ids.set(b.ids);
+      group.bounds.set(b.bounds);
+      if (group.forms && b.forms) group.forms.set(b.forms);
+
+      const pad = isCliff ? 65 : 0;
+      let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const o = i * 4;
+        const cx = group.bounds[o], cy = group.bounds[o + 1], cz = group.bounds[o + 2], r = group.bounds[o + 3];
+        if (cx - r < minX) minX = cx - r; if (cx + r > maxX) maxX = cx + r;
+        if (cy - r < minY) minY = cy - r; if (cy + r > maxY) maxY = cy + r;
+        if (cz - r < minZ) minZ = cz - r; if (cz + r > maxZ) maxZ = cz + r;
+      }
+
+      for (const binding of group.bindings) {
+        const casts = group.cast && binding.prim.casts;
+        for (const slot of binding.tiers) {
+          if (casts) {
+            slot.mesh.layers.enable(LAYER_CASTER);
+            slot.mesh.layers.enable(LAYER_KIT);
           } else {
-            recycle(cached.baseKey, cached.cap, cached.meshes);
-            this.chunkCache.delete(key);
+            slot.mesh.layers.disable(LAYER_CASTER);
+            slot.mesh.layers.disable(LAYER_KIT);
+          }
+        }
+        if (!binding.lod) {
+          // Single-LOD prim (parapet, cairn, gate standards): upload once in sync(), never touched in updateDetail().
+          const slot = binding.tiers[0];
+          (slot.mesh.instanceMatrix.array as Float32Array).set(group.mats.subarray(0, count * 16));
+          (slot.idAttr.array as Float32Array).set(group.ids.subarray(0, count));
+          if (slot.formAttr && group.forms) (slot.formAttr.array as Float32Array).set(group.forms.subarray(0, count * 4));
+          commitTier(slot, count, minX, minY, minZ, maxX, maxY, maxZ, pad);
+        } else {
+          // Multi-LOD prim: reset hysteresis so updateDetail() re-buckets cleanly on the next frame.
+          binding.lastTier.fill(255, 0, count);
+          // Populate LOD2 initially before the very first updateDetail() so warm-up / initial inspection sees valid meshes.
+          if (!Number.isFinite(this.lastBucketEye.x)) {
+            const [s0, s1, s2] = binding.tiers;
+            s0.mesh.count = 0; s0.mesh.visible = false;
+            s1.mesh.count = 0; s1.mesh.visible = false;
+            (s2.mesh.instanceMatrix.array as Float32Array).set(group.mats.subarray(0, count * 16));
+            (s2.idAttr.array as Float32Array).set(group.ids.subarray(0, count));
+            if (s2.formAttr && group.forms) (s2.formAttr.array as Float32Array).set(group.forms.subarray(0, count * 4));
+            commitTier(s2, count, minX, minY, minZ, maxX, maxY, maxZ, pad);
           }
         }
       }
     }
-    this.meshes = [];
-    for (const [key, b] of buckets) {
-      const existing = this.chunkCache.get(key);
-      if (existing) {
-        for (const m of existing.meshes) this.meshes.push(m);
-        continue;
-      }
-      const step = chunkStepFor(b.asset, isEndless);
-      const z0 = b.chunk * step, z1 = z0 + step;
-      if (z0 < this.changedMinZ) this.changedMinZ = z0;
-      if (z1 > this.changedMaxZ) this.changedMaxZ = z1;
-      const count = b.mats.length;
-      const prims = this.prims.get(b.asset)!;
-      const sig = b.sigParts.join(';');
-      // Try to reuse a pooled chunk with sufficient capacity (zero WebGPU NodeBuilder compilation!)
-      const pool = this.chunkPool.get(b.baseKey);
-      let pickedIdx = -1;
-      if (pool) {
-        for (let i = 0; i < pool.length; i++) {
-          if (pool[i].cap >= count && (pickedIdx < 0 || pool[i].cap < pool[pickedIdx].cap)) pickedIdx = i;
-        }
-      }
-      if (pickedIdx >= 0 && pool) {
-        const reused = pool.splice(pickedIdx, 1)[0];
-        writeChunk(reused.meshes, prims, b);
-        for (const m of reused.meshes) this.meshes.push(m);
-        this.chunkCache.set(key, { baseKey: b.baseKey, cap: reused.cap, sig, meshes: reused.meshes });
-        continue;
-      }
-      const cap = Math.max(24, isEndless ? Math.ceil(count * 1.5) : count);
-      const idsArr = new Float32Array(cap);
-      const created: InstancedMesh[] = [];
-      for (const pr of prims) {
-        const geo = chunkGeometry(pr.geo, idsArr);
-        if (pr.mat === 'Cliff_Basalt') {
-          geo.setAttribute('formation', new InstancedBufferAttribute(new Float32Array(cap * 4), 4));
-        }
-        const mesh = new InstancedMesh(geo, this.material(pr, b.alabaster), cap);
-        mesh.name = `${b.asset}:${pr.mat}${b.alabaster ? ':alabaster' : ''}`;
-        mesh.matrixAutoUpdate = false;
-        // Draw after FrontSide WallMoss (renderOrder=0) so hardware Early-Z rejects wall stone hidden behind thick moss!
-        mesh.renderOrder = 1;
-        this.group.add(mesh);
-        this.meshes.push(mesh);
-        created.push(mesh);
-      }
-      writeChunk(created, prims, b);
-      this.chunkCache.set(key, { baseKey: b.baseKey, cap, sig, meshes: created });
-    }
+
     this.moss.sync(course, mossItems);
-    void m4; void disposeChunkGeometry;
+    void m4;
   }
 
-  get drawables() { return this.meshes.length + this.moss.drawables + this.valley.group.children.length + this.signals.group.children.length + 1; }
+  dispose() {
+    for (const group of this.groups.values()) this.disposeBindings(group.bindings);
+    this.groups.clear();
+    for (const prims of this.prims.values()) {
+      for (const pr of prims) pr.geo.dispose();
+    }
+    this.prims.clear();
+    for (const m of this.mats.values()) m.dispose();
+    this.mats.clear();
+    this.grilles.geometry.dispose();
+    this.grilles.dispose();
+  }
+
+  get drawables() {
+    let n = 0;
+    for (const group of this.groups.values()) {
+      for (const binding of group.bindings) {
+        for (const slot of binding.tiers) if (slot.mesh.visible) n++;
+      }
+    }
+    return n + this.moss.drawables + this.valley.group.children.length + this.signals.group.children.length + (this.grilles.visible ? 1 : 0);
+  }
 }

@@ -1,5 +1,5 @@
 // Aerial perspective: altitude-decayed valley haze + shadow-to-sky convergence (GAME_DESIGN §1.5).
-import { Fn, If, uniform, float, exp, max, mix, smoothstep, select, abs, length, normalize, vec3, cameraPosition, clamp } from 'three/tsl';
+import { Fn, If, uniform, frameGroup, float, exp, max, mix, smoothstep, select, abs, length, normalize, vec3, cameraPosition, clamp } from 'three/tsl';
 import { AERIAL, CITADEL_PLACEMENT } from '../../config/look';
 import { skyColor } from './skyColor';
 
@@ -7,9 +7,9 @@ import { skyColor } from './skyColor';
 type N = any;
 
 export const aerialUniforms = {
-  h0: uniform(CITADEL_PLACEMENT.pos[1] + AERIAL.hazeH0Offset),
+  h0: uniform(CITADEL_PLACEMENT.pos[1] + AERIAL.hazeH0Offset).setGroup(frameGroup),
   /** 0 in Descent, 1 in Endless: smoothly dissolves streamed world geometry into sky mist before the 640 m load edge. */
-  endlessMist: uniform(0),
+  endlessMist: uniform(0).setGroup(frameGroup),
 };
 
 /** 0..1 Endless distance veil (0 in Descent): dissolves streamed geometry into horizon sky mist by ~560 m. */

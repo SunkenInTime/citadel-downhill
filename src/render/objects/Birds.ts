@@ -153,6 +153,22 @@ function swallowGeometry() {
   return g;
 }
 
+interface BirdSite {
+  key: number;
+  kind: 0 | 1 | 2 | 3;
+  x: number;
+  y: number;
+  z: number;
+  count: number;
+  scale: number;
+  share: number;
+}
+
+const SITE_KIND = (key: number) => ((key % 4) + 4) % 4;
+const PERCH_X_BIAS = 131072;
+const PERCH_Z_STRIDE = 134217728;
+const PERCH_Z_BIAS = 67108864;
+
 export class Birds {
   readonly mesh: InstancedMesh;
   private inst: InstancedBufferAttribute;
@@ -160,8 +176,8 @@ export class Birds {
   private roosts: RoostSource | null = null;
   private ground: GroundFn | null = null;
   private perches: (() => readonly Perch[]) | null = null;
-  /** Site key -> its flight (or null: the rider came past and nothing was there / it was skipped). */
-  private flights = new Map<string, Flight | null>();
+  /** Site key (packed integer) -> its flight (or null: the rider came past and nothing was there / it was skipped). */
+  private flights = new Map<number, Flight | null>();
   private thermals = new Map<number, { x: number; y: number; z: number; r: number; count: number; scale: number } | null>();
   private clock = 0;
   private lastLaunch = -1e9;
@@ -213,9 +229,9 @@ export class Birds {
     m.opacityNode = bird.y;
     this.mesh = new InstancedMesh(g, m, max);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.count = 0;
     this.mesh.name = 'birds';
-    this.mesh.onBeforeRender = (_r, _s, cam) => { if ((cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera) { this.eye.copy(cam.position); this.hasEye = true; } };
   }
 
   setFlocks(f: BirdFlock[]) { this.flocks = f; }
@@ -229,16 +245,28 @@ export class Birds {
   setPerches(fn: (() => readonly Perch[]) | null) { this.perches = fn; }
 
   /** A new run: every roost is sitting again. */
-  reset() { this.flights.clear(); this.thermals.clear(); this.lastLaunch = -1e9; this.bellT = 1e9; this.bellPending = false; }
+  private uploadAccum = 1;
+  reset() { this.flights.clear(); this.thermals.clear(); this.lastLaunch = -1e9; this.bellT = 1e9; this.bellPending = false; this.uploadAccum = 1; }
 
   /** The bike bell: the flocks overhead lift and widen, and the next roost ahead takes off at once. */
   bell() { this.bellT = 0; this.bellPending = true; }
 
   /** @param speed the rider's speed (m/s): a still frame poses each flock as far into its flight as the rider's approach implies. */
-  update(t: number, dt: number, near: Vector3, speed = 0) {
+  update(t: number, dt: number, near: Vector3, speed = 0, eye?: Vector3) {
     this.clock += dt;
     this.bellT += dt;
     this.near.copy(near);
+    if (eye) { this.eye.copy(eye); this.hasEye = true; }
+    // Throttle distant soaring bird matrix uploads to 60 Hz during live riding (cuts writeBuffer IPC 3-4x at 180-240 FPS)
+    if (dt > 0 && !this.bellPending) {
+      this.uploadAccum += dt;
+      if (this.uploadAccum < 1 / 60) return;
+      const stepDt = this.uploadAccum;
+      this.uploadAccum = 0;
+      dt = stepDt;
+    } else {
+      this.uploadAccum = 0;
+    }
     const cap = this.inst.count;
     let i = 0;
     i = this.circlers(i, cap, t);
@@ -384,9 +412,20 @@ export class Birds {
     return i;
   }
 
-  /** Candidate take-off sites ahead of the rider: key, launch point, how big a flock, how likely. */
-  private sites(near: Vector3, reach: number, out: { key: string; x: number; y: number; z: number; count: number; scale: number; share: number }[]) {
-    out.length = 0;
+  /** Candidate take-off sites ahead of the rider: packed key, launch point, how big a flock, how likely. */
+  private sites(near: Vector3, reach: number): number {
+    let n = 0;
+    const buf = this.siteBuf;
+    const pushSite = (key: number, kind: 0 | 1 | 2 | 3, x: number, y: number, z: number, count: number, scale: number, share: number) => {
+      let s = buf[n];
+      if (!s) {
+        s = { key, kind, x, y, z, count, scale, share };
+        buf[n] = s;
+      } else {
+        s.key = key; s.kind = kind; s.x = x; s.y = y; s.z = z; s.count = count; s.scale = scale; s.share = share;
+      }
+      n++;
+    };
     const src = this.roosts;
     const zFar = near.z - reach, zNear = near.z - 8;
     if (src) {
@@ -394,14 +433,16 @@ export class Birds {
       for (let k = k0; k <= k1; k++) {
         const r = src(k);
         if (!r || r.z > zNear || r.z < zFar) continue;
-        out.push({ key: 'r' + k, x: r.x + r.outX * 1.2, y: r.y + 0.6, z: r.z + r.outZ * 1.2, count: Math.max(6, Math.min(12, r.count)), scale: 0.72, share: FLY.roostShare });
+        pushSite(k * 4, 0, r.x + r.outX * 1.2, r.y + 0.6, r.z + r.outZ * 1.2, Math.max(6, Math.min(12, r.count)), 0.72, FLY.roostShare);
       }
     }
     const per = this.perches?.();
     if (per) {
-      for (const p of per) {
+      for (let pi = 0; pi < per.length; pi++) {
+        const p = per[pi];
         if (p.z > zNear || p.z < zFar) continue;
-        out.push({ key: `p${Math.round(p.x)}_${Math.round(p.z)}`, x: p.x, y: p.y + 0.5, z: p.z, count: p.kind === 'gate' ? 11 : 8, scale: 0.72, share: p.kind === 'gate' ? 1 : FLY.turretShare });
+        const key = ((Math.round(p.x) + PERCH_X_BIAS) * PERCH_Z_STRIDE + (Math.round(p.z) + PERCH_Z_BIAS)) * 4 + 3;
+        pushSite(key, 3, p.x, p.y + 0.5, p.z, p.kind === 'gate' ? 11 : 8, 0.72, p.kind === 'gate' ? 1 : FLY.turretShare);
       }
     }
     // open meadow: where nothing stands, a flock gets up out of the long grass beside the line
@@ -412,15 +453,16 @@ export class Birds {
       if (src && src(Math.round((-z - 11) / ROOST_STEP))) continue;
       const side = rnd(k * 2.9) < 0.5 ? -1 : 1;
       const x = near.x + side * (16 + 10 * rnd(k * 4.1));
-      out.push({ key: 'm' + k, x, y: this.groundAt(x, z) + 0.3, z, count: 7 + Math.round(4 * rnd(k * 6.3)), scale: 0.68, share: FLY.meadowShare });
+      pushSite(k * 4 + 1, 1, x, this.groundAt(x, z) + 0.3, z, 7 + Math.round(4 * rnd(k * 6.3)), 0.68, FLY.meadowShare);
     }
-    return out;
+    return n;
   }
-  private siteBuf: { key: string; x: number; y: number; z: number; count: number; scale: number; share: number }[] = [];
+  private siteBuf: BirdSite[] = [];
 
   /** Freeze a flock's flight from launch `L` across the line ahead of a rider at `near` doing `speed`. */
-  private launch(key: string, L: V3, count: number, scale: number, near: Vector3, speed: number, e = 0) {
-    const seed = rnd(key.length * 7.1 + L.z * 0.137 + L.x * 0.71) * 1000;
+  private launch(key: number, L: V3, count: number, scale: number, near: Vector3, speed: number, e = 0) {
+    const kind = SITE_KIND(key);
+    const seed = rnd((kind + 2) * 7.1 + L.z * 0.137 + L.x * 0.71) * 1000;
     const h1 = rnd(seed + 1), h2 = rnd(seed + 2), h3 = rnd(seed + 3);
     const v = Math.max(speed, 8);
     const tc = FLY.cross[0] + (FLY.cross[1] - FLY.cross[0]) * h1;
@@ -451,15 +493,18 @@ export class Birds {
     // a flock takes off when the rider is this far short of it: it crosses the line `ahead` m
     // in front of the bike `cross` seconds later
     const trig = v * (FLY.cross[0] + FLY.cross[1]) * 0.5 + (FLY.ahead[0] + FLY.ahead[1]) * 0.5 + 6;
-    const sites = this.sites(near, trig + 60, this.siteBuf);
-    let bestBell: (typeof sites)[number] | null = null;
-    for (const s of sites) {
+    const nSites = this.sites(near, trig + 60);
+    const sites = this.siteBuf;
+    let bestBell: BirdSite | null = null;
+    for (let si = 0; si < nSites; si++) {
+      const s = sites[si];
       if (this.flights.has(s.key)) continue;
       const ahead = near.z - s.z;
       if (this.bellPending && ahead > 14 && ahead < trig + 15 && (!bestBell || ahead < near.z - bestBell.z)) bestBell = s;
       if (ahead > trig) continue;
       // first seen already inside the trigger range (a teleport, a respawn): let it be
-      const lucky = rnd(s.z * 1.913 + s.key.charCodeAt(0) * 0.37) < s.share;
+      const tag = s.kind === 0 ? 114 : s.kind === 1 ? 109 : 112;
+      const lucky = rnd(s.z * 1.913 + tag * 0.37) < s.share;
       const ready = posed || this.clock - this.lastLaunch > FLY.cooldown;
       if (!lucky || !ready || ahead < trig - 30) { this.flights.set(s.key, null); continue; }
       this.launch(s.key, s, s.count, s.scale, near, speed, posed ? FLY.cross[0] * 0.8 : 0);
@@ -470,7 +515,7 @@ export class Birds {
       else {
         const side = rnd(this.bells * 3.3) < 0.5 ? -1 : 1;
         const z = near.z - v * 1.4 - 24, x = near.x + side * 18;
-        this.launch('b' + this.bells, { x, y: this.groundAt(x, z) + 0.3, z }, 10, 0.7, near, speed);
+        this.launch(this.bells * 4 + 2, { x, y: this.groundAt(x, z) + 0.3, z }, 10, 0.7, near, speed);
       }
       this.bells++;
     }
@@ -482,7 +527,7 @@ export class Birds {
       const end = f.tc + f.T2 + 0.6;
       // a flown site stays marked (null) until it is well behind, so a rider who stops short of it
       // never sees the same roost take off twice
-      if (f.e > end + 1) { if (key[0] === 'b') this.flights.delete(key); else this.flights.set(key, null); continue; }
+      if (f.e > end + 1) { if (SITE_KIND(key) === 2) this.flights.delete(key); else this.flights.set(key, null); continue; }
       for (let b = 0; b < f.count && i < cap; b++) {
         const sd = f.seed + b * 7.37;
         const delay = b * 0.045 + rnd(sd) * 0.2;
@@ -511,10 +556,11 @@ export class Birds {
     return i;
   }
 
-  private siteZ(key: string, near: Vector3) {
-    if (key[0] === 'r') return -Number(key.slice(1)) * ROOST_STEP - 11;
-    if (key[0] === 'm') return -Number(key.slice(1)) * FLY.meadowStep - 37;
-    if (key[0] === 'p') return Number(key.slice(key.indexOf('_') + 1));
+  private siteZ(key: number, near: Vector3) {
+    const kind = SITE_KIND(key);
+    if (kind === 0) return -(key / 4) * ROOST_STEP - 11;
+    if (kind === 1) return -((key - 1) / 4) * FLY.meadowStep - 37;
+    if (kind === 3) return (((key - 3) / 4) % PERCH_Z_STRIDE) - PERCH_Z_BIAS;
     return near.z;
   }
 

@@ -2,7 +2,7 @@
 // 13-stop LUT, interpolated in sRGB with monotone cubic, converted to linear, indexed by sqrt(e/90).
 import { DataTexture, RGBAFormat, HalfFloatType, LinearFilter, ClampToEdgeWrapping, DataUtils, TextureLoader, SRGBColorSpace } from 'three/webgpu';
 import {
-  Fn, texture, vec2, vec3, float, uniform, asin, clamp, sqrt, saturate, atan, smoothstep, mix, fwidth, abs, max, normalize, sin,
+  Fn, texture, vec2, vec3, float, uniform, frameGroup, asin, clamp, sqrt, saturate, atan, smoothstep, mix, fwidth, abs, max, normalize, sin,
 } from 'three/tsl';
 import { SKY, SKY_STOPS } from '../../config/look';
 import { monotoneCubic, hexToRgb, srgbToLinear } from '../../core/math';
@@ -37,9 +37,9 @@ function buildLut(): DataTexture {
 export const skyLut = buildLut();
 export const skyUniforms = {
   /** Azimuth of the Citadel from the camera (rad, 0 = -Z, + = toward +X). */
-  citadelAz: uniform(-0.05),
-  camY: uniform(0),
-  time: uniform(0),
+  citadelAz: uniform(-0.05).setGroup(frameGroup),
+  camY: uniform(0).setGroup(frameGroup),
+  time: uniform(0).setGroup(frameGroup),
 };
 
 const RAD2DEG = 180 / Math.PI;
