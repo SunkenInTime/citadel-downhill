@@ -813,8 +813,8 @@ export const RIDER = {
   /** Sun the kit keeps under the rider's own and the cape's shadow in open sun (the cape is a single layer of silk). */
   suitUnderCape: 0.75,
   /** Hair fibre: melanin gradient root -> tip, and the Marschner lobe set (Karis form). */
-  hairRoot: 0x3c2210,
-  hairTip: 0xc08a3e,
+  hairRoot: 0x311914,
+  hairTip: 0x77422d,
   hairRoughness: 0.44,
   /** Cuticle tilt (rad): R shifts 2x toward the root, TRT 4x toward the tip. */
   hairShift: 0.035,

@@ -30,7 +30,7 @@ import { col } from '../tsl/palette';
 import { riderMaterialFor, riderUniforms } from '../materials/RiderMaterial';
 import { type SunMap, LAYER_CASTER, LAYER_DYNAMIC } from '../tsl/sunVisibility';
 import type { BackField, CapeDrive } from '../../sim/cape/ClothSim';
-import { CAPE_SIM, DRIFT, GRIND, PHYS, TRICK, WALL } from '../../config/tuning';
+import { DRIFT, GRIND, PHYS, TRICK, WALL } from '../../config/tuning';
 import { Particles } from './Particles';
 
 const NODE_NAMES = [
@@ -295,7 +295,7 @@ export class RiderView {
         m.frustumCulled = false;
         if (!shared.transparent) m.renderOrder = -5;
         this.meshes.push(m);
-        if (mat.name === 'Rider_Hair') this.hairMeshes.push(m);
+        if (mat.name === 'Rider_Hair' || mat.name === 'Rider_HairCap') this.hairMeshes.push(m);
         if ((m as SkinnedMesh).isSkinnedMesh) (m as SkinnedMesh).frustumCulled = false;
       }
     });
@@ -331,7 +331,7 @@ export class RiderView {
     void vec4;
   }
 
-  /** Append a clean ~25K-tri Meshopt LOD for Rider_Hair strands when viewed past 2.4 m. */
+  /** Build a lighter mesh for each layer of hair at chase distance. */
   async prepareDistanceMeshes() {
     if (!MeshoptSimplifier.supported || !this.hairMeshes.length) return;
     await MeshoptSimplifier.ready;
@@ -367,7 +367,7 @@ export class RiderView {
     }
   }
 
-  /** Swap Rider_Hair between full 103K tris (close-ups <= 2.4 m) and ~25K-tri LOD (chase/wide views). */
+  /** Keep the full groom for close-ups, with hysteresis around 2.4 m. */
   updateDetail(eye: Vector3) {
     if (!this.hairLods.length) return;
     const dx = eye.x - this.root.position.x;
@@ -465,8 +465,8 @@ export class RiderView {
 
   /**
    * Fill the cape drive with this frame's colliders (call after pose()): dorsal fields for torso
-   * and hips, head, upper arms, saddle and rear wheel. Also seats the collar anchors just behind
-   * and above the shoulder line and guarantees they start outside the back surface.
+   * and hips, head, upper arms, saddle and rear wheel. The cape is pinned to the three
+   * collar anchors on the rider rig.
    */
   capeColliders(d: CapeDrive) {
     d.backs.length = 0;
@@ -521,26 +521,10 @@ export class RiderView {
       ne = 1;
     }
     d.ellipsoidCount = ne;
-    // collar: behind and above the shoulder line in the torso frame, and never inside the back
-    const torso = n.Torso;
+    // Pin the seam to the shirt. The expanded back fields hold the free cloth
+    // clear of the body, but would lift the seam off the shoulders.
     for (let k = 0; k < 3; k++) {
       const p = this.anchor(CAPE_ANCHOR_NAMES[k], v1);
-      if (torso) {
-        const e = torso.matrixWorld.elements;
-        p.x += e[8] * CAPE_SIM.collarBack + e[4] * CAPE_SIM.collarUp;
-        p.y += e[9] * CAPE_SIM.collarBack + e[5] * CAPE_SIM.collarUp;
-        p.z += e[10] * CAPE_SIM.collarBack + e[6] * CAPE_SIM.collarUp;
-      }
-      for (let bi = 0; bi < d.backs.length; bi++) {
-        const f = d.backs[bi];
-        const rx = p.x - f.o[0], ry = p.y - f.o[1], rz = p.z - f.o[2];
-        const lx = rx * f.ax[0] + ry * f.ax[1] + rz * f.ax[2], ly = rx * f.ay[0] + ry * f.ay[1] + rz * f.ay[2], lz = rx * f.az[0] + ry * f.az[1] + rz * f.az[2];
-        const gy = (ly - f.y0) / f.cell, gx = (lx - f.x0) / f.cell;
-        if (gy < -1 || gy > f.ny || gx < -1 || gx > f.nx) continue;
-        const ix = Math.min(f.nx - 1, Math.max(0, Math.round(gx))), iy = Math.min(f.ny - 1, Math.max(0, Math.round(gy)));
-        const need = f.z[iy * f.nx + ix] + CAPE_SIM.skin * 0.5;
-        if (lz < need) { p.x += f.az[0] * (need - lz); p.y += f.az[1] * (need - lz); p.z += f.az[2] * (need - lz); }
-      }
       const out = k === 0 ? d.al : k === 1 ? d.ac : d.ar;
       out[0] = p.x; out[1] = p.y; out[2] = p.z;
     }

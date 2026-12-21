@@ -4,7 +4,7 @@
 // The white kit takes a luminous cobalt-periwinkle shadow side like the Citadel; skin, hair and
 // boots keep warm shadow pairs.
 //
-// Rider_Hair is 5,800 tapered 3D strands (ribbons; COLOR_0 = AO, root-to-tip t, per-strand melanin
+// Rider_Hair holds tapered 3D strands (ribbons; COLOR_0 = AO, root-to-tip t, per-strand melanin
 // id; tangent = strand direction). They are shaded with a Marschner fibre model in Karis's
 // real-time form: the R cuticle highlight shifted toward the root, the TRT glint shifted toward the
 // tip and coloured by two passes through the fibre, the TT forward-scatter halo when the sun is
@@ -46,6 +46,8 @@ export interface RiderTex {
 
 interface Pair {
   lit: number; shade: number;
+  /** The portrait and combed hair carry linear pigment in COLOR_0 instead of AO. */
+  pigment?: boolean;
   /** Sky tint in the shade colour (white kit, bare alloy). */
   sky?: number;
   /** Cloth: wide soft terminator, AO folds pulled toward the fold colour. */
@@ -60,17 +62,13 @@ interface Pair {
   sss?: number;
 }
 
-/** Warm chestnut for the scalp cap: RIDER.hairRoot as the strands show it at the root, sunlit and shaded. */
-const HAIR_CAP = { lit: 0x6e4a24, shade: 0x2f1d0d };
-
 const PAIRS: Record<string, Pair> = {
+  Rider_Portrait: { lit: 0xffffff, shade: 0xada0a1, pigment: true, wrap: 0.42, power: 1.5, rough: 0.57, spec: 0.55, sss: 0.05 },
+  Rider_Twill: { lit: 0x384c70, shade: 0x19223b, grain: 0.65, bump: 1.2, wrap: 0.2, rough: 0.8, spec: 0.35 },
   Rider_SuitWhite: { lit: RIDER.suitLit, shade: RIDER.suitShade, sky: RIDER.suitShadeSkyMix, cloth: true, grain: 0.5, bump: 1.6, wrap: 0.02, power: 2.2, rough: 0.78, spec: 0.5 },
   Rider_Skin: { lit: RIDER.skinLit, shade: RIDER.skinShade, wrap: 0.42, power: 1.5, rough: 0.56, spec: 0.8, sss: 0.1 },
   Rider_Hair: { lit: RIDER.hairLit, shade: RIDER.hairShade, wrap: 0.5, power: 1.3 },
-  // The scalp cap under the strands: the strands' own root chestnut, lit and in shade (see
-  // hairMaterial: root colour under the scatter term, and its ambient where AO buries a strand),
-  // so a parting or a wind-lifted lock shows more hair, never a dark skullcap.
-  Rider_HairCap: { lit: HAIR_CAP.lit, shade: HAIR_CAP.shade, wrap: 0.55, power: 1.25, rough: 0.62, spec: 0.3 },
+  Rider_HairCap: { lit: 0xffeadc, shade: 0x978798, pigment: true, wrap: 0.45, power: 1.25, rough: 0.49, spec: 0.65 },
   Rider_Boots: { lit: RIDER.bootLit, shade: RIDER.bootShade, grain: 0.8, bump: 1.2, wrap: 0.3, power: 1.5, rough: 0.53, spec: 1.6 },
   Bike_FrameCobalt: { lit: RIDER.frame, shade: RIDER.frameShade, wrap: 0.25, power: 1.4, rough: 0.3, spec: 2.4, edge: true },
   Bike_TireGum: { lit: RIDER.tireGumLit, shade: RIDER.tireGumShade, grain: 0.7, bump: 1, wrap: 0.3, power: 1.4, rough: 0.68, spec: 0.6 },
@@ -139,7 +137,8 @@ export function riderMaterialFor(name: string, dyn: SunMap, ghost = false, tex: 
     const key: N = pair.cloth ? suitKey : sunDirNode;
     const ndl = dot(Nn, key);
     const gate = smoothstep(-0.25, 0.08, dot(Ng, key));
-    const ao = attribute('color', 'vec4').x;
+    const color = attribute('color', 'vec4');
+    const ao = color.x;
     const ndv = saturate(dot(Nn, V));
     let shade: N = col(pair.shade);
     if (pair.sky) shade = mix(shade, skyColorClamped(V.negate(), 2, 35), pair.sky);
@@ -155,6 +154,9 @@ export function riderMaterialFor(name: string, dyn: SunMap, ghost = false, tex: 
       shade = mix(shade, col(RIDER.suitHalf), saturate(Nn.y).mul(0.3).mul(float(1).sub(foldK)));
       shade = shade.mul(mix(float(1), grain, 0.6));
       lit = lit.mul(mix(float(1), grain, 0.55));
+    } else if (pair.pigment) {
+      shade = shade.mul(color.rgb);
+      lit = lit.mul(color.rgb);
     } else {
       shade = shade.mul(mix(float(0.72), float(1), ao)).mul(mix(float(1), grain, 0.7));
       lit = lit.mul(grain).mul(mix(float(0.86), float(1), ao));

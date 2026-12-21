@@ -48,7 +48,7 @@ export function shader(asset, look, sun, unoccluded, grainAt) {
   const rider = {
     Rider_Boots: [r.bootShade, r.bootLit], Rider_Skin: [r.skinShade, r.skinLit],
     Rider_SuitWhite: [r.suitShade, r.suitLit], Rider_Hair: [r.hairLit, r.hairTip],
-    Rider_HairCap: [r.hairShade, r.hairLit], Bike_TireGum: [r.tireGumShade, r.tireGumLit],
+    Rider_Twill: [0x19223b, 0x384c70], Bike_TireGum: [r.tireGumShade, r.tireGumLit],
     Bike_TireTread: [r.trimShade, r.tread], Bike_DarkTrim: [r.trimShade, r.trim],
     Bike_MetalAlloy: [r.metalShade, r.metalLit], Bike_FrameCobalt: [r.frameShade, r.frame],
   };
@@ -71,13 +71,15 @@ export function shader(asset, look, sun, unoccluded, grainAt) {
       return mix(silk, rgb(0xa6c6f4), 0.08);
     }
     if (asset === 'rider') {
+      if (m === 'Rider_Portrait' || m === 'Rider_HairCap')
+        return tint([ao, a[4*i+1], a[4*i+2]], 0.55 + 0.4*sky).map(linear);
       const [shade, lit] = rider[m];
       if (m === 'Rider_Hair' && p.tangent) {
         const t = a[i*4+1], id = a[i*4+2];
         const strand = mix(paint(r.hairRoot), paint(r.hairTip), t**0.85);
         return tint(strand, (0.58 + 0.42*sky) * (0.92 + id * 0.16) * (0.78 + 0.22*ao)).map(linear);
       }
-      if (m === 'Rider_HairCap') return mix(rgb(r.hairShade), rgb(r.hairRoot), 1-sky);
+      if (m === 'Rider_Twill') return tint(mix(rgb(shade), rgb(lit), sky), 0.5 + 0.5*ao);
       if (m === 'Rider_Hair') return mix(rgb(r.hairRoot), rgb(r.hairLit), 0.45);
       if (m === 'Rider_Skin') return tint(mix(rgb(shade),rgb(lit),0.58+0.22*sky),0.73+0.25*ao);
       if (m === 'Bike_MetalAlloy') return tint(rgb(lit),0.66+0.34*ao);
