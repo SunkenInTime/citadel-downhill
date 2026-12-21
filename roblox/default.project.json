@@ -43,6 +43,9 @@
       "Manifest": {
         "$path": "../artifacts/roblox/generated/Manifest.txt"
       },
+      "RiderLicense": {
+        "$path": "../public/assets/models/rider-license.txt"
+      },
       "Race": {
         "$path": "src/shared",
         "SoundBank": {
