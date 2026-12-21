@@ -2,7 +2,7 @@
 --!optimize 2
 -- Native 1-based SIMD vector port of ClothSim for Roblox clients.
 -- Preserves the exact 13x17 mesh, 2x120 Hz substeps, 5 Gauss-Seidel constraint
--- iterations, exact row-major solve order, aero forces, unDimple and colliders.
+-- iterations, grouped solve order, aero forces, unDimple and colliders.
 local E = game:GetService("ReplicatedStorage").Engine
 local K = require(E.sim.cape.ClothSim).CAPE_CLOTH
 local TAU = math.pi * 2
@@ -840,273 +840,79 @@ function CapeCloth:unDimple(k: number)
 	end
 end
 
+-- Match ClothSim's Gauss-Seidel order. Each pass sees the corrected
+-- positions from the previous pass, including at the pinned collar.
+local function stretch(pos, i, j, rest, pull, push, pinned)
+	local d = pos[i] - pos[j]
+	local len = math.sqrt(d.x*d.x + d.y*d.y + d.z*d.z)
+	if len < 1e-7 then return end
+	local delta = d * ((if len > rest then pull else push) * (1 - rest / len))
+	if not pinned then pos[i] -= delta end
+	pos[j] += delta
+end
+
+local function bend(pos, i, j, rest, limit, stiffness, pinned)
+	local d = pos[i] - pos[j]
+	local len2 = d.x*d.x + d.y*d.y + d.z*d.z
+	if len2 >= limit or len2 < 1e-14 then return end
+	local delta = d * (stiffness * (1 - rest / math.sqrt(len2)))
+	if not pinned then pos[i] -= delta end
+	pos[j] += delta
+end
+
 function CapeCloth:solveConstraints()
 	local pos, cols, rows = self.pos, self.cols, self.rows
-	local weftL, bwL, bwL2 = self.weftL, self.bwL, self.bwL2
-	local warpL = self.warpL
-	local sh1L, sh2L = self.sh1L, self.sh2L
-	local bwpL, bwpL2 = self.bwpL, self.bwpL2
-	local batI, batJ, batL, batL2 = self.batI, self.batJ, self.batL, self.batL2
-	local thL, thL2 = self.thL, self.thL2
-
-	local warpS, warpC = K.warp[1], K.warp[2]
-	local warpSH, warpCH = warpS * 0.5, warpC * 0.5
-	local weftSH, weftCH = K.weft[1] * 0.5, self.weftCH
-	local shearS, shearC = K.shear[1], K.shear[2]
-	local shearSH, shearCH = shearS * 0.5, shearC * 0.5
-	local bwCH = K.bendWeft * 0.5
-	local bwpC, bwpCH = K.bendWarp, K.bendWarp * 0.5
-	local batCH = K.battenK * 0.5
-	local cols2 = cols * 2
-	local colsM1 = cols - 1
-	local colsM2 = cols - 2
-
-	-- Row 0 (pinned)
-	for c = 1, cols do
-		local pi = pos[c]
-		local jw = c + cols
-		local dw = pi - pos[jw]
-		local lw = vector.magnitude(dw)
-		if lw >= 1e-7 then
-			local l = warpL[c]
-			pos[jw] += dw * ((if lw > l then warpS else warpC) * (1 - l / lw))
-		end
-		if c < cols then
-			local js1 = c + cols + 1
-			local ds1 = pi - pos[js1]
-			local ls1 = vector.magnitude(ds1)
-			if ls1 >= 1e-7 then
-				local l = sh1L[c]
-				pos[js1] += ds1 * ((if ls1 > l then shearS else shearC) * (1 - l / ls1))
-			end
-			local js2 = c + cols
-			local ds2 = pos[c + 1] - pos[js2]
-			local ls2 = vector.magnitude(ds2)
-			if ls2 >= 1e-7 then
-				local l = sh2L[c]
-				pos[js2] += ds2 * ((if ls2 > l then shearS else shearC) * (1 - l / ls2))
-			end
-		end
-		local jb = c + cols2
-		local db = pi - pos[jb]
-		local lb2 = vector.dot(db, db)
-		if lb2 < bwpL2[c] and lb2 >= 1e-14 then
-			pos[jb] += db * (bwpC * (1 - bwpL[c] / math.sqrt(lb2)))
-		end
-	end
-
-	-- Interior rows r = 1 .. rows - 3
-	for r = 1, rows - 3 do
-		local base = r * cols
-		local qBase = r * colsM1
-		local wL = weftL[r + 1]
-		local bL, bL2 = bwL[r + 1], bwL2[r + 1]
-		for c = 1, cols do
-			local i = base + c
-			local pi = pos[i]
-			if c < cols then
-				local j = i + 1
-				local pj = pos[j]
-				local d = pi - pj
-				local len = vector.magnitude(d)
-				if len >= 1e-7 then
-					local corr = d * ((if len > wL then weftSH else weftCH) * (1 - wL / len))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			do
-				local j = i + cols
-				local pj = pos[j]
-				local d = pi - pj
-				local len = vector.magnitude(d)
-				if len >= 1e-7 then
-					local l = warpL[i]
-					local corr = d * ((if len > l then warpSH else warpCH) * (1 - l / len))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			if c < cols then
-				local q = qBase + c
-				local j1 = i + cols + 1
-				local pj1 = pos[j1]
-				local d1 = pi - pj1
-				local len1 = vector.magnitude(d1)
-				if len1 >= 1e-7 then
-					local l = sh1L[q]
-					local corr = d1 * ((if len1 > l then shearSH else shearCH) * (1 - l / len1))
-					pi -= corr
-					pos[j1] = pj1 + corr
-				end
-				local i2, j2 = i + 1, i + cols
-				local pi2, pj2 = pos[i2], pos[j2]
-				local d2 = pi2 - pj2
-				local len2 = vector.magnitude(d2)
-				if len2 >= 1e-7 then
-					local l = sh2L[q]
-					local corr = d2 * ((if len2 > l then shearSH else shearCH) * (1 - l / len2))
-					pos[i2] = pi2 - corr
-					pos[j2] = pj2 + corr
-				end
-			end
-			if c <= colsM2 then
-				local j = i + 2
-				local pj = pos[j]
-				local d = pi - pj
-				local len2 = vector.dot(d, d)
-				if len2 < bL2 and len2 >= 1e-14 then
-					local corr = d * (bwCH * (1 - bL / math.sqrt(len2)))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			do
-				local j = i + cols2
-				local pj = pos[j]
-				local d = pi - pj
-				local len2 = vector.dot(d, d)
-				if len2 < bwpL2[i] and len2 >= 1e-14 then
-					local corr = d * (bwpCH * (1 - bwpL[i] / math.sqrt(len2)))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			pos[i] = pi
-		end
-	end
-
-	-- Row rows - 2
-	do
-		local r = rows - 2
-		local base = r * cols
-		local qBase = r * colsM1
-		local wL = weftL[r + 1]
-		local bL, bL2 = bwL[r + 1], bwL2[r + 1]
-		for c = 1, cols do
-			local i = base + c
-			local pi = pos[i]
-			if c < cols then
-				local j = i + 1
-				local pj = pos[j]
-				local d = pi - pj
-				local len = vector.magnitude(d)
-				if len >= 1e-7 then
-					local corr = d * ((if len > wL then weftSH else weftCH) * (1 - wL / len))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			do
-				local j = i + cols
-				local pj = pos[j]
-				local d = pi - pj
-				local len = vector.magnitude(d)
-				if len >= 1e-7 then
-					local l = warpL[i]
-					local corr = d * ((if len > l then warpSH else warpCH) * (1 - l / len))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			if c < cols then
-				local q = qBase + c
-				local j1 = i + cols + 1
-				local pj1 = pos[j1]
-				local d1 = pi - pj1
-				local len1 = vector.magnitude(d1)
-				if len1 >= 1e-7 then
-					local l = sh1L[q]
-					local corr = d1 * ((if len1 > l then shearSH else shearCH) * (1 - l / len1))
-					pi -= corr
-					pos[j1] = pj1 + corr
-				end
-				local i2, j2 = i + 1, i + cols
-				local pi2, pj2 = pos[i2], pos[j2]
-				local d2 = pi2 - pj2
-				local len2 = vector.magnitude(d2)
-				if len2 >= 1e-7 then
-					local l = sh2L[q]
-					local corr = d2 * ((if len2 > l then shearSH else shearCH) * (1 - l / len2))
-					pos[i2] = pi2 - corr
-					pos[j2] = pj2 + corr
-				end
-			end
-			if c <= colsM2 then
-				local j = i + 2
-				local pj = pos[j]
-				local d = pi - pj
-				local len2 = vector.dot(d, d)
-				if len2 < bL2 and len2 >= 1e-14 then
-					local corr = d * (bwCH * (1 - bL / math.sqrt(len2)))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			pos[i] = pi
-		end
-	end
-
-	-- Last row rows - 1
-	do
-		local r = rows - 1
-		local base = r * cols
-		local wL = weftL[r + 1]
-		local bL, bL2 = bwL[r + 1], bwL2[r + 1]
-		for c = 1, cols do
-			local i = base + c
-			local pi = pos[i]
-			if c < cols then
-				local j = i + 1
-				local pj = pos[j]
-				local d = pi - pj
-				local len = vector.magnitude(d)
-				if len >= 1e-7 then
-					local corr = d * ((if len > wL then weftSH else weftCH) * (1 - wL / len))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			if c <= colsM2 then
-				local j = i + 2
-				local pj = pos[j]
-				local d = pi - pj
-				local len2 = vector.dot(d, d)
-				if len2 < bL2 and len2 >= 1e-14 then
-					local corr = d * (bwCH * (1 - bL / math.sqrt(len2)))
-					pi -= corr
-					pos[j] = pj + corr
-				end
-			end
-			pos[i] = pi
-		end
-	end
-
-	-- Battens + Tethers per row r = 1 .. rows - 1
-	local bk, tk = 0, 0
+	local weft = K.weft[1] * 0.5
 	for r = 1, rows - 1 do
-		for _ = 1, 7 do
-			bk += 1
-			local i, j = batI[bk], batJ[bk]
-			local pi, pj = pos[i], pos[j]
-			local diff = pi - pj
-			local len2 = vector.dot(diff, diff)
-			if len2 < batL2[bk] and len2 >= 1e-14 then
-				local corr = diff * (batCH * (1 - batL[bk] / math.sqrt(len2)))
-				pos[i] = pi - corr
-				pos[j] = pj + corr
+		local base = r * cols
+		for i = base + 1, base + cols - 1 do
+			stretch(pos, i, i+1, self.weftL[r+1], weft, self.weftCH, false)
+		end
+	end
+
+	-- Warp and both diagonals, free rows first and collar last.
+	for pass = 1, rows - 1 do
+		local pinned = pass == rows - 1
+		local r = if pinned then 0 else pass
+		local w = if pinned then 1 else 0.5
+		local warpS, warpC = K.warp[1]*w, K.warp[2]*w
+		local shearS, shearC = K.shear[1]*w, K.shear[2]*w
+		for c = 1, cols do
+			local i = r * cols + c
+			stretch(pos, i, i+cols, self.warpL[i], warpS, warpC, pinned)
+			if c < cols then
+				local q = r * (cols - 1) + c
+				stretch(pos, i, i+cols+1, self.sh1L[q], shearS, shearC, pinned)
+				stretch(pos, i+1, i+cols, self.sh2L[q], shearS, shearC, pinned)
 			end
 		end
-		if r > 1 then
-			local base = r * cols
-			for c = 1, cols do
-				tk += 1
-				local j = base + c
-				local diff = pos[c] - pos[j]
-				local len2 = vector.dot(diff, diff)
-				if len2 > thL2[tk] then
-					pos[j] += diff * (1 - thL[tk] / math.sqrt(len2))
-				end
+	end
+
+	for r = 1, rows - 1 do
+		for c = 1, cols do
+			local i = r * cols + c
+			if c <= cols - 2 then
+				bend(pos, i, i+2, self.bwL[r+1], self.bwL2[r+1], K.bendWeft*0.5, false)
+			end
+			if r <= rows - 3 then
+				bend(pos, i, i+2*cols, self.bwpL[i], self.bwpL2[i], K.bendWarp*0.5, false)
+			end
+		end
+	end
+	for k = 1, (rows - 1) * 7 do
+		bend(pos, self.batI[k], self.batJ[k], self.batL[k], self.batL2[k], K.battenK*0.5, false)
+	end
+	for c = 1, cols do
+		bend(pos, c, c+2*cols, self.bwpL[c], self.bwpL2[c], K.bendWarp, true)
+	end
+	for r = 2, rows - 1 do
+		for c = 1, cols do
+			local k = (r-2)*cols+c
+			local j = r*cols+c
+			local diff = pos[c] - pos[j]
+			local len2 = diff.x*diff.x + diff.y*diff.y + diff.z*diff.z
+			if len2 > self.thL2[k] then
+				pos[j] += diff * (1 - self.thL[k] / math.sqrt(len2))
 			end
 		end
 	end
@@ -1511,7 +1317,7 @@ function CapeCloth:step(d, dt: number)
 		for it = 1, iters do
 			self:solveConstraints()
 			if it == iters then self:unDimple(dimpleK) end
-			self:collideAll(d)
+			if it == 3 or it == iters then self:collideAll(d) end
 		end
 
 		local vMax = 45
