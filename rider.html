@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Rider viewer · Citadel Downhill</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * { box-sizing: border-box }
+      body { margin: 0; background: radial-gradient(ellipse at 48% 43%, #455361, #1c242c 68%, #10161d); color: #f5f6f6; font: 14px system-ui,sans-serif }
+      main { position: relative; height: 100dvh; overflow: hidden }
+      canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none }
+      canvas:active { cursor: grabbing }
+      header, footer { position: absolute; width: 100%; display: flex; align-items: center; pointer-events: none }
+      header { top: 0; padding: max(18px, env(safe-area-inset-top)) 5vw 0; justify-content: space-between }
+      strong { display: flex; align-items: center; gap: 10px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase }
+      strong svg { color: #d6f888 }
+      footer { bottom: max(20px, env(safe-area-inset-bottom)); flex-direction: column; gap: 10px }
+      small { color: #e3ebef; font-size: 12px; padding: 3px 10px; border-radius: 16px; background: #10161dc9 }
+      nav { display: flex; gap: 3px; padding: 4px; background: #10161dec; border: 1px solid #ffffff26; border-radius: 40px; pointer-events: auto }
+      button { display: grid; place-items: center; border: 0; background: none; color: inherit; font: 600 14px system-ui; border-radius: 30px; cursor: pointer; height: 42px; min-width: 42px }
+      button:hover { background: #ffffff17 }
+      button[aria-pressed=true] { color: #172110; background: #d6f888 }
+      [data-view] { padding: 0 clamp(12px,4vw,25px) }
+      [role=status] { position: absolute; top: 46%; width: 100%; text-align: center; padding: 0 20px }
+      @media(max-height: 500px) { small {display:none} footer { bottom: 8px } header { padding-top: 8px } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <canvas aria-label="3D rider. Drag to orbit, scroll or pinch to zoom, right drag or use two fingers to pan."></canvas>
+      <header>
+        <strong><svg width="30" height="26" viewBox="0 0 30 26" fill="currentColor" aria-hidden="true"><path d="M0 23 13 1l4 7-9 15zm11 0 9-15 10 15h-8l-2-4-2 4z"/></svg>Rider viewer</strong>
+        <nav aria-label="Camera">
+          <button id="spin" aria-pressed="false" aria-label="Auto rotate" title="Auto rotate"><svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 16C-1 15-1 7 12 7s13 8 3 9m3-3-3 3 3 3M12 2v8m0 4v8"/></svg></button>
+          <button id="reset" aria-label="Reset camera" title="Reset camera"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4v6h6M3.6 10a9 9 0 1 1 1 7"/></svg></button>
+        </nav>
+      </header>
+      <div role="status">Loading rider…</div>
+      <footer>
+        <nav aria-label="Framing">
+          <button data-view="head" aria-pressed="true">Head</button>
+          <button data-view="rider" aria-pressed="false">Rider</button>
+          <button data-view="bike" aria-pressed="false">With bike</button>
+        </nav>
+        <small>Drag to rotate · Pinch or scroll to zoom</small>
+      </footer>
+    </main>
+    <script type="module" src="/src/riderViewer.ts"></script>
+  </body>
+</html>

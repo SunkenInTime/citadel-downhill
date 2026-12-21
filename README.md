@@ -4,6 +4,8 @@ A downhill bike game that runs in the browser on WebGPU. You ride down an alpine
 
 **Play it at [bike.daracloud.uk](https://bike.daracloud.uk).**
 
+Open `/rider.html` on the dev or preview server to inspect the model in its riding pose under studio lights. Choose Head, Rider or With bike, then drag to orbit, pinch or scroll to zoom, and use two fingers or the right mouse button to pan. The game simulates the cape separately.
+
 ![A caped rider in an alpine meadow below the white citadel and the cobalt cliff](docs/hero.jpg)
 
 There are four modes. Descent Time Attack is a run to the gatehouse against the clock. Descent Flow Score is the same course scored on lines and tricks. Endless Alpine Flow keeps generating terrain until you stop. Sandbox puts the same bike on an editable practice grid.
