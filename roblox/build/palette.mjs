@@ -250,7 +250,7 @@ export function shader(asset, look, sun, unoccluded, grainAt) {
       // The lit crown stays above the adjacent wall for every rotation.
       // Don't bake a fixed sunny side onto a drum in the wall's shadow.
       const kind = turret ? (asset === 'turretS' ? 'turretS' : 'turretL') : 'wall';
-      const sill = turret ? S.farWallShadowH[kind] : G.walkwayH;
+      const sill = turret ? S.farWallShadowH.turret : G.walkwayH;
       const exposed = small ? 1 : smooth(sill-1.2,sill+0.4,y);
       const traced = turret
         ? smooth(0.07,0.81,ny) * smooth(0.1,0.54,ao)

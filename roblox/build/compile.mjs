@@ -63,7 +63,7 @@ function adapt(file, s) {
         .replace(/    if \(e.type === 'zone'[\s\S]*?(?=    switch \(e.type\))/, '')
         .replace(/        if \(this.kind\(\) !== this.railKind\).*\n/, '');
       const hints = section(s,'    const hint = air &&','    if (railUp !==')
-        .replace(/    this.airHint.classList.*\n/, '');
+        .replace(/    if \(hint !== this.lastAirHint\).*\n/, '');
       return fs.readFileSync(path.join(here,'Indicator.ts'),'utf8')
         .replace('// VIEW TYPES', section(s,'const RAIL_HINT_GRINDS', 'export class Hud'))
         .replace('// INDICATOR STATE', section(s,'  private banked:', '  private shownKey'))
@@ -131,8 +131,8 @@ function adapt(file, s) {
       return fs.readFileSync(path.join(here,'Spray.ts'), 'utf8')
         .replace('// TYPES', section(s,'export type ParticleKind','const UP'))
         .replace('// EMITTERS', change(emitters,/const spinAxis = .*;/,axis))
-        .replace('// WISPS', section(s,'for (let n = this.wisps.length', 'for (const p of this.wisps)'))
-        .replace('// DUST', section(s,'for (let n = this.plumes.length', 'd.quaternion.identity();'))
+        .replace('// WISPS', section(s,'for (let n = this.wisps.length', '// ---- puffs'))
+        .replace('// DUST', section(s,'for (let n = this.plumes.length', 'if (this.wisps.length === 0'))
         .replace('// MOMENTS', moments.replaceAll('this.rearContact(', 'rearContact('))
         .replace('// STONE', stone)
         .replace('// CONTACT', contact) + '\n' + wheel + 'export ' + pressure;
@@ -141,8 +141,9 @@ function adapt(file, s) {
       s = fs.readFileSync(path.join(here, 'Flight.ts'), 'utf8') + s.slice(s.indexOf('export interface BirdFlock'));
       s = change(s, 'const LOOK = {', 'export const LOOK = {');
       s = change(s, 'function swallowGeometry()', 'export function swallowGeometry()');
-      s = change(s, /  const g = new BufferGeometry[\s\S]*?  private flocks:/,
-        '  return { pos, part };\n}\nexport class Birds {\n  poses: number[][] = [];\n  count = 0;\n  private flocks:');
+      s = change(s, /  const g = new BufferGeometry[\s\S]*?(?=interface BirdSite)/, '  return { pos, part };\n}\n');
+      s = change(s, /  readonly mesh: InstancedMesh;[\s\S]*?  private flocks:/,
+        '  poses: number[][] = [];\n  count = 0;\n  private flocks:');
       s = change(s, /  constructor\(max[\s\S]*?  setFlocks\(/, '  constructor(private max = 300) {}\n  setFlocks(');
       s = change(s, 'const cap = this.inst.count;', 'const cap = this.max;');
       s = change(s, /    this.mesh.count = i;[\s\S]*?  private groundAt\(/, '    this.count = i;\n  }\n  private groundAt(');
