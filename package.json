@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173 --strictPort",
-    "verify": "node scripts/verify_ground_truth.mjs"
+    "verify": "node scripts/verify_ground_truth.mjs",
+    "race:server": "wrangler dev -c server/race/wrangler.toml --port 8787 --var ORIGINS:*",
+    "race:test": "node scripts/sim_race.mjs && node scripts/verify_race_server.mjs"
   },
   "dependencies": {
     "meshoptimizer": "1.1.1",

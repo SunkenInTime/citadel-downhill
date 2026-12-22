@@ -19,6 +19,8 @@ export interface BotSkill {
   lane: number;
   /** 0 never tricks, 1 always does. */
   flair: number;
+  /** 0..1: how hard it pedals. */
+  effort?: number;
 }
 
 export class RaceBot {
@@ -28,7 +30,7 @@ export class RaceBot {
   private hop = 0;
   private tricked = false;
 
-  constructor(private skill: BotSkill = { delay: 0, lane: 0, flair: 1 }) {}
+  constructor(readonly skill: BotSkill = { delay: 0, lane: 0, flair: 1 }) {}
 
   private rowAhead(c: Course, s: RiderState) {
     let z = -Infinity;
@@ -57,7 +59,7 @@ export class RaceBot {
   drive(c: Course, s: RiderState, dt: number): InputFrame {
     const inp = this.inp, u = s.x - RACE.x, v = Math.max(6, -s.vz);
     inp.lightPressed = inp.lightReleased = inp.trickPressed = inp.stylePressed = false;
-    inp.up = 1; inp.down = 0; inp.pitch = -1; inp.heavy = 0; inp.trick = inp.style = false;
+    inp.up = this.skill.effort ?? 1; inp.down = 0; inp.pitch = -1; inp.heavy = 0; inp.trick = inp.style = false;
     const row = this.rowAhead(c, s);
     const d = row.length ? s.z - row[0].z : Infinity;
     if (row.length && row[0].z !== this.row) {

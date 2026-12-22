@@ -88,7 +88,7 @@ export class ParkItems {
   private props: { i: ParkItem; mesh: Mesh; frame?: Mesh }[] = [];
   private shapes = new Map<Shape, BufferGeometry>();
 
-  constructor(private course: Course) {
+  constructor(private course: Course, private range = 125) {
     const shapes = this.shapes;
     const material = new MeshBasicNodeMaterial({ vertexColors: true });
     const make = (kind: Shape) => {
@@ -121,7 +121,7 @@ export class ParkItems {
   update(time: number, riderZ = 0) {
     for (const { i, mesh, frame } of this.props) {
       const dz = riderZ - i.z;
-      mesh.visible = dz > -125 && dz < 125;
+      mesh.visible = dz > -125 && dz < this.range;
       if (frame) frame.visible = mesh.visible;
       if (!mesh.visible) continue;
       const x = i.x + offset(i, time);

@@ -258,7 +258,8 @@ export class RiderView {
     railYaw: 0, sparks: 0,
   };
 
-  constructor(gltf: GLTF | undefined, dyn: SunMap) {
+  /** `materials` lets a field of riders share one set, so rivals need no pipelines of their own. */
+  constructor(gltf: GLTF | undefined, dyn: SunMap, readonly materials = new Map<string, Material>()) {
     this.root.name = 'Rider';
     this.root.rotation.order = 'YXZ';
     this.root.add(this.trickPivot);
@@ -268,7 +269,7 @@ export class RiderView {
     const scene = gltf.scene;
     scene.position.y = -0.75;
     this.trickPivot.add(scene);
-    const mats = new Map<string, Material>();
+    const mats = this.materials;
     scene.traverse((o) => {
       if ((NODE_NAMES as readonly string[]).includes(o.name)) this.n[o.name as NodeName] = o;
       const m = o as Mesh;

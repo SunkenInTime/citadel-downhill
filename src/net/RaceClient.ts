@@ -5,7 +5,7 @@ import { POSE_BYTES, PROTOCOL, packPose, unpackPose, type ToClient, type ToServe
 
 export type Room = Extract<ToClient, { t: 'room' }>;
 /** Rivals are drawn this far behind the clock (s): enough to ride out a late packet or two. */
-const BEHIND = 0.13;
+export const BEHIND = 0.13;
 /** With nothing newer, carry a rival along its own velocity for this long, then hold (s). */
 const COAST = 0.25;
 

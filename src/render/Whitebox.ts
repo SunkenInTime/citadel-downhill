@@ -29,7 +29,7 @@ function rgb(hex: number) {
   return colors.get(hex)!;
 }
 
-function surface(sun: SunMap, grid: boolean, overhead = false) {
+export function blockSurface(sun: SunMap, grid: boolean, overhead = false) {
   const m = new MeshBasicNodeMaterial({ side: DoubleSide });
   const p = positionWorld;
   const n = normalWorld;
@@ -56,7 +56,7 @@ function surface(sun: SunMap, grid: boolean, overhead = false) {
 }
 
 /** Four corners in world space. Duplicate edges so the normals stay crisp on white blocks. */
-class Blocks {
+export class Blocks {
   positions: number[] = [];
   colors: number[] = [];
   indices: number[] = [];
@@ -163,7 +163,7 @@ function kicker(b: Blocks, d: Deck) {
 
 // Position each riding face from its live collision plane. Board length is measured
 // horizontally in the simulation, so compensate for foreshortening during rotation.
-function surfaceMeshes(c: Course, group: Group, material: MeshBasicNodeMaterial) {
+export function surfaceMeshes(c: Course, group: Group, material: MeshBasicNodeMaterial) {
   const updates: ((time: number) => void)[] = [];
   const place = (b: Blocks, x: number, y: number, z: number, grade: number) => {
     const mesh = b.mesh(material);
@@ -500,8 +500,8 @@ export class Whitebox {
   private animateSurfaces?: (time: number) => void;
 
   constructor(sun: SunMap, private overhead = false) {
-    this.ground = surface(sun, true, overhead);
-    this.blocks = surface(sun, false);
+    this.ground = blockSurface(sun, true, overhead);
+    this.blocks = blockSurface(sun, false);
     this.scene.backgroundNode = mix(col(B.horizon), col(B.sky), smoothstep(0, 0.42, positionLocal.normalize().y));
     if (!overhead) this.scene.fog = new Fog(B.horizon, 43, 145);
     this.scene.add(this.objects);

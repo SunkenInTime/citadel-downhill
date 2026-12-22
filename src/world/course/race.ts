@@ -13,10 +13,10 @@ import { lineViewers, revealCliff, TerrainComposer, TerrainProfile, TrackSpine, 
 import { sstep } from '../stamps';
 import { bakeSunCeiling } from '../sunCeiling';
 import { cliffSweep, DESCENT_RECIPE, megaArch } from './descent';
-import { placeItem, type ItemKind } from './parkItems';
+import { downhillBarLead, parkItems, placeItem, type ItemKind } from './parkItems';
 import { watch } from './parkStone';
 import { preparePracticeRails } from './practiceRails';
-import { seatSurfaces, surface } from './surfaces';
+import { seatSurfaces, surface, surfaces } from './surfaces';
 
 export const RACE = {
   /** Centre of the trough, the start line and the Gatehouse. */
@@ -157,10 +157,21 @@ export function buildRace(): Course {
   seatSurfaces(c);
   preparePracticeRails(c);
   c.reindex();
+  const bare = parkItems(c).flatMap(i => {
+    if (i.kind === 'boost' || i.kind === 'spring') return [{ x: i.x, z: i.z, half: 3, len: 3.4 }];
+    return i.kind === 'sweep' ? [] : [{ x: i.x, z: i.z + downhillBarLead - 0.5, half: 6, len: 1.2 }];
+  });
+  for (const m of surfaces(c)) bare.push({ x: RACE.x, z: m.z - m.length / 2, half: RACE.half, len: m.length / 2 + 1 });
   paintMap(c, 0, hf.nz, {
     lineX: c.lineX, meanGrade: RACE.grade,
-    // A stone stripe across the trough marks the start and the finish.
-    stone: (x, z) => Math.abs(x - RACE.x) < RACE.half && (Math.abs(z - RACE.z0 + 1.6) < 0.8 || Math.abs(z - RACE.z1) < 1.6) ? 1 : 0,
+    stone: (x, z) => {
+      const u = Math.abs(x - RACE.x);
+      if (u > RACE.half) return 0;
+      // The start and the finish, the pit under the bridges, and a bare patch wherever paint or a pad
+      // would otherwise be lost in the grass.
+      if (Math.abs(z - RACE.z0 + 1.6) < 0.8 || Math.abs(z - RACE.z1) < 1.6) return 1;
+      return bare.some(b => Math.abs(z - b.z) <= b.len && Math.abs(x - b.x) <= b.half) ? 1 : 0;
+    },
   });
   bakeSunCeiling(c, c.casters, 0, hf.nz);
   return c;

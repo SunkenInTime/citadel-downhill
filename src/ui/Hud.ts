@@ -7,8 +7,9 @@ import { TouchControls } from './TouchControls';
 import type { Input } from '../input/Input';
 import type { Action } from '../config/controls';
 
-export type ModeId = 'timeAttack' | 'flowScore' | 'endless' | 'park';
+export type ModeId = 'race' | 'timeAttack' | 'flowScore' | 'endless' | 'park';
 const MODE_LABELS: [ModeId, string][] = [
+  ['race', 'Race'],
   ['timeAttack', 'Descent · Time Attack'],
   ['flowScore', 'Descent · Flow Score'],
   ['endless', 'Endless Alpine Flow'],
