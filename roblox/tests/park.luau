@@ -43,6 +43,8 @@ local function trial()
 	while workspace:GetServerTimeNow() < start do task.wait() end
 	if me == rider then
 		me:SetAttribute("Goto", "24 31.5 -88 -0.05 21")
+		local root = me.Character.HumanoidRootPart
+		while root.Position.Z / 3.2 > -80 do task.wait(); assert(os.clock() < limit, "never left") end
 		local peak, t, log, was = 0, os.clock(), {}, nil
 		while os.clock() - t < 7 do
 			task.wait()
