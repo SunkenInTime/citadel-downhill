@@ -2,6 +2,7 @@ import type { Course } from '../world/Course';
 import type { RiderState } from './RiderState';
 import type { EventBus } from '../core/events';
 import { barThickness, lift, offset, parkItems, type ParkItem } from '../world/course/parkItems';
+import { landTricks } from './tricks';
 import { resetSurfaces, stepSurfaces } from './surfaces';
 import { surfaces } from '../world/course/surfaces';
 
@@ -33,6 +34,40 @@ function spring(s: RiderState) {
   s.predLand.valid = false;
 }
 
+/**
+ * Canvas throws the bike back up: harder for a dive, and harder again for each bounce in a row, so
+ * height is something you build. Tricks finished in the air are paid here as well as on the ground.
+ */
+function bounce(i: ParkItem, s: RiderState, dt: number, feedback: (text: string) => void, ev?: EventBus) {
+  if (s.mode !== 'air' || s.vy >= 0 || (i.hit >= 0 && s.runTime - i.hit < 0.5)) return;
+  const away = Math.hypot(s.x - i.x, s.z - i.z), r = i.r!;
+  if (away > r) return;
+  const top = i.y! - i.sag! * (away / r) ** 2;
+  if (s.y > top || s.y - s.vy * dt < top - 0.5) return;
+  const fall = -s.vy, dive = s.diving;
+  let gain = 0;
+  if (ev) {
+    const { result, points } = landTricks(s, ev, true, true);
+    if (points && result !== 'crash' && result !== 'sketchy') gain = Math.min(4.5, Math.sqrt(points) / 6);
+  }
+  s.bounces++;
+  s.y = top;
+  s.vy = Math.min(24, 11 + 1.4 * Math.min(5, s.bounces - 1) + fall * (dive ? 0.32 : 0.06));
+  const hs = Math.hypot(s.vx, s.vz) || 1, k = (hs + gain) / hs;
+  s.vx *= k; s.vz *= k; s.speed = hs + gain;
+  s.airT = 0; s.coyote = 0; s.lightBuffer = 0;
+  s.popped = true; s.preloadArmed = false;
+  s.takeoffX = s.x; s.takeoffZ = s.z; s.takeoffMode = 'loadedSpring';
+  s.tapped.clear();
+  // Whatever height the canvas gave, coming down from it is a hard landing at worst.
+  s.softLand = true;
+  s.predLand.valid = false;
+  i.hit = s.runTime;
+  i.success = true;
+  ev?.emit({ type: 'bounce', n: s.bounces });
+  feedback(s.bounces > 1 ? 'Bounce ×' + s.bounces : dive ? 'Dive bounce' : 'Bounce');
+}
+
 function impact(s: RiderState, keep: number) {
   s.speed *= keep;
   s.vx *= keep;
@@ -51,7 +86,9 @@ export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text:
     return;
   }
   const t = s.runTime;
+  if (s.mode !== 'air') s.bounces = 0;
   for (const i of parkItems(c)) {
+    if (i.kind === 'canvas') { bounce(i, s, dt, feedback, ev); continue; }
     if (i.kind === 'shutter' && !i.bar && i.hit < 0 && Math.abs(s.x - i.x) < 10 &&
         s.z >= i.z && s.z - i.z <= Math.max(7, -s.vz)) {
       const from = lift(i, t);
@@ -78,6 +115,14 @@ export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text:
           s.capBoostT = Math.max(s.capBoostT, 2);
           label = 'Speed boost';
         }
+        break;
+      case 'needle':
+        if (dx > i.r!) continue;
+        s.boostT = Math.max(s.boostT, 1);
+        s.capBoostT = Math.max(s.capBoostT, 2.5);
+        s.speed += 2.5; s.vz -= 2.5;
+        ev?.emit({ type: 'thread' });
+        label = 'Needle threaded';
         break;
       case 'hurdle':
         if (dx > 4.5) continue;

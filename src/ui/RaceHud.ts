@@ -45,6 +45,7 @@ export class RaceHud {
           <li><i style="background:#df332e"></i>Red bar: hop with <kbd>Space</kbd><kbd class="t">Hop</kbd></li>
           <li><i style="background:#1543aa"></i>Blue bar: hold <kbd>Shift</kbd><kbd class="t">Pump</kbd> to duck</li>
           <li><i style="background:#ffb42e"></i>Tight bend: brake and steer to slide, let go for a boost</li>
+          <li><i style="background:linear-gradient(90deg,#e8412f 50%,#fff4d6 50%)"></i>Parasol: land on it to bounce, dive in with <kbd>Shift</kbd><kbd class="t">Pump</kbd> to go higher</li>
           <li><i style="background:#f0f4fb"></i>Bridges fall behind the first rider across</li>
         </ul>
         <footer><button data-do="ready"></button><button data-do="link">Copy invite link</button><button data-do="leave">Leave</button></footer>
@@ -139,6 +140,13 @@ export class RaceHud {
     el.classList.remove('hit'); void el.offsetWidth;
     if (text) el.classList.add('hit');
     return text !== '' && text !== 'Get ready';
+  }
+
+  /** Said once on the way in: the choice ahead, not the instructions for it. */
+  hint(section: string) {
+    const text = { 'The Fork': 'Left: hop the gaps · Middle: over the hill · Right: round it', 'Old Town': 'Down into the streets, or off a ramp and stay on the roofs',
+      'The Needle': 'Thread the gold gap for a boost' }[section];
+    if (text) this.note(text, 3);
   }
 
   note(text: string, seconds = 1.6) { this.q('.rc-note').textContent = text; this.noteT = text ? seconds : 0; }

@@ -4,9 +4,11 @@ import { BLOCKOUT as B } from '../config/whitebox';
 import type { Course } from '../world/Course';
 import { raceGaps } from '../world/course/race';
 import { fork, offTrack, RACE, raceLength, tracks, trackBend, trackSlope, type Track } from '../world/course/raceTrack';
+import { TOWN } from '../world/course/town';
 import { downhillBarLead, parkItems } from '../world/course/parkItems';
 import { ParkItems } from './ParkItems';
 import { LAYER_DYNAMIC, type SunMap } from './tsl/sunVisibility';
+import { TownView } from './TownView';
 import { Blocks, blockSurface, surfaceMeshes } from './Whitebox';
 
 /** A board on two posts beside the track, facing the riders. `turn` is the way its arrows point: 1 right, -1 left, 0 straight on. */
@@ -36,7 +38,7 @@ function signs(b: Blocks, c: Course) {
     let last = -99;
     for (let d = Math.max(30, t.from + 25); d < Math.min(raceLength, t.to - 12); d += 2) {
       const bend = trackBend(t, d);
-      if (Math.abs(bend) < 0.013 || d - last < 13) continue;
+      if (Math.abs(bend) < 0.013 || (d > TOWN.from - 40 && d < TOWN.to + 60) || d - last < 13) continue;
       const w = -Math.sign(bend) * (t.half(d) + 3);
       // At the fork the outside of one road is the middle of the other.
       if (offTrack(t.x(d) + w * Math.hypot(1, trackSlope(t, d)), RACE.z0 - d) < 2) continue;
@@ -52,6 +54,7 @@ function signs(b: Blocks, c: Course) {
 export class RaceProps {
   readonly group = new Group();
   private items: ParkItems;
+  private town: TownView;
   private floors = new Group();
   private animate: (time: number) => void;
   private material;
@@ -60,6 +63,8 @@ export class RaceProps {
     this.material = blockSurface(sun, false);
     this.items = new ParkItems(c, 300, true);
     this.animate = surfaceMeshes(c, this.floors, this.material);
+    this.town = new TownView(c, this.material);
+    this.floors.add(this.town.group);
     const b = new Blocks();
     // Hop or crouch at the yellow line, as in the sandbox.
     for (const i of parkItems(c)) {
@@ -87,6 +92,7 @@ export class RaceProps {
   update(time: number, z: number) {
     this.items.update(time, z);
     this.animate(time);
+    this.town.update(time);
     this.group.updateMatrixWorld();
   }
 

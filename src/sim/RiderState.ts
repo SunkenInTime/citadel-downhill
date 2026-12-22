@@ -257,6 +257,8 @@ export interface RiderState {
   /** Wind rings already flown through this run: a respawn behind them does not score them again. */
   collectedRings: Set<Ring>;
   boostT: number;
+  /** Canopies and balloons bounced off since the tyres last touched anything solid. */
+  bounces: number;
   capBoostT: number;
   /** Seconds left of the rail's raised soft cap (GRIND.capRaise): held while grinding, carried GRIND.capCarry s after. */
   railBoostT: number;
@@ -302,7 +304,7 @@ export function createRiderState(x: number, y: number, z: number, heading: numbe
     bailT: 0, bailReason: '', immune: 0, safe: [],
     flow: 0, tier: 0,
     line: { open: false, sum: 0, kinds: new Set(), idle: 0, mult: 1, repeats: new Map(), total: 0 },
-    score: 0, gateChain: 0, gateLastChain: -1, ringChain: 0, ringLastChain: -1, collectedRings: new Set(), boostT: 0, capBoostT: 0, railBoostT: 0,
+    score: 0, gateChain: 0, gateLastChain: -1, ringChain: 0, ringLastChain: -1, collectedRings: new Set(), boostT: 0, bounces: 0, capBoostT: 0, railBoostT: 0,
     trick: {
       name: null, t: 0, dur: 0, dir: 1, yaw: 0, pitch: 0, roll: 0, fork: 0, frame: 0, arms: 0,
       yawV: 0, yawDrive: 0, lastSpinDir: 0, yawGoal: 0, pitchV: 0, pitchDrive: 0, hands: 0, feet: 0, curl: 0, queued: 0, queuedT: 0, done: [], pending: [],

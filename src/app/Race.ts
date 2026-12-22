@@ -136,6 +136,7 @@ export class Race {
       s.zone = course.zoneAt(z);
       const ev = new EventBus(), ctx = createSimContext(course, ev, 'park');
       ctx.trickGain = RACE.trickGain;
+      ctx.slam = RACE.slam;
       const base = 0.62 + 0.38 * Math.random();
       this.bots.push({ slot: r.slot, s, ctx, ev, memory: new ItemMemory(course), snap: snapshot(s, emptySnapshot()), base, done: this.finished.has(r.slot), out: 0,
         brain: new RaceBot({ delay: (Math.random() - 0.5) * 0.16, lane: at.x - tracks[0].x(0), brave: Math.random() < 0.6, flair: Math.random(), effort: base }) });

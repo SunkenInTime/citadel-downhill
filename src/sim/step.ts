@@ -24,6 +24,8 @@ export interface SimContext {
   pure: boolean;
   /** Races pay more speed for a clean trick than practice does. */
   trickGain: number;
+  /** Share of a dive's impact that a downslope landing turns into speed, on top of the usual. */
+  slam: number;
   /** 0..1: how well the bike sits in another rider's slipstream. */
   slip: number;
   /** A cached course reuses colliders but every run starts its clock at zero. */
@@ -33,7 +35,7 @@ export interface SimContext {
 }
 
 export const createSimContext = (course: Course, ev: EventBus, mode: GameMode): SimContext => ({
-  course, ev, mode, pure: false, trickGain: 1, slip: 0, pred: newPrediction(), threadCooldown: new WeakMap(),
+  course, ev, mode, pure: false, trickGain: 1, slam: 0, slip: 0, pred: newPrediction(), threadCooldown: new WeakMap(),
 });
 
 const G = PHYS.G;
@@ -1243,7 +1245,10 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
         return;
       }
     }
-    if (stomp) speed += LANDING.stompConvert * vn;
+    if (stomp) {
+      speed += (LANDING.stompConvert + (grade === 'slam' ? 0 : ctx.slam)) * vn;
+      if (ctx.slam && vn > 5 && grade !== 'slam') ev.emit({ type: 'slam', gain: ctx.slam * vn });
+    }
     if (trick === 'sketchy') {
       grade = 'sketchy';
       speed *= 1 - TRICK.sketchyLoss;

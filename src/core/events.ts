@@ -40,6 +40,10 @@ export type GameEvent =
   | { type: 'zone'; index: number; name: string; split: number }
   | { type: 'finish'; time: number; score: number }
   | { type: 'thread' }
+  /** Dived onto a downslope and kept the speed. */
+  | { type: 'slam'; gain: number }
+  /** Thrown back up off a canopy or a balloon, `n` in a row without touching down. */
+  | { type: 'bounce'; n: number }
   | { type: 'stillness'; on: boolean }
   | { type: 'restart' };
 

@@ -108,6 +108,7 @@ function itemCue(s: RiderState, target: ParkItem, downhill: boolean): Cue {
   const d = s.z - target.z;
   const seconds = d / Math.max(5, -s.vz);
   switch (target.kind) {
+    case 'canvas': case 'needle': return ['none', 'Ride on'];
     case 'boost': return downhill ? aim(s, target.x, seconds, 'aim for the blue arrows')
       : ['pedal', 'Ride over the blue arrows for speed'];
     case 'spring': return d > Math.max(11, s.speed * 0.58) ? ['pedal', 'Ride onto the purple pad']
