@@ -82,7 +82,7 @@ try {
     await page.waitForFunction(() => window.__telemetry && window.__telemetry.ready, null, { timeout: 120000 });
     await page.waitForTimeout(800);
     await page.screenshot({ path: resolve(outDir, 'shots', 'title.png') });
-    await page.keyboard.press('Enter');
+    await page.locator('.modes button', { hasText: 'Time Attack' }).click();
     await page.waitForTimeout(300);
     const start = await page.evaluate(() => JSON.parse(JSON.stringify(window.__telemetry)));
     const samples = [];

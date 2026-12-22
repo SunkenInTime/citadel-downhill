@@ -16,7 +16,7 @@ export class RaceProps {
 
   constructor(c: Course, sun: SunMap) {
     this.material = blockSurface(sun, false);
-    this.items = new ParkItems(c, 300);
+    this.items = new ParkItems(c, 300, true);
     this.animate = surfaceMeshes(c, this.floors, this.material);
     const b = new Blocks();
     // Hop or crouch at the yellow line, as in the sandbox.

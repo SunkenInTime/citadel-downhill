@@ -53,7 +53,7 @@ try {
     await page.waitForTimeout(live ? 800 : 400);
     if (shot === 'start') {
       // the first seconds of a run, hands off: the rider rolls straight down the fall line from the start gate
-      await page.keyboard.press('Enter');
+      await page.locator('.modes button', { hasText: 'Time Attack' }).click();
       await page.keyboard.down('ArrowUp');
       await page.waitForTimeout(Number(arg('--roll-ms', '2600')));
       await page.keyboard.up('ArrowUp');

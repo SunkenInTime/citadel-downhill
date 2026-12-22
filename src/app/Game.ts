@@ -693,6 +693,9 @@ export class Game {
     }, 2600);
   }
 
+  /** Only the mistakes are worth reading at speed. */
+  private raceNote = (text: string, miss?: boolean) => { if (miss) this.race.hud.note(text.split(' · ')[0]); };
+
   /** World XZ of the rear tyre's contact patch for a rider at (x, z) yawed by the slip angle. */
   private rearContact(x: number, z: number, heading: number, driftAngle: number): [number, number] {
     const yaw = heading - driftAngle, pf = DRIFT.pivotFwd, back = PHYS.wheelOffset;
@@ -746,9 +749,6 @@ export class Game {
     if (this.s.stone) this.view.particles.spray('dust', rx, y, rz, n, vx * 0.5, 0.6, vz * 0.5, 0.8, 0.2);
     else this.view.particles.spray('loam', rx, y, rz, n, vx, 1.2, vz, 0.9);
   }
-
-  /** Only the mistakes are worth reading at speed. */
-  private raceNote = (text: string, miss?: boolean) => { if (miss) this.race.hud.note(text.split(' · ')[0]); };
 
   private camInput(dt: number) {
     const s = this.s;

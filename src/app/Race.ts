@@ -191,7 +191,7 @@ export class Race {
     const clockNow = c?.raceTime() ?? null, cam = view.director.cam;
     const all: Parameters<RaceHud['riders']>[0] = [];
     let slip = 0, ahead = 0;
-    view.rivals.update(time, dt, cam.position, (slot, out) => {
+    view.rivals.update(time, dt, cam.position, snap, (slot, out) => {
       const who = room?.racers.find(r => r.slot === slot);
       if (!who || clockNow === null || slot === room!.you || !who.racing) return false;
       const bot = this.bots.find(b => b.slot === slot);

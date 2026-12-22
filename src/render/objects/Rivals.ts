@@ -13,6 +13,8 @@ import { LAYER_CASTER, LAYER_DYNAMIC, sunDirNode, type SunMap } from '../tsl/sun
 import { RiderView } from './RiderView';
 
 const ROWS = 8, COLS = 5, LINK = 0.155;
+/** Radius of the back the cape lies on (m). */
+const BACK = 0.24;
 /** Loose strands of hair stop reading past here (m). The cap under them keeps the shape. */
 const STRANDS = 9;
 
@@ -42,7 +44,8 @@ class Pennant {
     this.mesh.layers.enable(LAYER_CASTER);
     this.mesh.layers.enable(LAYER_DYNAMIC);
   }
-  update(l: Vector3, r: Vector3, s: RiderSnapshot, time: number, dt: number) {
+  /** `hip` to `neck` is the rider's spine: the cloth lies over it, never through it. */
+  update(l: Vector3, r: Vector3, hip: Vector3, neck: Vector3, s: RiderSnapshot, time: number, dt: number) {
     const { at, was, v } = this;
     const top = at[0], back = Math.sin(s.heading), backZ = Math.cos(s.heading);
     top.addVectors(l, r).multiplyScalar(0.5);
@@ -60,9 +63,14 @@ class Pennant {
       p.y += (gust - 13) * h * h;
       v.subVectors(p, at[i - 1]).setLength(LINK);
       p.addVectors(at[i - 1], v);
-      // Lie on the rider's back, never through it.
-      const behind = (p.x - top.x) * back + (p.z - top.z) * backZ, clear = 0.07 + 0.035 * i;
-      if (behind < clear) { p.x += back * (clear - behind); p.z += backZ * (clear - behind); }
+      const spine = this.side.subVectors(neck, hip), k = Math.min(1, Math.max(0, v.subVectors(p, hip).dot(spine) / spine.lengthSq()));
+      v.subVectors(p, spine.multiplyScalar(k).add(hip));
+      const out = v.length();
+      if (out < BACK) {
+        // Off the shirt toward the camera side: up and back, whichever way the rider is bent.
+        v.x += back * 0.12; v.z += backZ * 0.12; v.y += 0.06;
+        p.addVectors(spine, v.setLength(BACK));
+      }
     }
     this.side.subVectors(r, l).normalize();
     for (let i = 0; i < ROWS; i++) for (let j = 0; j < COLS; j++) {
@@ -90,6 +98,8 @@ export class Rivals {
   private cloth = new MeshBasicNodeMaterial({ side: DoubleSide });
   private l = new Vector3();
   private r = new Vector3();
+  private hip = new Vector3();
+  private neck = new Vector3();
 
   /** Build before the hero takes over the model: binding a rig replaces the materials on its meshes. */
   constructor(rider: GLTF | undefined, private sun: SunMap) {
@@ -118,9 +128,13 @@ export class Rivals {
   snapshot(slot: number) { return this.riders.get(slot)?.snap; }
 
   /** Pose the rivals that `fill` has a snapshot for and hide the rest. */
-  update(time: number, dt: number, eye: Vector3, fill: (slot: number, out: RiderSnapshot) => boolean) {
+  update(time: number, dt: number, eye: Vector3, hero: RiderSnapshot, fill: (slot: number, out: RiderSnapshot) => boolean) {
+    const hx = hero.x - eye.x, hz = hero.z - eye.z, reach = Math.hypot(hx, hz) || 1;
     for (const [slot, r] of this.riders) {
-      const on = fill(slot, r.snap);
+      let on = fill(slot, r.snap);
+      // Someone tucked in behind sits between the camera and your own bike. Your bike wins.
+      const rx = r.snap.x - eye.x, rz = r.snap.z - eye.z, along = (rx * hx + rz * hz) / reach;
+      if (along < reach - 0.9 && Math.abs(rx * hz - rz * hx) / reach < 0.5 + 0.28 * Math.max(0, along)) on = false;
       r.view.root.visible = r.cape.mesh.visible = r.shown = on;
       if (!on) continue;
       r.view.pose(r.snap, { bail: 0, glide: 0, banner: r.snap.arms, time, verticalAccel: 0 }, dt);
@@ -133,7 +147,8 @@ export class Rivals {
         for (const m of r.trims) m.visible = near;
         for (const m of r.casters) for (const layer of [LAYER_CASTER, LAYER_DYNAMIC]) near ? m.layers.enable(layer) : m.layers.disable(layer);
       }
-      r.cape.update(r.left.getWorldPosition(this.l), r.right.getWorldPosition(this.r), r.snap, time, dt);
+      r.view.torso(this.hip, this.neck);
+      r.cape.update(r.left.getWorldPosition(this.l), r.right.getWorldPosition(this.r), this.hip, this.neck, r.snap, time, dt);
     }
   }
   hide() { for (const r of this.riders.values()) r.view.root.visible = r.cape.mesh.visible = r.shown = false; }

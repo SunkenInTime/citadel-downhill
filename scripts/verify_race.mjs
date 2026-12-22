@@ -1,6 +1,8 @@
 // The race in real browsers, against the real room server.
+// Build first: npx vite build --outDir artifacts/race-dist
 //   node scripts/verify_race.mjs          two riders and three bots, start to finish at full speed (about 90 s)
 //   node scripts/verify_race.mjs --perf   what the rivals cost in frame time (about 25 s)
+//   node scripts/verify_race.mjs --menu   from the title into a race, out again, and on to the Descent (about 40 s)
 //   node scripts/verify_race.mjs --look   one rider hops between sections and takes a picture of each (about 30 s)
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -52,7 +54,7 @@ try {
     page.on('pageerror', e => errors.push(name + ': ' + e.message));
     page.on('console', m => { if (/^\[citadel\]/.test(m.text())) console.log(name, m.text()); if (m.type() === 'error') errors.push(name + ': ' + m.text()); });
     await page.goto(base + query);
-    await page.waitForFunction(() => window.__game?.race?.client?.room || window.__telemetry?.errors.length, null, { timeout: 90000 });
+    await page.waitForFunction(query => (query ? window.__game?.race?.client?.room : window.__telemetry?.ready) || window.__telemetry?.errors.length, query, { timeout: 90000 });
     assert.deepEqual(await page.evaluate(() => window.__telemetry.errors), []);
     console.log(name, 'took', (await page.evaluate(() => performance.now()) / 1000).toFixed(1), 's from opening the link to the lobby');
     return page;
@@ -67,7 +69,55 @@ try {
       place: g.race.debug.place, fps: t.fps, p95: t.frameMs.p95, max: t.frameMs.max, draws: t.drawCalls, tris: t.triangles, nan: t.nanCount, errors: t.errors, results: g.race.client?.room?.results ?? null,
       others: g.race.client?.room?.racers.length };
   });
-  if (perf) {
+  if (process.argv.includes('--menu')) {
+    const page = await rider('Dara', ''), race = page.locator('.modes button', { hasText: 'Race' });
+    await race.click();
+    await page.waitForFunction(() => window.__game.race.client?.room, null, { timeout: 60000 });
+    const code = new URL(page.url()).searchParams.get('race');
+    assert.match(code, /^[A-Z]{5}$/, 'The address becomes the invite link');
+    console.log('title to lobby', code, 'at', at());
+    // Typing in the name box must not reach the bike or the HUD.
+    await page.locator('.rc-name input').fill('');
+    await page.locator('.rc-name input').pressSequentially('Hop Shaw');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__game.race.client.me?.name === 'Hop Shaw');
+    assert.ok(await page.evaluate(() => window.__game.hud.visible && window.__game.race.time === null), 'Typing toggled something');
+    for (const [name, width, height] of [['phone', 390, 844], ['phone-wide', 844, 390]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: `${out}/menu-${name}.png` });
+      const box = await page.locator('.rc-card').boundingBox();
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, name + ' card runs off the screen');
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__game.race.time > 0.2, null, { timeout: 9000 });
+    await page.keyboard.down('w');
+    await page.waitForFunction(() => window.__game.s.speed > 8);
+    await page.keyboard.press('r');
+    await page.waitForFunction(() => window.__game.s.mode === 'bail');
+    await page.waitForFunction(() => window.__game.s.mode === 'ground');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    const before = await page.evaluate(() => window.__game.s.z);
+    await page.screenshot({ path: out + '/menu-pause.png' });
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate(() => window.__game.s.z) < before, 'The race carries on behind the menu');
+    await page.keyboard.up('w');
+    await page.click('[data-do=leave]');
+    await page.waitForFunction(() => window.__game.state === 'title');
+    assert.equal(new URL(page.url()).search, '');
+    await page.locator('.modes button', { hasText: 'Time Attack' }).click();
+    await page.keyboard.down('w');
+    await page.waitForFunction(() => window.__game.s.z < -25, null, { timeout: 15000 });
+    assert.ok(await page.evaluate(() => { const g = window.__game; return g.course === g.descent && g.ctx.trickGain === 1 && g.ctx.slip === 0; }), 'The Descent keeps its own course and rules');
+    await page.screenshot({ path: out + '/menu-descent.png' });
+    await page.keyboard.up('w');
+    await page.keyboard.press('Escape');
+    await race.click();
+    await page.waitForFunction(() => window.__game.race.client?.room, null, { timeout: 60000 });
+    console.log('back in a second race at', at());
+  } else if (perf) {
     const page = await rider('Dara', '?race=BCDFG');
     console.log('in the lobby at', at());
     await page.click('[data-do=ready]');

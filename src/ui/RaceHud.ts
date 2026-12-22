@@ -42,9 +42,9 @@ export class RaceHud {
         <ol></ol>
         <label class="rc-name">Your name <input maxlength="14" spellcheck="false" autocomplete="off"></label>
         <ul class="rc-keys">
-          <li><i style="background:#df332e"></i>Red bar: hop with <kbd>Space</kbd></li>
-          <li><i style="background:#1543aa"></i>Blue bar: hold <kbd>Shift</kbd> to duck</li>
-          <li><i style="background:#ae72fa"></i>Purple pad: hold <kbd>Shift</kbd> for height</li>
+          <li><i style="background:#df332e"></i>Red bar: hop with <kbd>Space</kbd><kbd class="t">Hop</kbd></li>
+          <li><i style="background:#1543aa"></i>Blue bar: hold <kbd>Shift</kbd><kbd class="t">Pump</kbd> to duck</li>
+          <li><i style="background:#ae72fa"></i>Purple pad: hold <kbd>Shift</kbd><kbd class="t">Pump</kbd> for height</li>
           <li><i style="background:#f0f4fb"></i>Bridges fall behind the first rider across</li>
         </ul>
         <footer><button data-do="ready"></button><button data-do="link">Copy invite link</button><button data-do="leave">Leave</button></footer>

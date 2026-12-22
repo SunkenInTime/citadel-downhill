@@ -56,7 +56,8 @@
 .rc-card button[data-do=ready]:hover { background: #0b469e; }
 .rc-card button:disabled { opacity: .45; cursor: default; }
 .rc-card :focus-visible { outline: 3px solid #ffb42e; outline-offset: 2px; }
-.touch .rc-keys kbd { display: none; }
+.rc-keys .t, .touch .rc-keys kbd:not(.t) { display: none; }
+.touch .rc-keys .t { display: inline; }
 
 @media (max-width: 720px) {
   .rc-card { left: 16px; padding: 18px 18px 16px; }

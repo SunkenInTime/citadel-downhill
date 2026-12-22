@@ -88,7 +88,7 @@ export class ParkItems {
   private props: { i: ParkItem; mesh: Mesh; frame?: Mesh }[] = [];
   private shapes = new Map<Shape, BufferGeometry>();
 
-  constructor(private course: Course, private range = 125) {
+  constructor(private course: Course, private range = 125, private clearView = false) {
     const shapes = this.shapes;
     const material = new MeshBasicNodeMaterial({ vertexColors: true });
     const make = (kind: Shape) => {
@@ -129,6 +129,8 @@ export class ParkItems {
       mesh.position.set(x, this.course.hf.heightAt(x, i.z) + h, i.z);
       if (frame) mesh.geometry = this.shapes.get((i.bar?.high ?? h >= 0.94) ? 'raised' : 'shutter')!;
       const age = i.hit < 0 ? -1 : time - i.hit;
+      // The chase camera follows the bike under a raised bar and would fly straight into it.
+      if (this.clearView && dz < -0.4 && dz > -12 && (i.kind === 'duck' || (i.kind === 'shutter' && i.bar?.high))) mesh.visible = false;
       if (i.kind === 'hurdle' || i.kind === 'duck' || i.kind === 'shutter' || i.kind === 'sweep') {
         mesh.rotation.x = age >= 0 && !i.success ? -Math.min(1.55, age * 10) : 0;
       } else if (i.kind === 'spring' && age >= 0) {

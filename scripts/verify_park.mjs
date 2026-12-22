@@ -1,4 +1,6 @@
 // Real inputs against a built game. Accept a site URL and an optional screenshot directory.
+// The three parts start from a fresh page and do not depend on each other. Run one with
+// --part controls, tour or mountain (side by side in separate processes), or all of them in turn.
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -6,6 +8,9 @@ import { mkdirSync } from 'node:fs';
 const base = process.argv[2] || 'http://localhost:4173/';
 const output = process.argv[3] || 'artifacts/sandbox';
 mkdirSync(output, { recursive: true });
+const only = process.argv.includes('--part') ? process.argv[process.argv.indexOf('--part') + 1] : null;
+assert.ok(!only || ['controls', 'tour', 'mountain'].includes(only), 'Unknown part ' + only);
+const part = name => !only || only === name;
 const browser = await chromium.launch({
   executablePath: process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   headless: true,
@@ -40,6 +45,7 @@ try {
   };
   await page.goto(new URL('?park=yard', base).href);
   await ready();
+  if (part('controls')) {
   assert.equal(await station(), 'Jump ramp');
   assert.equal(await page.evaluate(() => window.__game.s.runTime), 0);
   assert.match(await page.locator('.lab-coach').innerText(), /pedal/);
@@ -319,6 +325,8 @@ try {
   await tool('retry').tap();
   assert.equal(await page.evaluate(() => window.__game.s.runTime), 0);
   console.log('Phone controls and reset passed');
+  }
+  if (part('tour')) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await press('m');
   await go(0);
@@ -384,6 +392,8 @@ try {
   await go(2);
   await healthy();
   console.log('All 30 lines and return to grid passed');
+  }
+  if (part('mountain')) {
   await Promise.all([page.waitForURL(u => !u.searchParams.has('park')), tool('exit').click()]);
   await page.waitForFunction(() => window.__game?.state === 'title' && window.__telemetry.ready, null, { timeout: 150000 });
   await ready();
@@ -394,13 +404,14 @@ try {
   await distance(10);
   await coast();
   await tool('exit').click();
-  await page.locator('.modes button').first().click();
+  await page.locator('.modes button', { hasText: 'Time Attack' }).click();
   await pedal();
   await wait(() => window.__game.s.z < -30);
   await shot('descent');
   assert.equal(await page.evaluate(() => window.__game.course === window.__game.descent), true);
   await healthy();
   console.log('Sandbox passed, including the return to Descent');
+  }
 } finally {
   await browser.close();
 }
