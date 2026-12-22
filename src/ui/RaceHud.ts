@@ -44,7 +44,7 @@ export class RaceHud {
         <ul class="rc-keys">
           <li><i style="background:#df332e"></i>Red bar: hop with <kbd>Space</kbd><kbd class="t">Hop</kbd></li>
           <li><i style="background:#1543aa"></i>Blue bar: hold <kbd>Shift</kbd><kbd class="t">Pump</kbd> to duck</li>
-          <li><i style="background:#ae72fa"></i>Purple pad: hold <kbd>Shift</kbd><kbd class="t">Pump</kbd> for height</li>
+          <li><i style="background:#ffb42e"></i>Tight bend: brake and steer to slide, let go for a boost</li>
           <li><i style="background:#f0f4fb"></i>Bridges fall behind the first rider across</li>
         </ul>
         <footer><button data-do="ready"></button><button data-do="link">Copy invite link</button><button data-do="leave">Leave</button></footer>
@@ -123,7 +123,7 @@ export class RaceHud {
     const ready = c.me?.ready;
     if (ready) go.textContent = 'Not ready';
     sub.textContent = late ? 'You are in the next one.'
-      : c.leavesIn !== null ? (ready ? `Starting in ${c.leavesIn} s, or as soon as everyone is ready.` : `Starting in ${c.leavesIn} s. Press Ready to be in it.`)
+      : c.leavesIn !== null ? (ready ? `Starting in ${c.leavesIn} s, or as soon as everyone is ready.` : `Starting in ${c.leavesIn} s. Press ${go.textContent} to be in it.`)
       : ready ? `Waiting for ${waiting} ${waiting === 1 ? 'rider' : 'riders'}.`
         : people.length === 1 ? 'Ride the bots now, or send the invite link first.'
           : room.results ? 'The next race starts when everyone is ready.' : `Room ${room.code}. It starts when everyone is ready.`;
@@ -141,7 +141,7 @@ export class RaceHud {
     return text !== '' && text !== 'Get ready';
   }
 
-  note(text: string) { this.q('.rc-note').textContent = text; this.noteT = text ? 1.6 : 0; }
+  note(text: string, seconds = 1.6) { this.q('.rc-note').textContent = text; this.noteT = text ? seconds : 0; }
 
   place(place: number, field: number, riding: boolean) {
     this.q('.rc-top').classList.toggle('on', riding);

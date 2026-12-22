@@ -18,7 +18,8 @@ import type { Course } from '../world/Course';
 import {
   createRiderState, emptyInput, emptySnapshot, snapshot, lerpSnapshot, type RiderState, type RiderSnapshot, type InputFrame,
 } from '../sim/RiderState';
-import { step, createSimContext, doBail, type SimContext, type GameMode as SimMode } from '../sim/step';
+import { keepOnTrack, rescue } from '../sim/raceRules';
+import { step, createSimContext, type SimContext, type GameMode as SimMode } from '../sim/step';
 import { GhostTrack } from '../sim/ghost';
 import { testRide } from '../sim/testRide';
 import { spinName } from '../sim/tricks';
@@ -47,6 +48,7 @@ export class Game {
   private parkMenu: ParkMenu;
   private practice = new Practice(new URLSearchParams(location.search));
   private race!: Race;
+  private offT = 0;
   private dev?: GPUDevice;
   private waiting = false;
   private noCitadel = new Vector3();
@@ -369,7 +371,7 @@ export class Game {
       if (!riding && (a === 'confirm' || a === 'light')) this.race.ready();
       if (a === 'pause') { if (riding) this.race.hud.menu = !this.race.hud.menu; else this.toTitle(); }
       // No restarts in a race. R picks the bike up and puts it back on the course.
-      if (a === 'restart' && riding && !this.s.finished && this.s.mode !== 'bail' && (this.race.time ?? 0) > 0.5) doBail(this.s, this.ctx, 'reset');
+      if (a === 'restart' && riding && !this.s.finished && this.s.mode !== 'bail' && (this.race.time ?? 0) > 0.5) rescue(this.s, this.ctx, 'reset');
       if (a === 'camera') this.classic = !this.classic;
       if (a === 'hud') this.hud.toggle();
       return;
@@ -652,6 +654,7 @@ export class Game {
         break;
       }
       case 'bell': v.birds.bell(); break;
+      case 'zone': if (this.mode === 'race' && e.name === 'The Fork') this.race.hud.note('Straight on: hop three gaps · Right: the long way round', 3); break;
       case 'ring': {
         const r = this.course.rings.find((q) => q.index === e.index && q.chain === e.chain);
         if (r) v.windfx.markPassed(r);
@@ -809,6 +812,9 @@ export class Game {
           if (this.mode === 'race') {
             stepItems(this.course, this.s, DT, this.raceNote, this.ev);
             this.race.reportFalls();
+            const was = this.offT;
+            this.offT = keepOnTrack(this.s, this.ctx, was, DT);
+            if (was && !this.offT && this.s.mode === 'bail') this.race.hud.note('Back to the track');
           }
           this.vAccel = this.vAccel * 0.8 + ((this.s.vy - this.prevVy) / DT) * 0.2;
           snapshot(this.s, this.curSnap);

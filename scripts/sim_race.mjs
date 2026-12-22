@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { loadSim } from './lib_sim.mjs';
 
-const { tuning, race, items, floors, stepper, itemStep, events, state, bots } = await loadSim({
-  tuning: 'config/tuning', race: 'world/course/race', items: 'world/course/parkItems', floors: 'world/course/surfaces',
+const { tuning, race, track, rules, items, floors, stepper, itemStep, events, state, bots } = await loadSim({
+  tuning: 'config/tuning', race: 'world/course/race', track: 'world/course/raceTrack', rules: 'sim/raceRules', items: 'world/course/parkItems', floors: 'world/course/surfaces',
   stepper: 'sim/step', itemStep: 'sim/parkItems', events: 'core/events', state: 'sim/RiderState', bots: 'sim/raceBot',
 });
 const { DT } = tuning, { RACE, buildRace, gridSlot, raceSections } = race, { parkItems } = items, { surfaces } = floors;
@@ -23,29 +23,39 @@ const { EventBus } = events, { createRiderState } = state, { RaceBot } = bots;
     const s = createRiderState(at.x, course.heightAt(at.x, at.z, 1e9), at.z, 0);
     s.started = true;
     const bot = new RaceBot(skill), log = [], splits = [];
-    ev.on(e => { if (e.type === 'bail') log.push(`bail ${s.bailReason} @${Math.round(RACE.z0 - s.z)} u${(s.x - RACE.x).toFixed(1)} ${s.speed.toFixed(0)}m/s`);
+    ev.on(e => { if (e.type === 'bail') log.push(`bail ${s.bailReason} @${Math.round(RACE.z0 - s.z)} x${s.x.toFixed(0)} ${s.speed.toFixed(0)}m/s`);
       if (e.type === 'trickBoost') log.push(`trick +${e.gain.toFixed(1)} m/s @${Math.round(RACE.z0 - s.z)}`);
       if (e.type === 'land' && e.grade !== 'clean') log.push(`${e.grade} landing @${Math.round(RACE.z0 - s.z)} ${s.speed.toFixed(0)}m/s`);
       if (e.type === 'zone') splits.push(`${raceSections[e.index].name} ${e.split.toFixed(1)}s ${s.speed.toFixed(0)}m/s`); });
-    let top = 0, clips = 0;
-    for (let i = 0; i < 180 / DT && !s.finished; i++) {
+    let top = 0, clips = 0, off = 0, wide = 0, at10 = -1, out = 0;
+    for (let i = 0; i < 120 / DT && !s.finished && RACE.z0 - s.z < track.raceLength + 30; i++) {
       step(s, bot.drive(course, s, DT), ctx, DT);
       stepItems(course, s, DT, (text, miss) => { if (miss) { clips++; log.push(`${text} @${Math.round(RACE.z0 - s.z)}`); } }, ev);
+      out = rules.keepOnTrack(s, ctx, out, DT);
       top = Math.max(top, s.speed);
+      const m = Math.floor((RACE.z0 - s.z) / 10);
+      if (trace && m !== at10 && m * 10 >= trace[0] && m * 10 <= trace[1]) { at10 = m; log.push(`  d${m * 10} x${s.x.toFixed(1)} v${s.speed.toFixed(0)} ${s.mode} head${(s.heading * 57.3).toFixed(0)} steer${bot.inp.steer.toFixed(2)} y+${(s.y - course.hf.heightAt(s.x, s.z)).toFixed(1)} drift${s.drifting} brake${bot.inp.down}`); }
+      const past = track.offTrack(s.x, s.z);
+      if (past > 3 && wide <= 3) log.push(`ran ${s.mode} off the track @${Math.round(RACE.z0 - s.z)} ${s.speed.toFixed(0)}m/s`);
+      wide = past; if (past > 3) off += DT;
     }
     surfaces(course).forEach((m, i) => { if (m.started >= 0) falls[i] = Math.min(falls[i] ?? Infinity, m.started); });
-    return { s, log, splits, top, clips };
+    return { s, log, splits, top, clips, off };
   };
   // --flair 0|1 rides the same field with nobody or everybody doing tricks. Each run is independent,
   // so compare them as parallel processes.
   const arg = process.argv.indexOf('--flair');
   const flair = arg < 0 ? undefined : Number(process.argv[arg + 1]);
+  // --only gaps|flow|careful sends everybody the same way, to weigh one route against another.
+  const pick = process.argv.indexOf('--only'), only = pick < 0 ? '' : process.argv[pick + 1];
+  const how = k => ({ brave: only ? only !== 'flow' : k % 3 !== 2, careful: only === 'careful' });
+  const span = process.argv.indexOf('--trace'), trace = span < 0 ? null : process.argv[span + 1].split('-').map(Number);
   const falls = [];
   const times = [];
   for (let k = 0; k < RACE.riders; k++) {
-    const r = ride(k, { delay: (k % 3 - 1) * 0.04, lane: gridSlot(k).x - RACE.x, flair: flair ?? k % 2 }, falls);
+    const r = ride(k, { delay: (k % 3 - 1) * 0.04, lane: gridSlot(k).x - track.tracks[0].x(0), flair: flair ?? k % 2, ...how(k) }, falls);
     times.push(r.s.runTime);
-    console.log(`#${k} ${r.s.finished ? r.s.runTime.toFixed(2) + ' s' : 'DNF @' + Math.round(RACE.z0 - r.s.z)} top ${r.top.toFixed(0)} m/s clips ${r.clips}`);
+    console.log(`#${k} ${r.s.finished ? r.s.runTime.toFixed(2) + ' s' : 'DNF @' + Math.round(RACE.z0 - r.s.z)} top ${r.top.toFixed(0)} m/s clips ${r.clips} off ${r.off.toFixed(1)} s`);
     if (process.argv.includes('-v')) console.log('   ' + r.splits.join(' | ') + '\n   ' + r.log.join('\n   '));
     assert.ok(r.s.finished, `Rider ${k} never reached the Gatehouse`);
   }
