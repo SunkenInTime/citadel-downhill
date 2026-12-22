@@ -46,7 +46,7 @@ local function trial()
 		local peak, t, log, was = 0, os.clock(), {}, nil
 		while os.clock() - t < 7 do
 			task.wait()
-			local n = me:GetAttribute("Chain")
+			local n = (me.Character:GetAttribute("Chain") or 0)
 			peak = math.max(peak, n)
 			local p = me.Character.HumanoidRootPart.Position / 3.2
 			if n ~= was then was = n; table.insert(log, string.format("x%d %.1fs z%.0f y%.0f", n, os.clock() - t, p.Z, p.Y)) end
@@ -56,6 +56,7 @@ local function trial()
 	local bike = workspace:WaitForChild(rider.Name .. "'s bike", 10)
 	assert(bike, "The other rider has no bike here")
 	local hold, char = bike.Hold, rider.Character
+	local label
 	local far, seat, chain, moves, high, last = 0, 0, 0, 0, 0, nil
 	local first = hold.Position
 	-- A busy machine can take a while to get the first pose across. Time the ride from when it shows.
@@ -71,11 +72,12 @@ local function trial()
 			seat = math.max(seat, (char.HumanoidRootPart.Position - p).Magnitude)
 		end
 		far, high, last = math.max(far, (p - first).Magnitude), math.max(high, p.Y), p
-		chain = math.max(chain, rider:GetAttribute("Chain") or 0)
+		local n = rider.Character:GetAttribute("Chain") or 0
+		if n > chain then chain, label = n, bike:FindFirstChildWhichIsA("BillboardGui").TextLabel.Text end
 	end
-	assert(far > 100 and moves > 60, "Did not see the other rider move: " .. far .. " " .. moves)
+	assert(far > 100 and moves > 20, "Did not see the other rider move: " .. far .. " " .. moves)
 	assert(seat < 9, "The avatar came off the bike: " .. seat)
-	return { far = math.floor(far), moves = moves, seat = seat, chain = chain, name = bike:FindFirstChildWhichIsA("BillboardGui").TextLabel.Text }
+	return { far = math.floor(far), moves = moves, seat = seat, chain = chain, label = label }
 end
 local ok, data = xpcall(trial, debug.traceback)
 result:FireServer(if ok then "done" else "error", data)

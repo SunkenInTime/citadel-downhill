@@ -38,10 +38,11 @@ local function seat(player, character)
 	humanoid.AutoRotate = false
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	root.Anchored = true
+	character:SetAttribute("Chain", 0)
 end
 local function join(player)
 	if riders[player] then return end
-	riders[player] = { packets = 4, last = os.clock(), sent = 0 }
+	riders[player] = { packets = 4, last = os.clock(), sent = 0, chain = 0 }
 	local stats = Instance.new("Folder")
 	stats.Name = "leaderstats"
 	for _, name in { "Best Chain", "Coins" } do
@@ -49,7 +50,6 @@ local function join(player)
 		v.Name, v.Parent = name, stats
 	end
 	stats.Parent = player
-	player:SetAttribute("Chain", 0)
 	player.CharacterAdded:Connect(function(c) seat(player, c) end)
 	if player.Character then seat(player, player.Character) end
 end
@@ -70,6 +70,11 @@ stream.OnServerEvent:Connect(function(player, packet)
 	end
 end)
 
+-- Worn by the avatar, because a Player's own attributes never reached the other riders in testing.
+local function show(player, r)
+	if player.Character then player.Character:SetAttribute("Chain", r.chain) end
+end
+
 -- A chain grows one link at a time and no faster than anybody could do it.
 chain.OnServerEvent:Connect(function(player, action, value)
 	local r = riders[player]
@@ -78,10 +83,12 @@ chain.OnServerEvent:Connect(function(player, action, value)
 	if action == "link" then
 		if now - r.sent < 0.12 then return end
 		r.sent = now
-		player:SetAttribute("Chain", (player:GetAttribute("Chain") or 0) + 1)
+		r.chain += 1
+		show(player, r)
 	elseif action == "end" then
-		local n = player:GetAttribute("Chain") or 0
-		player:SetAttribute("Chain", 0)
+		local n = r.chain
+		r.chain = 0
+		show(player, r)
 		if n < 2 or value ~= true then return end
 		local stats = player.leaderstats
 		stats["Best Chain"].Value = math.max(stats["Best Chain"].Value, n)

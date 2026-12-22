@@ -71,19 +71,20 @@ function Rig.new(player)
 	local limit = Instance.new("UITextSizeConstraint")
 	limit.MaxTextSize, limit.Parent = 24, label
 	local me = player == game:GetService("Players").LocalPlayer
-	local function name()
-		local n = player:GetAttribute("Chain") or 0
+	function self.name()
+		local n = self.character and self.character:GetAttribute("Chain") or 0
 		local who = if me then "" else player.DisplayName
 		label.Text = if n > 1 then `<font color="#FFD23C">x{n}</font>\n{who}` else who
 	end
-	player:GetAttributeChangedSignal("Chain"):Connect(name)
-	name()
+	self.name()
 	model.Parent = workspace
 	return self
 end
 
 function Rig:attach(character)
 	self.character = character
+	character:GetAttributeChangedSignal("Chain"):Connect(self.name)
+	self.name()
 	self.root = character:WaitForChild("HumanoidRootPart", 10)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if not self.root or not humanoid then return end
