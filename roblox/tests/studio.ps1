@@ -2,7 +2,7 @@
 # Build a private throwaway copy. Never stop or attach to any open Studio window.
 [CmdletBinding()]
 param(
-  [ValidateSet('benchmark','descent','endurance','multiplayer','smoke')][string]$Test = 'benchmark',
+  [ValidateSet('benchmark','descent','endurance','multiplayer','park','smoke')][string]$Test = 'benchmark',
   [string]$Studio = $env:ROBLOX_STUDIO,
   [int]$TimeoutSeconds = 360
 )
@@ -33,7 +33,8 @@ try {
     $scriptFile = $trial
   }
   $started = (Get-Date).AddSeconds(-2)
-  & $rojo build (Join-Path $project 'default.project.json') -o $place
+  $source = if ($Test -eq 'park') { 'park\park.project.json' } else { 'default.project.json' }
+  & $rojo build (Join-Path $project $source) -o $place
   if ($LASTEXITCODE) { throw 'Build failed. Run npm --prefix roblox run build first.' }
   $arguments = @('--task','RunScript','--runScriptFile',('"{0}"' -f $scriptFile),
     '--outputFile',('"{0}"' -f $report),'--localPlaceFile',('"{0}"' -f $place),'--quitAfterExecution')

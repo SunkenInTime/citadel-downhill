@@ -1,0 +1,90 @@
+-- The server builds the park, seats every avatar on a bike and passes poses along. Each rider's own
+-- machine runs their bike, so riding feels instant whatever their ping.
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local Park = RS:WaitForChild("Park")
+local Units, World, Pose = require(Park.Units), require(Park.World), require(Park.Pose)
+local park = require(RS.Engine.world.course.bikePark):buildBikePark()
+
+local water = workspace.Terrain
+water:FillBlock(CFrame.new(0, -14, -600), Vector3.new(4000, 16, 4000), Enum.Material.Water)
+water.WaterColor, water.WaterTransparency = Color3.fromRGB(40, 150, 230), 0.4
+local clouds = Instance.new("Clouds")
+clouds.Cover, clouds.Density, clouds.Parent = 0.55, 0.5, water
+World.build(park).Parent = workspace
+
+local spawnAt = Instance.new("SpawnLocation")
+spawnAt.Anchored, spawnAt.CanCollide, spawnAt.Transparency = true, false, 1
+spawnAt.Size, spawnAt.CFrame = Vector3.new(12, 1, 12), CFrame.new(Units.at(park.top.x, park.top.y, park.top.z))
+spawnAt.Duration = 0
+spawnAt.Parent = workspace
+
+local net = Instance.new("Folder")
+net.Name = "Net"
+local stream = Instance.new("UnreliableRemoteEvent")
+stream.Name, stream.Parent = "Pose", net
+local chain = Instance.new("RemoteEvent")
+chain.Name, chain.Parent = "Chain", net
+net.Parent = Park
+
+local riders = {}
+local function seat(player, character)
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	local root = character:WaitForChild("HumanoidRootPart", 10)
+	if not humanoid or not root then return end
+	local animate = character:FindFirstChild("Animate")
+	if animate then animate:Destroy() end
+	humanoid.BreakJointsOnDeath = false
+	humanoid.AutoRotate = false
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	root.Anchored = true
+end
+local function join(player)
+	if riders[player] then return end
+	riders[player] = { packets = 4, last = os.clock(), sent = 0 }
+	local stats = Instance.new("Folder")
+	stats.Name = "leaderstats"
+	for _, name in { "Best Chain", "Coins" } do
+		local v = Instance.new("IntValue")
+		v.Name, v.Parent = name, stats
+	end
+	stats.Parent = player
+	player:SetAttribute("Chain", 0)
+	player.CharacterAdded:Connect(function(c) seat(player, c) end)
+	if player.Character then seat(player, player.Character) end
+end
+Players.PlayerAdded:Connect(join)
+for _, p in Players:GetPlayers() do join(p) end
+Players.PlayerRemoving:Connect(function(p) riders[p] = nil end)
+
+stream.OnServerEvent:Connect(function(player, packet)
+	local r = riders[player]
+	if not r or not Pose.valid(packet) then return end
+	local now = os.clock()
+	r.packets = math.min(4, r.packets + (now - r.last) * 24)
+	r.last = now
+	if r.packets < 1 then return end
+	r.packets -= 1
+	for other in riders do
+		if other ~= player then stream:FireClient(other, player, workspace:GetServerTimeNow(), packet) end
+	end
+end)
+
+-- A chain grows one link at a time and no faster than anybody could do it.
+chain.OnServerEvent:Connect(function(player, action, value)
+	local r = riders[player]
+	if not r then return end
+	local now = os.clock()
+	if action == "link" then
+		if now - r.sent < 0.12 then return end
+		r.sent = now
+		player:SetAttribute("Chain", (player:GetAttribute("Chain") or 0) + 1)
+	elseif action == "end" then
+		local n = player:GetAttribute("Chain") or 0
+		player:SetAttribute("Chain", 0)
+		if n < 2 or value ~= true then return end
+		local stats = player.leaderstats
+		stats["Best Chain"].Value = math.max(stats["Best Chain"].Value, n)
+		stats.Coins.Value += n * n
+	end
+end)

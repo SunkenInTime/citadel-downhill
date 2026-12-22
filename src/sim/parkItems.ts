@@ -80,15 +80,17 @@ function impact(s: RiderState, keep: number) {
 export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text: string, miss?: boolean) => void, ev?: EventBus) {
   stepSurfaces(c, s, dt, feedback);
   if (s.mode === 'bail') return;
+  // Canvas works whichever way the bike is going.
+  if (s.mode !== 'air') s.bounces = 0;
+  else for (const i of parkItems(c)) if (i.kind === 'canvas') bounce(i, s, dt, feedback, ev);
   // Turn around and ride back to the approach to try a piece again without a full reset.
   if (s.vz >= 0 || s.reversing) {
-    for (const i of parkItems(c)) if ((i.hit >= 0 || i.bar) && s.z > i.z + 8) reset(i);
+    for (const i of parkItems(c)) if (i.kind !== 'canvas' && (i.hit >= 0 || i.bar) && s.z > i.z + 8) reset(i);
     return;
   }
   const t = s.runTime;
-  if (s.mode !== 'air') s.bounces = 0;
   for (const i of parkItems(c)) {
-    if (i.kind === 'canvas') { bounce(i, s, dt, feedback, ev); continue; }
+    if (i.kind === 'canvas') continue;
     if (i.kind === 'shutter' && !i.bar && i.hit < 0 && Math.abs(s.x - i.x) < 10 &&
         s.z >= i.z && s.z - i.z <= Math.max(7, -s.vz)) {
       const from = lift(i, t);

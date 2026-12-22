@@ -1,0 +1,24 @@
+{
+  "name": "Bike Park",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": { "$className": "Workspace", "$properties": { "StreamingEnabled": false, "FallenPartsDestroyHeight": -2000 } },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": { "ClockTime": 14.2, "GeographicLatitude": 30, "Brightness": 1.9, "GlobalShadows": true, "Ambient": [0.35, 0.4, 0.5], "OutdoorAmbient": [0.45, 0.5, 0.62], "EnvironmentDiffuseScale": 0.6, "EnvironmentSpecularScale": 0.4 },
+      "Atmosphere": { "$className": "Atmosphere", "$properties": { "Density": 0.22, "Offset": 0.1, "Color": [0.78, 0.88, 1], "Decay": [0.55, 0.72, 1], "Haze": 1.1 } },
+      "Pop": { "$className": "ColorCorrectionEffect", "$properties": { "Saturation": 0.08, "Contrast": 0.06 } }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Engine": { "$path": "../../artifacts/park/Engine" },
+      "Park": { "$path": "shared" }
+    },
+    "ServerScriptService": { "$className": "ServerScriptService", "Park": { "$path": "server" } },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$properties": { "EnableMouseLockOption": false, "CharacterUseJumpPower": false },
+      "StarterPlayerScripts": { "$className": "StarterPlayerScripts", "Park": { "$path": "client" } }
+    }
+  }
+}
