@@ -31,7 +31,7 @@ function reset(m: Surface) {
 }
 
 export function resetSurfaces(c: Course, fromZ: number) {
-  for (const m of surfaces(c)) if (m.z <= fromZ) reset(m);
+  for (const m of surfaces(c)) if (m.z <= fromZ && (!m.shared || fromZ === Infinity)) reset(m);
 }
 
 // A rider on the far side applies torque proportional to the lever arm. A light
@@ -77,6 +77,15 @@ export function panelDelay(m: Surface, i: number, t: number) {
   return m.started < 0 ? Infinity : m.started + 0.18 + (i * m.length / m.boards.length) / m.setting - t;
 }
 
+/** Put every panel where it has fallen to by race time `t`. */
+function dropPanels(m: Surface, t: number) {
+  for (let i = 0; i < m.boards.length; i++) {
+    const { deck, y } = m.boards[i];
+    const fall = Math.max(0, -panelDelay(m, i, t));
+    deck.y0 = y - Math.min(5, PHYS.G * fall * fall * 0.5);
+  }
+}
+
 function collapse(m: Surface, s: RiderState, d: number, over: boolean, note: Note) {
   const top = m.base + d * m.grade;
   if (m.started < 0) {
@@ -84,11 +93,7 @@ function collapse(m: Surface, s: RiderState, d: number, over: boolean, note: Not
     m.started = s.runTime;
     note('Panels dropping · keep moving');
   }
-  for (let i = 0; i < m.boards.length; i++) {
-    const { deck, y } = m.boards[i];
-    const fall = Math.max(0, -panelDelay(m, i, s.runTime));
-    deck.y0 = y - Math.min(5, PHYS.G * fall * fall * 0.5);
-  }
+  dropPanels(m, s.runTime);
   if (over && !m.fell && s.y < top - 1.4) {
     m.fell = true;
     note('Fell through · carry more speed or hop', true);
@@ -102,7 +107,7 @@ function collapse(m: Surface, s: RiderState, d: number, over: boolean, note: Not
 export function stepSurfaces(c: Course, s: RiderState, dt: number, note: Note) {
   for (const m of surfaces(c)) {
     const d = m.z - s.z;
-    if (d < -8 && m.started >= 0) reset(m);
+    if (d < -8 && m.started >= 0 && !m.shared) reset(m);
     if (m.kind === 'seesaw') { seesaw(m, s, dt, note); continue; }
     const over = d >= 0 && d < m.length && Math.abs(s.x - m.x) <= m.halfW;
     if (m.kind === 'collapse') { collapse(m, s, d, over, note); continue; }

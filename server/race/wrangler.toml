@@ -1,0 +1,23 @@
+name = "citadel-race"
+main = "worker.ts"
+compatibility_date = "2026-04-01"
+
+# The game calls /api/race on its own origin. This route sits in front of the Pages site.
+routes = [{ pattern = "bike.daracloud.uk/api/race/*", zone_name = "daracloud.uk" }]
+
+[vars]
+ORIGINS = "https://bike.daracloud.uk"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RaceRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RaceRoom"]
+
+# Joining takes one lookup and one connection, so this only stops a script.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "4101"
+simple = { limit = 60, period = 60 }

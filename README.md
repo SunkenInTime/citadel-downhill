@@ -8,13 +8,34 @@ Open `/rider.html` on the dev or preview server to inspect the model in its ridi
 
 ![A caped rider in an alpine meadow below the white citadel and the cobalt cliff](docs/hero.jpg)
 
-There are four modes. Descent Time Attack is a run to the gatehouse against the clock. Descent Flow Score is the same course scored on lines and tricks. Endless Alpine Flow keeps generating terrain until you stop. Sandbox puts the same bike on an editable practice grid.
+There are five modes. Race puts up to eight riders on one obstacle course. Descent Time Attack is a run to the gatehouse against the clock. Descent Flow Score is the same course scored on lines and tricks. Endless Alpine Flow keeps generating terrain until you stop. Sandbox puts the same bike on an editable practice grid.
 
 The game is written in TypeScript on Three.js (`three/webgpu` with TSL node materials) and built with Vite. Blender scripts generate the scenery, bicycle and riding kit. A custom [Humanoit](https://humanoit.dev/) character rides the bike. All of the audio is real recordings.
 
 ## Roblox Studio
 
 The [Roblox Studio port](roblox/README.md) builds a local place from the same downhill courses, rider, sandbox pieces and simulation. The guide covers building the place, testing a ramp edit and riding together in two Studio clients.
+
+## Race
+
+Choose **Race** to join the next public race, or send friends the invite link from the lobby (`?race=CODE`). A race starts when everyone in the room is ready, or 20 seconds after the first rider is. Anyone not ready by then waits for the next one. Bots fill the field to five, so you can also ride alone. The Gauntlet is 1.6 km and takes about a minute.
+
+- **Red bars** you hop. **Blue bars** you duck. The moving ones pick a side about a second before you arrive.
+- **Tricks** pay more than twice the speed they do in the sandbox when you land them clean.
+- **Bridges** start falling when the first tyre touches them, for everybody. If yours is gone, take another one, ride through the pit or go round by the bank.
+- **Slipstream** a rider in front to save speed, then pull out to pass.
+- **R** picks you up and puts you back on the course. **Esc** opens the menu while the race carries on.
+
+Each browser simulates its own bike and sends its pose 20 times a second. The room server in `server/race` keeps the start clock, decides which bridge fell first and records the finishing order. It is a Cloudflare Worker with one Durable Object per room. The first rider in the room also simulates the bots. Bikes pass through each other.
+
+```sh
+npm run race:server   # rooms on http://127.0.0.1:8787, proxied by the dev and preview servers
+npm run dev           # in a second terminal
+npm run race:test     # a headless field on the course, then the room server's rules
+node scripts/verify_race.mjs   # two real browsers race start to finish (build to artifacts/race-dist first)
+```
+
+The course is `src/world/course/race.ts`, laid out in metres from the start line and the centre. To put races online, deploy the Worker with `npx wrangler deploy -c server/race/wrangler.toml` before the site.
 
 ## Sandbox
 
@@ -90,6 +111,7 @@ npm run preview    # serve dist/ at http://localhost:4173
 ```
 src/
   app/        game loop, modes, save data
+  net/        race protocol and room connection
   sim/        fixed-step rider physics, tricks, grinding, cape cloth
   world/      course layout, heightfield terrain, Endless generation
   render/     WebGPU renderer, TSL materials, camera, post-processing
@@ -104,6 +126,7 @@ public/assets/
   impostors/  baked pine impostor atlas
   cumulus.webp  cloud panorama with baked sunlight and shade
 blender/      Python generators for the landscape, architecture and rider (Blender 5.x)
+server/race/  room server for races (Cloudflare Worker)
 scripts/      verification, capture and asset generators
 docs/         design, shader and visual direction notes
 SPEC.md       shared contract: units, axes, asset names

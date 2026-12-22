@@ -22,6 +22,10 @@ export interface SimContext {
   ev: EventBus;
   mode: GameMode;
   pure: boolean;
+  /** Races pay more speed for a clean trick than practice does. */
+  trickGain: number;
+  /** 0..1: how well the bike sits in another rider's slipstream. */
+  slip: number;
   /** A cached course reuses colliders but every run starts its clock at zero. */
   threadCooldown: WeakMap<Collider, number>;
   /** Scratch, reused every tick. */
@@ -29,7 +33,7 @@ export interface SimContext {
 }
 
 export const createSimContext = (course: Course, ev: EventBus, mode: GameMode): SimContext => ({
-  course, ev, mode, pure: false, pred: newPrediction(), threadCooldown: new WeakMap(),
+  course, ev, mode, pure: false, trickGain: 1, slip: 0, pred: newPrediction(), threadCooldown: new WeakMap(),
 });
 
 const G = PHYS.G;
@@ -115,7 +119,7 @@ function speedCap(s: RiderState) {
  * Pay once per flight, with diminishing returns for multiple rotations. */
 function trickBoost(ctx: SimContext, points: number) {
   if (!points || ctx.mode !== 'park') return 0;
-  const gain = Math.min(2.8, Math.sqrt(points) / 9);
+  const gain = ctx.trickGain * Math.min(2.8, Math.sqrt(points) / 9);
   ctx.ev.emit({ type: 'trickBoost', gain });
   return gain;
 }
@@ -488,6 +492,7 @@ function ground(s: RiderState, inp: InputFrame, ctx: SimContext, dt: number, hea
   let ca = s.braking ? PHYS.dragBrake : lerp(PHYS.dragUpright, PHYS.dragTuck, aero) * flowDraft(s);
   if (manual) ca *= 1 + TRICK.manualDrag;
   if (s.draft) ca *= 1 - WALL.draftDrag;
+  ca *= 1 - 0.6 * ctx.slip;
   // stopped with no pedal, the rider has a foot down: only a real hill rolls the bike off
   const foot = v < PHYS.footSpeed && pedal < 0.1 && !s.drifting;
   let aDrag = (foot ? PHYS.footDown : PHYS.dragConst) + ca * v * v;

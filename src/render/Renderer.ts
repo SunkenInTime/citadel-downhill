@@ -33,6 +33,8 @@ import { WALL_X, CLIFF_X, MERLON_H, WALL_THICK } from '../world/types';
 import { WindFx } from './objects/WindFx';
 import { Particles } from './objects/Particles';
 import { Ghost } from './objects/Ghost';
+import { Rivals } from './objects/Rivals';
+import { RaceProps } from './RaceProps';
 import { Whitebox, Workbench } from './Whitebox';
 import type { TestSpot } from '../world/course/yard';
 import { Pipeline } from './post/Pipeline';
@@ -89,6 +91,8 @@ export class GameView {
   windfx!: WindFx;
   particles!: Particles;
   ghost!: Ghost;
+  rivals!: Rivals;
+  private raceProps?: RaceProps;
   course!: Course;
   private citadelBaked = false;
   private citadelBakeZ = 0;
@@ -149,6 +153,7 @@ export class GameView {
     await this.renderer.init();
     this.isWebGPU = !!(this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
     this.scaler = new ResolutionScaler(this.renderer);
+    this.rivals = new Rivals(models.rider, this.dyn);
     this.rider = new RiderView(models.rider, this.dyn);
     this.cape = new CapeView(this.dyn);
     this.birds = new Birds(300);
@@ -193,7 +198,7 @@ export class GameView {
     }
     const add = (o: Object3D) => this.scene.add(o);
     [this.terrain.group, this.meadow.group, this.fortress.group, this.citadel.group, this.mountains.group, this.pines.group, this.rider.root, this.cape.mesh,
-      this.birds.mesh, this.windfx.rings, this.windfx.lines, this.particles.mesh, this.ghost.group].forEach(add);
+      this.birds.mesh, this.windfx.rings, this.windfx.lines, this.particles.mesh, this.ghost.group, this.rivals.group].forEach(add);
     this.scene.updateMatrixWorld(true);
     this.fortress.sync(course);
     this.setupBirds();
@@ -233,7 +238,22 @@ export class GameView {
     this.scene.add(this.rider.root, this.cape.mesh);
   }
 
+  /** The race course, its obstacles, and a rig for everyone who might turn up. */
+  setRace(course: Course) {
+    if (this.course === course && this.raceProps) return;
+    if (this.course !== course) this.setCourse(course);
+    this.raceProps = new RaceProps(course, this.dyn);
+    this.scene.add(this.raceProps.group);
+    this.rivals.prepare(this.rider);
+  }
+
   setCourse(course: Course) {
+    if (this.raceProps) {
+      this.scene.remove(this.raceProps.group);
+      this.raceProps.dispose();
+      this.raceProps = undefined;
+    }
+    this.rivals.hide();
     this.course = course;
     this.syncWallCurve(course);
     this.scene.remove(this.terrain.group, this.meadow.group);
@@ -572,6 +592,7 @@ export class GameView {
     this.tmpRiderVel.set(snap.vx, snap.vy, snap.vz);
     this.windfx.update(this.course.rings, cam.position, time, this.tmpRiderMid, this.tmpRiderVel, p.tier, p.glide);
     this.particles.update(p.frozen ? 0 : dt);
+    this.raceProps?.update(p.flightTime, snap.z);
     this.ghost.update(time, (x, z) => this.course.heightAt(x, z));
     if (this.ghost.group.visible) this.ghost.group.updateMatrixWorld(true);
     // ground blur: reproject against a virtual previous camera displaced by velocity * shutter
