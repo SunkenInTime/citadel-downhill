@@ -2,7 +2,7 @@ import type { Course } from '../Course';
 import type { Station } from './park';
 import { surface, type SurfaceKind } from './surfaces';
 
-export type ItemKind = 'boost' | 'spring' | 'hurdle' | 'duck' | 'sweep' | 'shutter' | 'manual';
+export type ItemKind = 'boost' | 'spring' | 'hurdle' | 'duck' | 'sweep' | 'shutter' | 'manual' | 'canvas' | 'needle';
 
 export interface ParkItem {
   kind: ItemKind;
@@ -12,6 +12,10 @@ export interface ParkItem {
   hit: number;
   success: boolean;
   /** Once a rider is a second away, a moving bar commits to one side. */
+  /** A canvas's top (world y), radius and how far its edge sags. A needle's half width is `r`. */
+  y?: number;
+  r?: number;
+  sag?: number;
   bar?: { high: boolean; at: number; from: number };
 }
 
@@ -23,7 +27,7 @@ export function parkItems(c: Course) {
 }
 
 export function placeItem(c: Course, kind: ItemKind, x: number, z: number, index: number) {
-  const item = { kind, x, z, index, hit: -1, success: false };
+  const item: ParkItem = { kind, x, z, index, hit: -1, success: false };
   parkItems(c).push(item);
   return item;
 }

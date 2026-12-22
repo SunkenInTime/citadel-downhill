@@ -8,6 +8,8 @@ export const RACE = {
   riders: 8,
   /** Clean tricks pay this many times the practice boost. */
   trickGain: 2.2,
+  /** And a dive onto a downslope keeps this much of the fall as speed. */
+  slam: 0.38,
 };
 export const raceLength = RACE.z0 - RACE.z1;
 
@@ -15,11 +17,12 @@ export interface Track { name: 'main' | 'flow'; from: number; to: number; x: (d:
 
 /** [d, x]: straight between equal x's, an S-bend between different ones. */
 const MAIN: readonly (readonly [number, number])[] = [
-  [0, -34], [105, -34], [230, -96], [365, -96],
+  [0, -34], [105, -34], [230, -98], [365, -98],
   // (the drop side of the fork runs straight on)
-  [830, -96], [925, -40], [1085, -40], [1165, -92], [1245, -40], [1330, -96], [1485, -96], [1600, -40], [1790, -40], [1850, -34], [raceLength, -34],
+  // (down through Old Town, a street to the right at each square)
+  [850, -98], [930, -76], [957, -76], [1037, -54], [1065, -54], [1145, -32], [1200, -32], [1310, -60], [1485, -60], [1600, -40], [1790, -40], [1850, -34], [raceLength, -34],
 ];
-const FLOW: readonly (readonly [number, number])[] = [[385, -96], [520, -28], [545, -28], [680, -96]];
+const FLOW: readonly (readonly [number, number])[] = [[385, -98], [520, -28], [545, -28], [680, -98]];
 
 /** Smootherstep: no jump in curvature where a bend begins, so the banking can follow it. */
 const ease = (t: number) => t * t * t * (t * (6 * t - 15) + 10);
@@ -35,8 +38,8 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math
 
 export const tracks: readonly Track[] = [
   { name: 'main', from: -80, to: raceLength + 60, x: d => follow(MAIN, d),
-    // Room for eight on the line, a real road after it, and a narrow ledge on the drop side of the fork.
-    half: d => 19 - 5.5 * smooth(60, 130, d) - 5 * smooth(390, 430, d) * smooth(690, 650, d) + 3.5 * smooth(1800, 1880, d) },
+    // The width the ground is shaped to. Nothing stops anybody riding wider.
+    half: d => 19 - 5.5 * smooth(60, 130, d) - 5 * smooth(390, 430, d) * smooth(690, 650, d) - 8.5 * smooth(735, 750, d) * smooth(1190, 1172, d) + 3.5 * smooth(1800, 1880, d) },
   { name: 'flow', from: 385, to: 680, x: d => follow(FLOW, d), half: () => 9.5 },
 ];
 export const fork = { from: 385, to: 680 };
@@ -73,9 +76,8 @@ export const raceSections = [
   { name: 'First Bend', d: 105 },
   { name: 'High and Low', d: 235 },
   { name: 'The Fork', d: 375 },
-  { name: 'Crown Jump', d: 685 },
-  { name: 'Watchmen', d: 840 },
-  { name: 'Switchbacks', d: 1085 },
+  { name: 'Old Town', d: 690 },
+  { name: 'The Needle', d: 1185 },
   { name: 'Falling Road', d: 1330 },
   { name: 'The Rail', d: 1490 },
   { name: 'Gatehouse', d: 1790 },

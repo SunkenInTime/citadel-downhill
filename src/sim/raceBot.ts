@@ -5,13 +5,15 @@ import { clamp } from '../core/math';
 import type { Course } from '../world/Course';
 import { offset, parkItems, type ParkItem } from '../world/course/parkItems';
 import { surfaces } from '../world/course/surfaces';
-import { raceGaps, slalom } from '../world/course/race';
+import { balloonRamp, balloons, raceGaps } from '../world/course/race';
 import { fork, RACE, tracks, trackSlope } from '../world/course/raceTrack';
 import { panelDelay } from './surfaces';
 import { emptyInput, type InputFrame, type RiderState } from './RiderState';
 
 /** Half the width each piece blocks, plus the bike. */
-const reach = { hurdle: 4.9, duck: 6.3, shutter: 6.3, sweep: 3, boost: 2.4, spring: 2.4, manual: 3.8 };
+const reach = { hurdle: 4.9, duck: 6.3, shutter: 6.3, sweep: 3, boost: 2.4, spring: 2.4, manual: 3.8, canvas: 0, needle: 0 };
+/** What a bot plans a row around. It takes the rest as it comes. */
+const solid = (i: ParkItem) => i.kind !== 'canvas' && i.kind !== 'needle' && i.kind !== 'spring';
 
 export interface BotSkill {
   /** Seconds late (positive) or early that it acts on a bar. */
@@ -41,8 +43,8 @@ export class RaceBot {
 
   private rowAhead(c: Course, s: RiderState) {
     let z = -Infinity;
-    for (const i of parkItems(c)) if (i.z < s.z - 1 && i.z > z) z = i.z;
-    return s.z - z < 75 ? parkItems(c).filter(i => Math.abs(i.z - z) < 1) : [];
+    for (const i of parkItems(c)) if (solid(i) && i.z < s.z - 1 && i.z > z) z = i.z;
+    return s.z - z < 75 ? parkItems(c).filter(i => solid(i) && Math.abs(i.z - z) < 1) : [];
   }
 
   /** The cheapest place to cross the next row, in metres from the middle of the road. */
@@ -77,11 +79,20 @@ export class RaceBot {
     let look = clamp(v * 0.62, 9, 24);
     const inGaps = !flow && d > 425 && d < 660;
     if (inGaps || flow) goal *= 0.4;
-    const tower = slalom.find(g => g.d > d - 1);
-    if (tower && tower.d - d < 48) { goal = -Math.sign(tower.w) * 3.4; look = clamp(tower.d - d, 9, 20); }
+    if (d > 690 && d < 1172) { goal = clamp(goal, -2.5, 2.5); look = clamp(v * 0.5, 9, 16); }
+    // The towers: through the middle if it trusts itself, or the open road to one side.
+    if (d > 1150 && d < 1212) { goal = this.skill.brave ? 0 : (this.skill.lane < 0 ? -1 : 1) * 8.5; look = clamp(1212 - d, 10, 22); }
+    // The balloons: off the ramp, then steer from one to the next.
+    const sky = this.skill.brave && d > 1214 && d < 1530 && (d < 1276 || s.mode === 'air');
+    if (sky) {
+      const next = d < balloonRamp.d + 16 ? balloonRamp : balloons.find(b => b.d > d);
+      if (next) { look = clamp(next.d - d, 8, 40); goal = next.x - track.x(d + look); }
+      // Over one with height to spare: dive into it.
+      if (s.mode === 'air' && next && next.d - d < 9 && s.vy < 0) inp.heavy = 1;
+    }
     // Bridges: take whichever will still be standing on arrival.
     const ahead = surfaces(c).filter(m => s.z > m.z - m.length && s.z - m.z < 60);
-    if (ahead.length) {
+    if (ahead.length && !sky) {
       const z = Math.max(...ahead.map(m => m.z));
       let cost = Infinity;
       for (const m of ahead) {
@@ -101,7 +112,7 @@ export class RaceBot {
       need = Math.max(need, v * v * Math.abs(bend) / (1 + m * m) ** 1.5);
     }
     if (s.mode === 'ground') {
-      const tight = need > 15 && Math.abs(err) > 0.17 && v > 13;
+      const tight = !sky && need > 15 && Math.abs(err) > 0.17 && v > 13;
       if (s.drifting && this.slideT >= 0) {
         this.slideT += dt;
         if (this.slideT < 0.45 || (Math.abs(err) > 0.1 && this.slideT < 1.3)) { inp.down = 1; inp.up = 0; }
@@ -113,7 +124,7 @@ export class RaceBot {
     }
 
     const gap = !flow && raceGaps.find(g => g.d > d - 1);
-    if (gap && gap.d - d < v * 0.17 + 0.5 && s.mode === 'ground' && this.hop <= 0 && gap.d - d < 6) this.hop = 0.1;
+    if (gap && Math.abs(s.x - track.x(d)) < 11 && gap.d - d < v * 0.17 + 0.5 && s.mode === 'ground' && this.hop <= 0 && gap.d - d < 6) this.hop = 0.1;
     for (const i of row) {
       if (i.kind === 'sweep' || i.kind === 'boost' || Math.abs(s.x - i.x) > reach[i.kind]) continue;
       const t = away / down + this.skill.delay;

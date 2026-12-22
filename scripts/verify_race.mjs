@@ -149,12 +149,12 @@ try {
     await pilot(page);
     await page.waitForFunction(() => window.__game.race.time > 2.2);
     await page.screenshot({ path: out + '/look-start.png' });
-    for (const [name, d, brave] of [['bend', 125, 1], ['bars', 236, 1], ['fork', 368, 1], ['gaps', 432, 1], ['flow', 440, 0], ['jump', 690, 1], ['towers', 905, 1], ['switchback', 1110, 1], ['bridges', 1322, 1], ['rail', 1600, 1], ['finish', 1830, 1]]) {
-      await page.evaluate(([d, brave]) => {
+    for (const [name, d, brave, x, up] of [['bend', 125, 1], ['fork', 350, 1], ['square', 700, 1], ['street', 756, 0], ['square2', 948, 0], ['roofs', 712, 1, -65], ['needle', 1165, 1], ['ramp', 1236, 1, -34], ['bounce', 1290, 1, -34, 9], ['bridges', 1335, 0], ['rail', 1600, 1]]) {
+      await page.evaluate(([d, brave, x, up]) => {
         const g = window.__game, s = g.s, bot = g.race.debug.pilot(!!brave), t = g.race.debug.tracks[brave ? 0 : 1], m = (t.x(d + 1) - t.x(d - 1)) / 2;
         g.input.frame = o => Object.assign(o, bot.drive(g.course, g.s, 1 / 120));
-        s.z = -1240 - d; s.x = t.x(d); s.y = g.course.heightAt(s.x, s.z, 1e9); s.mode = 'ground'; s.heading = -Math.atan(m); s.speed = 26; s.vz = -26 / Math.hypot(1, m); s.vx = -m * s.vz; s.safe.length = 0; s.drifting = false; g.capeReset = true; g.view.director.reset(g.camInput(0));
-      }, [d, brave]);
+        s.z = -1240 - d; s.x = x ?? t.x(d); s.y = g.course.hf.heightAt(s.x, s.z) + (up ?? 0); s.mode = up ? 'air' : 'ground'; s.heading = -Math.atan(m); s.speed = 30; s.vy = up ? 2 : 0; s.vz = -30 / Math.hypot(1, m); s.vx = x ? 0 : -m * s.vz; if (x) s.heading = 0; s.safe.length = 0; s.drifting = false; g.capeReset = true; g.view.director.reset(g.camInput(0));
+      }, [d, brave, x, up]);
       await page.waitForTimeout(750);
       await page.screenshot({ path: `${out}/look-${name}.png` });
       console.log(name.padEnd(9), JSON.stringify(await status(page)));

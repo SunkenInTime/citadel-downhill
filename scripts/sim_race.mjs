@@ -20,10 +20,14 @@ const { EventBus } = events, { createRiderState } = state, { RaceBot } = bots;
     surfaces(course).forEach((m, i) => { m.started = falls[i] ?? -1; });
     const at = gridSlot(slot), ev = new EventBus(), ctx = createSimContext(course, ev, 'park');
     ctx.trickGain = RACE.trickGain;
+    ctx.slam = RACE.slam;
     const s = createRiderState(at.x, course.heightAt(at.x, at.z, 1e9), at.z, 0);
     s.started = true;
     const bot = new RaceBot(skill), log = [], splits = [];
     ev.on(e => { if (e.type === 'bail') log.push(`bail ${s.bailReason} @${Math.round(RACE.z0 - s.z)} x${s.x.toFixed(0)} ${s.speed.toFixed(0)}m/s`);
+      if (e.type === 'bounce') log.push(`bounce ${e.n} @${Math.round(RACE.z0 - s.z)} vy${s.vy.toFixed(0)}`);
+      if (e.type === 'slam') log.push(`slam +${e.gain.toFixed(1)} @${Math.round(RACE.z0 - s.z)}`);
+      if (e.type === 'thread') log.push(`threaded @${Math.round(RACE.z0 - s.z)}`);
       if (e.type === 'trickBoost') log.push(`trick +${e.gain.toFixed(1)} m/s @${Math.round(RACE.z0 - s.z)}`);
       if (e.type === 'land' && e.grade !== 'clean') log.push(`${e.grade} landing @${Math.round(RACE.z0 - s.z)} ${s.speed.toFixed(0)}m/s`);
       if (e.type === 'zone') splits.push(`${raceSections[e.index].name} ${e.split.toFixed(1)}s ${s.speed.toFixed(0)}m/s`); });
@@ -36,8 +40,8 @@ const { EventBus } = events, { createRiderState } = state, { RaceBot } = bots;
       const m = Math.floor((RACE.z0 - s.z) / 10);
       if (trace && m !== at10 && m * 10 >= trace[0] && m * 10 <= trace[1]) { at10 = m; log.push(`  d${m * 10} x${s.x.toFixed(1)} v${s.speed.toFixed(0)} ${s.mode} head${(s.heading * 57.3).toFixed(0)} steer${bot.inp.steer.toFixed(2)} y+${(s.y - course.hf.heightAt(s.x, s.z)).toFixed(1)} drift${s.drifting} brake${bot.inp.down}`); }
       const past = track.offTrack(s.x, s.z);
-      if (past > 3 && wide <= 3) log.push(`ran ${s.mode} off the track @${Math.round(RACE.z0 - s.z)} ${s.speed.toFixed(0)}m/s`);
-      wide = past; if (past > 3) off += DT;
+      if (past > 30 && wide <= 30) log.push(`ran ${s.mode} off the track @${Math.round(RACE.z0 - s.z)} ${s.speed.toFixed(0)}m/s`);
+      wide = past; if (past > 30) off += DT;
     }
     surfaces(course).forEach((m, i) => { if (m.started >= 0) falls[i] = Math.min(falls[i] ?? Infinity, m.started); });
     return { s, log, splits, top, clips, off };
@@ -60,5 +64,5 @@ const { EventBus } = events, { createRiderState } = state, { RaceBot } = bots;
     assert.ok(r.s.finished, `Rider ${k} never reached the Gatehouse`);
   }
   console.log('mean', (times.reduce((a, b) => a + b) / times.length).toFixed(2), 's · checked in', ((performance.now() - t0) / 1000).toFixed(1), 's');
-  assert.ok(Math.max(...times) - Math.min(...times) < 25, 'One mistake should not put a rider out of the race');
+  assert.ok(Math.max(...times) - Math.min(...times) < 35, 'One mistake should not put a rider out of the race');
 }

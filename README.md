@@ -18,11 +18,14 @@ The [Roblox Studio port](roblox/README.md) builds a local place from the same do
 
 ## Race
 
-Choose **Race** to join the next public race, or send friends the invite link from the lobby (`?race=CODE`). A race starts when everyone in the room is ready, or 20 seconds after the first rider is. Anyone not ready by then waits for the next one. Bots fill the field to five, so you can also ride alone. The Gauntlet is 2 km of bends, forks and obstacles and takes 65 to 85 seconds.
+Choose **Race** to join the next public race, or send friends the invite link from the lobby (`?race=CODE`). A race starts when everyone in the room is ready, or 20 seconds after the first rider is. Anyone not ready by then waits for the next one. Bots fill the field to five, so you can also ride alone. The Gauntlet is 2 km and takes 55 to 85 seconds.
 
-- **Bends** are marked with red arrows. Brake and steer to slide round the tight ones, then let go of the brake for a boost.
-- **The fork** gives you a choice. Straight on is shorter but you hop three gaps. Right is longer and safe.
-- **Off the track** for more than a second or so and you are put back on it.
+- **There is no one line.** The hill is open. At the fork you can hop the gaps, ride over the hill or go round it. In Old Town you can take any street, or stay up on the blue roofs.
+- **Parasols** throw you back up. Dive in with **Shift** to go higher. Each bounce in a row without touching down goes higher than the last, and tricks pay on every one.
+- **Slam** is a dive onto a downslope. It turns the fall into speed.
+- **The needle** is the gold gap between two towers. Threading it gives a boost.
+- **Tight bends** have red arrows. Brake and steer to slide round, then let go of the brake for a boost.
+- **Lost?** Ride a long way off and you are put back near the course.
 - **Red bars** you hop. **Blue bars** you duck. The moving ones pick a side about a second before you arrive.
 - **Tricks** pay more than twice the speed they do in the sandbox when you land them clean.
 - **Bridges** start falling when the first tyre touches them, for everybody. If yours is gone, take another one, ride through the pit or go round by the bank.
@@ -38,7 +41,7 @@ npm run race:test     # a headless field on the course, then the room server's r
 node scripts/verify_race.mjs   # two real browsers race start to finish (build to artifacts/race-dist first)
 ```
 
-`src/world/course/raceTrack.ts` says where the track runs, how wide it is and where it splits. `src/world/course/race.ts` shapes the ground along it and places the obstacles. Change the line and the banking, signs, bots and off-track rule follow it. To put races online, deploy the Worker with `npx wrangler deploy -c server/race/wrangler.toml` before the site.
+`src/world/course/raceTrack.ts` says where the track runs, how wide it is and where it splits. `src/world/course/race.ts` shapes the ground along it and places the obstacles, and `src/world/course/town.ts` builds Old Town. Change the line and the banking, signs, bots and off-track rule follow it. To put races online, deploy the Worker with `npx wrangler deploy -c server/race/wrangler.toml` before the site.
 
 ## Sandbox
 

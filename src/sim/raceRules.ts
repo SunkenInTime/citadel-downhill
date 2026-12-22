@@ -3,8 +3,8 @@ import { nearest, offTrack, RACE, trackSlope } from '../world/course/raceTrack';
 import type { RiderState } from './RiderState';
 import { doBail, type SimContext } from './step';
 
-/** Metres past the edge, and seconds out there, before the race puts a rider back. A wide line over a bank is fine. */
-const OUT = 7, PATIENCE = 1.4;
+/** Metres past the edge, and seconds out there, before the race puts a rider back. The hill is open, so this only catches somebody who is lost. */
+const OUT = 48, PATIENCE = 2;
 
 /** Pick the bike up and set it down in the middle of the track, a little way back. */
 export function rescue(s: RiderState, ctx: SimContext, reason: string) {

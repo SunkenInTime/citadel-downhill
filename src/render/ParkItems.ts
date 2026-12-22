@@ -99,6 +99,7 @@ export class ParkItems {
       return mesh;
     };
     for (const i of parkItems(course)) {
+      if (i.kind === 'canvas' || i.kind === 'needle') continue;
       const mesh = make(i.kind);
       if (i.kind === 'boost' || i.kind === 'spring') mesh.rotation.x =
         -Math.atan((course.hf.heightAt(i.x, i.z + 2) - course.hf.heightAt(i.x, i.z - 2)) / 4);

@@ -523,7 +523,7 @@ export class Game {
     }
     if (m === 'race') { this.input.clearEdges(); this.s.zone = c.zoneAt(c.start.z); resetItems(c); }
     this.ctx = createSimContext(c, this.ev, m === 'race' ? 'park' : m);
-    if (m === 'race') this.ctx.trickGain = RACE.trickGain;
+    if (m === 'race') { this.ctx.trickGain = RACE.trickGain; this.ctx.slam = RACE.slam; }
     this.ctx.pure = this.saveData.settings.pure;
     snapshot(this.s, this.prevSnap);
     snapshot(this.s, this.curSnap);
@@ -654,12 +654,14 @@ export class Game {
         break;
       }
       case 'bell': v.birds.bell(); break;
-      case 'zone': if (this.mode === 'race' && e.name === 'The Fork') this.race.hud.note('Straight on: hop three gaps · Right: the long way round', 3); break;
+      case 'zone': if (this.mode === 'race') this.race.hud.hint(e.name); break;
       case 'ring': {
         const r = this.course.rings.find((q) => q.index === e.index && q.chain === e.chain);
         if (r) v.windfx.markPassed(r);
         break;
       }
+      case 'slam': v.director.fovKick = 3; v.director.jolt(0.5); v.particles.emit('dust', s.x, s.y, s.z, 14, 0.5); if (this.mode === 'race') this.race.hud.note(`Slam +${e.gain.toFixed(1)} m/s`); break;
+      case 'bounce': v.director.fovKick = 1.5 + 0.5 * Math.min(5, e.n); this.audio.onEvent({ type: 'pop', crest: 'perfect', speed: s.speed }); break;
       case 'respawn': this.capeReset = true; if (this.mode === 'race') resetItems(this.course, s.z); break;
       case 'finish': this.onFinish(); break;
       case 'callout': {
@@ -697,7 +699,7 @@ export class Game {
   }
 
   /** Only the mistakes are worth reading at speed. */
-  private raceNote = (text: string, miss?: boolean) => { if (miss) this.race.hud.note(text.split(' · ')[0]); };
+  private raceNote = (text: string, miss?: boolean) => { if (miss || /ounce|Needle/.test(text)) this.race.hud.note(text.split(' · ')[0]); };
 
   /** World XZ of the rear tyre's contact patch for a rider at (x, z) yawed by the slip angle. */
   private rearContact(x: number, z: number, heading: number, driftAngle: number): [number, number] {
