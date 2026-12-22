@@ -52,7 +52,6 @@ export class RaceClient {
   state: 'joining' | 'open' | 'closed' = 'joining';
   /** Why the connection ended, for the lobby to show. */
   reason: 'full' | 'stale' | 'lost' | null = null;
-  onChange: () => void = () => {};
   onFall: (i: number, at: number) => void = () => {};
   onFinish: (m: Extract<ToClient, { t: 'finish' }>) => void = () => {};
   private ws: WebSocket;
@@ -72,7 +71,6 @@ export class RaceClient {
       if (this.state === 'closed') return;
       this.state = 'closed';
       this.reason ??= 'lost';
-      this.onChange();
     };
     // Quick samples first so the countdown is right, then an occasional one to follow drift.
     let n = 0;
@@ -105,7 +103,6 @@ export class RaceClient {
         this.startAt = m.startAt;
         this.room = m;
         this.state = 'open';
-        this.onChange();
         break;
       case 'fall': this.falls.set(m.i, m.at); this.onFall(m.i, m.at); break;
       case 'finish': this.onFinish(m); break;

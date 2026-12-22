@@ -72,6 +72,7 @@ export class RaceHud {
   show(on: boolean) {
     this.el.hidden = !on;
     this.root.classList.toggle('in-race', on);
+    if (!on) this.root.classList.remove('rc-open');
     this.menu = false;
     this.shown = '';
     this.note('');
@@ -111,10 +112,10 @@ export class RaceHud {
       list.append(li);
     };
     if (room.results) {
-      const mine = room.results.findIndex(r => r.slot === room.you);
+      const mine = c.me?.ran ? room.results.findIndex(r => r.slot === room.you) : -1;
       title.textContent = mine < 0 ? 'Race over' : room.results[mine].time === null ? 'Out of time' : mine === 0 ? 'You won' : `You came ${ordinal(mine + 1)}`;
       const lead = room.results[0]?.time ?? 0;
-      room.results.forEach((r, i) => row(r.slot, r.name, r.time === null ? 'still riding' : i ? `+${(r.time - lead).toFixed(2)}` : clock(r.time), r.slot === room.you, i + 1));
+      room.results.forEach((r, i) => row(r.slot, r.name, r.time === null ? 'still riding' : i ? `+${(r.time - lead).toFixed(2)}` : clock(r.time), i === mine, i + 1));
     } else {
       title.textContent = late ? 'Race in progress' : 'The Gauntlet';
       for (const r of late ? people : room.racers) row(r.slot, r.name, late ? '' : r.ready ? 'ready' : 'not ready', r.slot === room.you);

@@ -89,7 +89,7 @@ class Pennant {
 /** Beyond this a rival is a silhouette: no trims, and no shadow to pay for twice (m). */
 const DETAIL = 24;
 
-interface Rival { view: RiderView; cape: Pennant; hair: Object3D[]; trims: Mesh[]; casters: Mesh[]; near: boolean; left: Object3D; right: Object3D; snap: RiderSnapshot; shown: boolean }
+interface Rival { view: RiderView; cape: Pennant; hair: Object3D[]; trims: Mesh[]; casters: Mesh[]; near: boolean; left: Object3D; right: Object3D; snap: RiderSnapshot }
 
 export class Rivals {
   readonly group = new Group();
@@ -120,12 +120,10 @@ export class Rivals {
       // Parts too small to cast a shadow are the ones too small to see from down the hill.
       const casters = view.meshes.filter(m => m.layers.isEnabled(LAYER_DYNAMIC));
       const trims = view.meshes.filter(m => !casters.includes(m) && !hair.includes(m));
-      this.riders.set(slot, { view, cape, hair, trims, casters: [...casters, cape.mesh], near: true, left, right, snap: emptySnapshot(), shown: false });
+      this.riders.set(slot, { view, cape, hair, trims, casters: [...casters, cape.mesh], near: true, left, right, snap: emptySnapshot() });
       this.group.add(view.root, cape.mesh);
     }
   }
-
-  snapshot(slot: number) { return this.riders.get(slot)?.snap; }
 
   /** Pose the rivals that `fill` has a snapshot for and hide the rest. */
   update(time: number, dt: number, eye: Vector3, hero: RiderSnapshot, fill: (slot: number, out: RiderSnapshot) => boolean) {
@@ -135,7 +133,7 @@ export class Rivals {
       // Someone tucked in behind sits between the camera and your own bike. Your bike wins.
       const rx = r.snap.x - eye.x, rz = r.snap.z - eye.z, along = (rx * hx + rz * hz) / reach;
       if (along < reach - 0.9 && Math.abs(rx * hz - rz * hx) / reach < 0.5 + 0.28 * Math.max(0, along)) on = false;
-      r.view.root.visible = r.cape.mesh.visible = r.shown = on;
+      r.view.root.visible = r.cape.mesh.visible = on;
       if (!on) continue;
       r.view.pose(r.snap, { bail: 0, glide: 0, banner: r.snap.arms, time, verticalAccel: 0 }, dt);
       r.view.root.updateMatrixWorld(true);
@@ -151,5 +149,5 @@ export class Rivals {
       r.cape.update(r.left.getWorldPosition(this.l), r.right.getWorldPosition(this.r), this.hip, this.neck, r.snap, time, dt);
     }
   }
-  hide() { for (const r of this.riders.values()) r.view.root.visible = r.cape.mesh.visible = r.shown = false; }
+  hide() { for (const r of this.riders.values()) r.view.root.visible = r.cape.mesh.visible = false; }
 }

@@ -44,8 +44,7 @@ export class Race {
       rename: value => {
         this.name = cleanName(value);
         try { localStorage.setItem(NAME, this.name); } catch { /* private mode */ }
-        // The room learns names on the way in, so rejoin with the new one.
-        if (this.client?.room) this.connect(this.client.room.code);
+        this.client?.send({ t: 'name', name: this.name });
       },
     });
   }
@@ -82,9 +81,9 @@ export class Race {
       if (m && (m.started < 0 || at < m.started)) m.started = at;
     };
     c.onFinish = m => {
-      this.finished.set(m.slot, m.place);
+      m.order.forEach((slot, i) => this.finished.set(slot, i + 1));
       const who = c.room?.racers.find(r => r.slot === m.slot);
-      if (who && m.slot !== c.room!.you && m.place === 1) this.hud.note(who.name + ' takes the win');
+      if (who && m.slot !== c.room!.you && m.order[0] === m.slot) this.hud.note(who.name + ' takes the win');
     };
   }
 
@@ -136,7 +135,7 @@ export class Race {
       const ev = new EventBus(), ctx = createSimContext(course, ev, 'park');
       ctx.trickGain = RACE.trickGain;
       const base = 0.62 + 0.38 * Math.random();
-      this.bots.push({ slot: r.slot, s, ctx, ev, memory: new ItemMemory(course), snap: snapshot(s, emptySnapshot()), base, done: false,
+      this.bots.push({ slot: r.slot, s, ctx, ev, memory: new ItemMemory(course), snap: snapshot(s, emptySnapshot()), base, done: this.finished.has(r.slot),
         brain: new RaceBot({ delay: (Math.random() - 0.5) * 0.16, lane: at.x - RACE.x, flair: Math.random(), effort: base }) });
     }
   }
@@ -148,6 +147,8 @@ export class Race {
       // Stay in the race with whoever is riding: ease off out in front, dig in when dropped.
       const lead = b.s.z - leader;
       b.brain.skill.effort = clamp(b.base + clamp(lead / 90, -0.45, 0.4), 0.25, 1);
+      // Coming back from another tab: skip the time that was missed. Replaying it would report stale news.
+      b.s.runTime = Math.max(b.s.runTime, t - 24 * DT);
       b.memory.swap();
       for (let n = 0; n < 24 && b.s.runTime < t && !b.s.finished; n++) {
         step(b.s, b.brain.drive(course, b.s, DT), b.ctx, DT);

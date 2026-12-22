@@ -111,6 +111,7 @@ try {
     await page.keyboard.down('w');
     await page.waitForFunction(() => window.__game.s.z < -25, null, { timeout: 15000 });
     assert.ok(await page.evaluate(() => { const g = window.__game; return g.course === g.descent && g.ctx.trickGain === 1 && g.ctx.slip === 0; }), 'The Descent keeps its own course and rules');
+    assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.hud-clock')).opacity), '0', 'The Descent lost its clock');
     await page.screenshot({ path: out + '/menu-descent.png' });
     await page.keyboard.up('w');
     await page.keyboard.press('Escape');

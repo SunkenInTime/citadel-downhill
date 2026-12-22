@@ -38,11 +38,13 @@ export function unpackPose(buf: ArrayBuffer, out: RiderSnapshot) {
   return { slot: new Uint8Array(buf)[0], time: f[0] };
 }
 
-export interface Racer { slot: number; name: string; bot: boolean; ready: boolean; racing: boolean }
+/** `ran`: took part in the race the current results are from. Slots are reused, so a slot alone does not say. */
+export interface Racer { slot: number; name: string; bot: boolean; ready: boolean; racing: boolean; ran: boolean }
 export interface Result { slot: number; name: string; bot: boolean; time: number | null }
 
 export type ToServer =
   | { t: 'hello'; v: number; name: string }
+  | { t: 'name'; name: string }
   | { t: 'ready'; on: boolean }
   | { t: 'ping'; c: number }
   /** The first tyre touched bridge `i` at race time `at`. */
@@ -54,7 +56,8 @@ export type ToClient =
   | { t: 'room'; code: string; you: number; host: number; racers: Racer[]; startAt: number | null; results: Result[] | null }
   | { t: 'pong'; c: number; s: number }
   | { t: 'fall'; i: number; at: number }
-  | { t: 'finish'; slot: number; time: number; place: number }
+  /** `slot` just finished. `order` is everyone home so far, since a close finish can arrive out of order. */
+  | { t: 'finish'; slot: number; order: number[] }
   | { t: 'full' }
   | { t: 'stale' };
 

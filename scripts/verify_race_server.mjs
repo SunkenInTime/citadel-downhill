@@ -67,13 +67,22 @@ const scenarios = {
     b.send({ t: 'fall', i: 1, at: t + 60 }); b.send({ t: 'finish', slot: b.room.you, time: 0.01 }); b.send({ t: 'finish', slot: a.room.you, time: t });
     await sleep(150);
     assert.ok(!a.falls.has(1) && a.room.startAt !== null, 'Impossible reports are ignored');
-    const places = []; b.onFinish = m => places.push(m.place);
-    a.send({ t: 'finish', slot: a.room.you, time: a.raceTime() });
-    await until(() => places.length === 1, 'first home');
+    // A bot's finish arrives first, but Ada crossed before it.
+    let order = []; b.onFinish = m => { order = m.order; };
+    const crossed = a.raceTime();
+    a.send({ t: 'finish', slot: bot, time: crossed + 0.1 });
+    await until(() => order.length === 1, 'first home');
+    a.send({ t: 'finish', slot: a.room.you, time: crossed });
+    await until(() => order.length === 2, 'second home');
+    assert.deepEqual(order, [a.room.you, bot], 'A late report still takes its true place');
     b.send({ t: 'finish', slot: b.room.you, time: b.raceTime() });
     await until(() => b.room.results, 'results');
-    assert.deepEqual(b.room.results.slice(0, 2).map(r => r.name), ['Ada', 'bBob']);
-    assert.ok(b.room.results.slice(2).every(r => r.bot && r.time === null));
+    assert.deepEqual(b.room.results.filter(r => !r.bot).map(r => r.name), ['Ada', 'bBob']);
+    assert.ok(b.room.results.slice(3).every(r => r.bot && r.time === null));
+    const fresh = await join(code, 'Fresh');
+    assert.ok(a.me.ran && !late.me.ran && !fresh.me.ran, 'Only the riders who raced own a result');
+    fresh.close();
+    await until(() => a.room.racers.length === 3, 'the newcomer leaves');
     ready(a, b, late);
     await until(() => late.raceTime() !== null, 'a rematch includes the late arrival');
     assert.ok(late.me.racing && late.falls.size === 0);
@@ -100,7 +109,11 @@ const scenarios = {
   },
   async 'the last unready rider leaves'() {
     const code = wire.newCode(), a = await join(code, 'Set'), b = await join(code, 'Idle');
-    ready(a); await sleep(100); b.close();
+    ready(a); await sleep(100);
+    b.send({ t: 'name', name: 'Renamed' });
+    await until(() => a.room.racers.some(r => r.name === 'Renamed'), 'new name');
+    assert.equal(a.raceTime(), null, 'Changing a name keeps your seat');
+    b.close();
     await until(() => a.raceTime() !== null, 'start');
   },
   async 'a ninth rider'() {
@@ -116,6 +129,11 @@ const scenarios = {
     const quick = async () => (await (await fetch(base + '/api/race/quick')).json()).code;
     const [x, y] = [await quick(), await quick()];
     assert.ok(wire.isCode(x) && x === y, 'Two riders looking for a race meet');
+    const p = await join(x, 'Early');
+    assert.equal(await quick(), x, 'A waiting rider is still findable');
+    ready(p);
+    await until(() => p.raceTime() !== null, 'the public race starts');
+    assert.notEqual(await quick(), x, 'Nobody is sent into a race that has started');
     assert.equal((await fetch(base + '/api/race/nope1')).status, 404);
     assert.equal((await fetch(base + '/api/race/' + x)).status, 426);
   },
