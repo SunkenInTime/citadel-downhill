@@ -1,6 +1,6 @@
 // The race in real browsers, against the real room server.
 // Build first: npx vite build --outDir artifacts/race-dist
-//   node scripts/verify_race.mjs          two riders and three bots, start to finish at full speed (about 90 s)
+//   node scripts/verify_race.mjs          two riders and three bots, start to finish at full speed (about 100 s)
 //   node scripts/verify_race.mjs --perf   what the rivals cost in frame time (about 25 s)
 //   node scripts/verify_race.mjs --menu   from the title into a race, out again, and on to the Descent (about 40 s)
 //   node scripts/verify_race.mjs --look   one rider hops between sections and takes a picture of each (about 30 s)
@@ -65,7 +65,7 @@ try {
   });
   const status = page => page.evaluate(() => {
     const g = window.__game, t = window.__telemetry;
-    return { d: Math.round(-1560 - g.s.z), v: +g.s.speed.toFixed(1), t: +(g.race.time ?? -99).toFixed(2), run: +g.s.runTime.toFixed(2), mode: g.s.mode, slip: +g.ctx.slip.toFixed(2),
+    return { d: Math.round(-1240 - g.s.z), v: +g.s.speed.toFixed(1), t: +(g.race.time ?? -99).toFixed(2), run: +g.s.runTime.toFixed(2), mode: g.s.mode, slip: +g.ctx.slip.toFixed(2),
       place: g.race.debug.place, fps: t.fps, p95: t.frameMs.p95, max: t.frameMs.max, draws: t.drawCalls, tris: t.triangles, nan: t.nanCount, errors: t.errors, results: g.race.client?.room?.results ?? null,
       others: g.race.client?.room?.racers.length };
   });
@@ -149,8 +149,12 @@ try {
     await pilot(page);
     await page.waitForFunction(() => window.__game.race.time > 2.2);
     await page.screenshot({ path: out + '/look-start.png' });
-    for (const [name, d] of [['bars', 158], ['jump', 392], ['shutters', 578], ['towers', 768], ['bridges', 972], ['shields', 1186], ['springs', 1322], ['gate', 1500]]) {
-      await page.evaluate(d => { const g = window.__game, s = g.s; s.z = -1560 - d; s.x = -34; s.y = g.course.heightAt(s.x, s.z, 1e9); s.mode = 'ground'; s.heading = s.vx = 0; s.speed = 26; s.vz = -26; s.safe.length = 0; g.capeReset = true; g.view.director.reset(g.camInput(0)); }, d);
+    for (const [name, d, brave] of [['bend', 125, 1], ['bars', 236, 1], ['fork', 368, 1], ['gaps', 432, 1], ['flow', 440, 0], ['jump', 690, 1], ['towers', 905, 1], ['switchback', 1110, 1], ['bridges', 1322, 1], ['rail', 1600, 1], ['finish', 1830, 1]]) {
+      await page.evaluate(([d, brave]) => {
+        const g = window.__game, s = g.s, bot = g.race.debug.pilot(!!brave), t = g.race.debug.tracks[brave ? 0 : 1], m = (t.x(d + 1) - t.x(d - 1)) / 2;
+        g.input.frame = o => Object.assign(o, bot.drive(g.course, g.s, 1 / 120));
+        s.z = -1240 - d; s.x = t.x(d); s.y = g.course.heightAt(s.x, s.z, 1e9); s.mode = 'ground'; s.heading = -Math.atan(m); s.speed = 26; s.vz = -26 / Math.hypot(1, m); s.vx = -m * s.vz; s.safe.length = 0; s.drifting = false; g.capeReset = true; g.view.director.reset(g.camInput(0));
+      }, [d, brave]);
       await page.waitForTimeout(750);
       await page.screenshot({ path: `${out}/look-${name}.png` });
       console.log(name.padEnd(9), JSON.stringify(await status(page)));

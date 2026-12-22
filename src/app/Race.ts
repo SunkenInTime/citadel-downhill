@@ -7,17 +7,19 @@ import { BEHIND, RaceClient } from '../net/RaceClient';
 import { POSE_HZ, cleanName, isCode } from '../net/protocol';
 import { ItemMemory, stepItems } from '../sim/parkItems';
 import { RaceBot } from '../sim/raceBot';
+import { keepOnTrack } from '../sim/raceRules';
 import { createRiderState, emptySnapshot, snapshot, type RiderSnapshot, type RiderState } from '../sim/RiderState';
 import { createSimContext, step, type SimContext } from '../sim/step';
 import type { GameView } from '../render/Renderer';
 import { RaceHud } from '../ui/RaceHud';
 import type { Course } from '../world/Course';
 import { RACE, buildRace, gridSlot, raceLength } from '../world/course/race';
+import { tracks } from '../world/course/raceTrack';
 import { surfaces } from '../world/course/surfaces';
 
 const NAME = 'citadel-downhill:name';
 const silent = () => {};
-interface Bot { slot: number; s: RiderState; ctx: SimContext; ev: EventBus; memory: ItemMemory; brain: RaceBot; snap: RiderSnapshot; base: number; done: boolean }
+interface Bot { slot: number; s: RiderState; ctx: SimContext; ev: EventBus; memory: ItemMemory; brain: RaceBot; snap: RiderSnapshot; base: number; done: boolean; out: number }
 
 export class Race {
   readonly hud: RaceHud;
@@ -135,8 +137,8 @@ export class Race {
       const ev = new EventBus(), ctx = createSimContext(course, ev, 'park');
       ctx.trickGain = RACE.trickGain;
       const base = 0.62 + 0.38 * Math.random();
-      this.bots.push({ slot: r.slot, s, ctx, ev, memory: new ItemMemory(course), snap: snapshot(s, emptySnapshot()), base, done: this.finished.has(r.slot),
-        brain: new RaceBot({ delay: (Math.random() - 0.5) * 0.16, lane: at.x - RACE.x, flair: Math.random(), effort: base }) });
+      this.bots.push({ slot: r.slot, s, ctx, ev, memory: new ItemMemory(course), snap: snapshot(s, emptySnapshot()), base, done: this.finished.has(r.slot), out: 0,
+        brain: new RaceBot({ delay: (Math.random() - 0.5) * 0.16, lane: at.x - tracks[0].x(0), brave: Math.random() < 0.6, flair: Math.random(), effort: base }) });
     }
   }
 
@@ -153,6 +155,7 @@ export class Race {
       for (let n = 0; n < 24 && b.s.runTime < t && !b.s.finished; n++) {
         step(b.s, b.brain.drive(course, b.s, DT), b.ctx, DT);
         stepItems(course, b.s, DT, silent, b.ev);
+        b.out = keepOnTrack(b.s, b.ctx, b.out, DT);
       }
       b.memory.swap();
       snapshot(b.s, b.snap);
@@ -219,5 +222,5 @@ export class Race {
     return riding && !s.finished && s.speed > 9 ? slip : 0;
   }
   /** For the browser checks: where everyone is, and a bot to hold the controls. */
-  get debug() { return { pilot: () => new RaceBot({ delay: 0, lane: 0, flair: 1 }), place: this.place, bots: this.bots.map(b => ({ slot: b.slot, d: RACE.z0 - b.s.z, done: b.done })), length: raceLength }; }
+  get debug() { return { pilot: (brave = true) => new RaceBot({ delay: 0, lane: 0, flair: 0, brave }), tracks, place: this.place, bots: this.bots.map(b => ({ slot: b.slot, d: RACE.z0 - b.s.z, done: b.done })), length: raceLength }; }
 }
