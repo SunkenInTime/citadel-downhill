@@ -115,7 +115,7 @@ export class RaceBot {
       const tight = !sky && need > 15 && Math.abs(err) > 0.17 && v > 13;
       if (s.drifting && this.slideT >= 0) {
         this.slideT += dt;
-        if (this.slideT < 0.45 || (Math.abs(err) > 0.1 && this.slideT < 1.3)) { inp.down = 1; inp.up = 0; }
+        if (sky) { inp.down = 0; } else if (this.slideT < 0.45 || (Math.abs(err) > 0.1 && this.slideT < 1.3)) { inp.down = 1; inp.up = 0; }
       } else {
         this.slideT = -1;
         if (tight && !s.drifting && !this.skill.careful) { this.slideT = 0; inp.down = 1; inp.up = 0; inp.steer = Math.sign(err); }
