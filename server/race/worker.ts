@@ -2,17 +2,20 @@
 // finishing order. Every bike is simulated on its rider's own machine and relayed from here.
 import { DurableObject } from 'cloudflare:workers';
 import {
-  CLOSE_MS, COUNTDOWN_MS, MAX_RIDERS, MIN_FIELD, POSE_BYTES, PROTOCOL, cleanName, isCode, newCode,
+  CLOSE_MS, COUNTDOWN_MS, MAX_RIDERS, MIN_FIELD, POSE_BYTES, PROTOCOL, READY_MS, cleanName, isCode, newCode,
   type Racer, type Result, type ToClient, type ToServer,
 } from '../../src/net/protocol';
 
 interface Env {
   ROOMS: DurableObjectNamespace<RaceRoom>;
   ORIGINS: string;
+  /** New connections and lookups per address. */
+  LIMIT: RateLimit;
   /** Tests shorten this so they need not sit through a race. */
   FASTEST?: string;
+  READY_MS?: string;
 }
-interface Seat { slot: number; name: string; ready: boolean; racing: boolean; ran: boolean }
+interface Seat { slot: number; name: string; ready: boolean; racing: boolean; ran: boolean; joined: number }
 /** Saved so a room that sleeps between messages wakes up knowing whether a race is on. */
 interface Race { startAt: number; closeAt: number; bots: { slot: number; name: string }[]; falls: Record<number, number>; results: Result[] }
 
@@ -27,12 +30,13 @@ export default {
     const url = new URL(req.url), origin = req.headers.get('Origin');
     if (origin && !env.ORIGINS.split(',').some(o => o === '*' || o === origin)) return new Response('Origin not allowed', { status: 403 });
     const path = url.pathname.replace(/^\/api\/race/, '');
-    if (path === '/quick') {
-      const code = await env.ROOMS.get(env.ROOMS.idFromName('matchmaker')).findSeat();
-      return Response.json({ code }, { headers: { 'Cache-Control': 'no-store' } });
+    const code = path.slice(1).toUpperCase(), quick = path === '/quick';
+    if (!quick && !isCode(code)) return new Response('No such room', { status: 404 });
+    if (!(await env.LIMIT.limit({ key: req.headers.get('CF-Connecting-IP') ?? 'local' })).success) return new Response('Too many tries. Wait a minute.', { status: 429 });
+    if (quick) {
+      const open = await env.ROOMS.get(env.ROOMS.idFromName('matchmaker')).findSeat();
+      return Response.json({ code: open }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    const code = path.slice(1).toUpperCase();
-    if (!isCode(code)) return new Response('No such room', { status: 404 });
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(req);
   },
@@ -42,6 +46,8 @@ export class RaceRoom extends DurableObject<Env> {
   private race: Race | null = null;
   private last: Result[] | null = null;
   private code = '';
+  /** When the lobby stops waiting for riders who are not ready. */
+  private goAt: number | null = null;
   /** Matchmaker only: when it last sent somebody to the open room. */
   private sent: number[] = [];
 
@@ -51,18 +57,21 @@ export class RaceRoom extends DurableObject<Env> {
       this.race = await ctx.storage.get<Race>('race') ?? null;
       this.last = await ctx.storage.get<Result[]>('last') ?? null;
       this.code = await ctx.storage.get<string>('code') ?? '';
+      this.goAt = await ctx.storage.get<number>('goAt') ?? null;
     });
   }
 
   /** Fill one public room at a time, and move on once it is full or its riders have set off. */
-  async findSeat() {
-    const now = Date.now();
+  findSeat() { return this.ctx.blockConcurrencyWhile(() => this.pickSeat()); }
+  private async pickSeat() {
+    const now = Date.now(), since = now - 5000;
     let code = await this.ctx.storage.get<string>('open');
-    this.sent = this.sent.filter(at => now - at < 5000);
+    this.sent = this.sent.filter(at => at > since);
     if (code) {
-      const { riders, racing } = await this.env.ROOMS.get(this.env.ROOMS.idFromName(code)).status();
+      const { riders, recent, racing } = await this.env.ROOMS.get(this.env.ROOMS.idFromName(code)).status(since);
+      const coming = Math.max(0, this.sent.length - recent);
       // Somebody sent a moment ago may still be connecting, so an empty room is not yet an abandoned one.
-      if (racing || riders + this.sent.length >= MAX_RIDERS || (!riders && !this.sent.length)) code = undefined;
+      if (racing || riders + coming >= MAX_RIDERS || (!riders && !coming)) code = undefined;
     }
     if (!code) {
       code = newCode();
@@ -72,7 +81,11 @@ export class RaceRoom extends DurableObject<Env> {
     this.sent.push(now);
     return code;
   }
-  status() { return { riders: this.seated().length, racing: !!this.race }; }
+  /** `recent` is how many arrived after `since`: seats the matchmaker need no longer hold. */
+  status(since: number) {
+    const all = this.seated();
+    return { riders: all.length, recent: all.filter(p => p.seat.joined > since).length, racing: !!this.race };
+  }
 
   async fetch(req: Request) {
     const code = new URL(req.url).pathname.split('/').pop()!.toUpperCase();
@@ -97,7 +110,7 @@ export class RaceRoom extends DurableObject<Env> {
     for (const b of this.race?.bots ?? []) racers.push({ ...b, bot: true, ready: true, racing: true, ran: false });
     const host = this.host(all);
     for (const { ws, seat } of all) {
-      this.send(ws, { t: 'room', code: this.code, you: seat.slot, host, racers, startAt: this.race?.startAt ?? null, results: this.last });
+      this.send(ws, { t: 'room', code: this.code, you: seat.slot, host, racers, startAt: this.race?.startAt ?? null, goAt: this.goAt, results: this.last });
     }
   }
   /** The first seated rider in the race also rides the bots. */
@@ -123,7 +136,7 @@ export class RaceRoom extends DurableObject<Env> {
       const taken = new Set([...this.seated().map(p => p.seat.slot), ...(this.race?.bots ?? []).map(b => b.slot)]);
       const slot = Array.from({ length: MAX_RIDERS }, (_, i) => i).find(i => !taken.has(i));
       if (slot === undefined) { this.send(ws, { t: 'full' }); ws.close(4001, 'Full'); return; }
-      ws.serializeAttachment({ slot, name: cleanName(m.name), ready: false, racing: false, ran: false } satisfies Seat);
+      ws.serializeAttachment({ slot, name: cleanName(m.name), ready: false, racing: false, ran: false, joined: Date.now() } satisfies Seat);
       for (const [i, at] of Object.entries(this.race?.falls ?? {})) this.send(ws, { t: 'fall', i: Number(i), at });
       this.announce();
       return;
@@ -136,6 +149,7 @@ export class RaceRoom extends DurableObject<Env> {
       ws.serializeAttachment({ ...seat, ready: m.on === true });
       const all = this.seated();
       if (all.every(p => p.seat.ready)) await this.go();
+      else await this.hold(all.some(p => p.seat.ready));
       this.announce();
     } else if (m.t === 'fall' && this.race && seat.racing) {
       const t = (Date.now() - this.race.startAt) / 1000, i = m.i;
@@ -163,14 +177,25 @@ export class RaceRoom extends DurableObject<Env> {
     return seat.racing && (slot === seat.slot || (this.host() === seat.slot && !!this.race?.bots.some(b => b.slot === slot)));
   }
 
+  /** Start or stop the clock on riders who are not ready. */
+  private async hold(on: boolean) {
+    if (on === (this.goAt !== null)) return;
+    this.goAt = on ? Date.now() + Number(this.env.READY_MS ?? READY_MS) : null;
+    if (this.goAt) { await this.ctx.storage.put('goAt', this.goAt); await this.ctx.storage.setAlarm(this.goAt); }
+    else { await this.ctx.storage.delete('goAt'); await this.ctx.storage.deleteAlarm(); }
+  }
+
+  /** Leave with everyone who is ready. The rest keep their seats for the next race. */
   private async go() {
-    const all = this.seated();
+    await this.hold(false);
+    const all = this.seated(), riders = all.filter(p => p.seat.ready).length;
+    if (!riders) return;
     const free = Array.from({ length: MAX_RIDERS }, (_, i) => i).filter(i => !all.some(p => p.seat.slot === i));
-    const bots = free.slice(0, Math.max(0, MIN_FIELD - all.length)).map((slot, k) => ({ slot, name: BOTS[k] }));
+    const bots = free.slice(0, Math.max(0, MIN_FIELD - riders)).map((slot, k) => ({ slot, name: BOTS[k] }));
     const startAt = Date.now() + COUNTDOWN_MS;
     this.race = { startAt, closeAt: startAt + LONGEST_MS, bots, falls: {}, results: [] };
     this.last = null;
-    for (const { ws, seat } of all) ws.serializeAttachment({ ...seat, ready: false, racing: true, ran: false });
+    for (const { ws, seat } of all) ws.serializeAttachment({ ...seat, ready: false, racing: seat.ready, ran: false });
     await this.ctx.storage.put('race', this.race);
     await this.ctx.storage.delete('last');
     await this.ctx.storage.setAlarm(this.race.closeAt);
@@ -199,14 +224,17 @@ export class RaceRoom extends DurableObject<Env> {
     this.announce(except);
   }
 
-  async alarm() { await this.finish(); }
+  async alarm() {
+    if (this.race) await this.finish();
+    else if (this.goAt !== null) { await this.go(); this.announce(); }
+  }
 
   private async leave(ws: WebSocket) {
     if (!this.seat(ws)) return;
     ws.serializeAttachment(null);
     const all = this.seated(ws);
     if (!all.length) {
-      this.race = this.last = null;
+      this.race = this.last = this.goAt = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       this.code = '';
@@ -215,6 +243,7 @@ export class RaceRoom extends DurableObject<Env> {
     if (this.race) await this.closeIfDone(ws);
     // The one rider everybody was waiting for has gone.
     else if (all.every(p => p.seat.ready)) await this.go();
+    else await this.hold(all.some(p => p.seat.ready));
     this.announce(ws);
   }
   async webSocketClose(ws: WebSocket) { await this.leave(ws); }

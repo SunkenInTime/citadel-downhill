@@ -114,6 +114,8 @@ export class RaceClient {
   get isHost() { return !!this.room && this.room.host === this.room.you; }
   /** Seconds since the start, negative during the countdown. Null with no race on. */
   raceTime() { return this.startAt === null ? null : (performance.now() + this.offset - this.startAt) / 1000; }
+  /** Whole seconds until the lobby leaves without the riders who are not ready. */
+  get leavesIn() { const at = this.room?.goAt; return at ? Math.max(0, Math.ceil((at - performance.now() - this.offset) / 1000)) : null; }
   sendPose(slot: number, time: number, s: RiderSnapshot) { if (this.ws.readyState === 1) this.ws.send(packPose(slot, time, s)); }
   pose(slot: number, time: number, out: RiderSnapshot) { return this.tracks.get(slot)?.at(time - BEHIND, out) ?? false; }
   close() { this.state = 'closed'; clearInterval(this.timer); this.ws.close(); }

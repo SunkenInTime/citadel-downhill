@@ -8,6 +8,8 @@ export const MAX_RIDERS = 8;
 /** A race always starts with at least this many riders. Bots fill the gaps. */
 export const MIN_FIELD = 5;
 export const COUNTDOWN_MS = 4500;
+/** Once somebody is ready, the race leaves after this long with whoever else is. */
+export const READY_MS = 20000;
 /** How long the rest of the field has once the first rider is home. */
 export const CLOSE_MS = 30000;
 export const POSE_HZ = 20;
@@ -53,7 +55,7 @@ export type ToServer =
   | { t: 'finish'; slot: number; time: number };
 
 export type ToClient =
-  | { t: 'room'; code: string; you: number; host: number; racers: Racer[]; startAt: number | null; results: Result[] | null }
+  | { t: 'room'; code: string; you: number; host: number; racers: Racer[]; startAt: number | null; goAt: number | null; results: Result[] | null }
   | { t: 'pong'; c: number; s: number }
   | { t: 'fall'; i: number; at: number }
   /** `slot` just finished. `order` is everyone home so far, since a close finish can arrive out of order. */

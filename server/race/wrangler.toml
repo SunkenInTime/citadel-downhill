@@ -15,3 +15,9 @@ class_name = "RaceRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RaceRoom"]
+
+# Joining takes one lookup and one connection, so this only stops a script.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "4101"
+simple = { limit = 60, period = 60 }

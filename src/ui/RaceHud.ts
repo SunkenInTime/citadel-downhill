@@ -85,7 +85,7 @@ export class RaceHud {
     this.root.classList.toggle('rc-open', open);
     if (!open) { this.shown = ''; return; }
     const room = c?.room, late = !!room && room.startAt !== null && !c.me?.racing;
-    const key = JSON.stringify([room, c?.state, c?.reason, this.menu, riding]);
+    const key = JSON.stringify([room, c?.state, c?.reason, c?.leavesIn, this.menu, riding]);
     if (key === this.shown) return;
     this.shown = key;
     const title = this.q('h2'), sub = this.q('header p'), list = this.q('ol'), go = this.q<HTMLButtonElement>('[data-do=ready]');
@@ -123,6 +123,7 @@ export class RaceHud {
     const ready = c.me?.ready;
     if (ready) go.textContent = 'Not ready';
     sub.textContent = late ? 'You are in the next one.'
+      : c.leavesIn !== null ? (ready ? `Starting in ${c.leavesIn} s, or as soon as everyone is ready.` : `Starting in ${c.leavesIn} s. Press Ready to be in it.`)
       : ready ? `Waiting for ${waiting} ${waiting === 1 ? 'rider' : 'riders'}.`
         : people.length === 1 ? 'Ride the bots now, or send the invite link first.'
           : room.results ? 'The next race starts when everyone is ready.' : `Room ${room.code}. It starts when everyone is ready.`;

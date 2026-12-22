@@ -11,7 +11,7 @@ const port = Number(process.env.RACE_PORT ?? 8799), base = `http://127.0.0.1:${p
 const began = performance.now();
 const { net, wire, state } = await loadSim({ net: 'net/RaceClient', wire: 'net/protocol', state: 'sim/RiderState' });
 const server = spawn(process.execPath, [resolve(root, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '-c', 'server/race/wrangler.toml',
-  '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--var', 'FASTEST:0.2', '--var', 'ORIGINS:*', '--persist-to', `artifacts/race-server-${process.pid}`],
+  '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--var', 'FASTEST:0.2', '--var', 'READY_MS:2500', '--var', 'ORIGINS:*', '--persist-to', `artifacts/race-server-${process.pid}`],
   { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } });
 let output = '';
 server.stdout.on('data', d => output += d);
@@ -116,6 +116,19 @@ const scenarios = {
     b.close();
     await until(() => a.raceTime() !== null, 'start');
   },
+  async 'a rider who never gets ready'() {
+    const code = wire.newCode(), a = await join(code, 'Set'), b = await join(code, 'Away');
+    ready(a); await until(() => b.leavesIn !== null, 'the clock starts');
+    a.send({ t: 'ready', on: false }); await until(() => b.room.goAt === null, 'nobody is ready, so it stops');
+    ready(a); await until(() => a.raceTime() !== null, 'the race leaves without them', 4500);
+    await until(() => b.room.startAt !== null, 'they hear about it');
+    assert.ok(a.me.racing && !b.me.racing && a.isHost);
+    assert.equal(a.room.racers.filter(r => r.racing).length, wire.MIN_FIELD);
+    await racing(a);
+    a.send({ t: 'finish', slot: a.room.you, time: a.raceTime() });
+    await until(() => b.room.results, 'the race ends without waiting for them');
+    assert.ok(b.room.results.every(r => r.name !== 'Away'));
+  },
   async 'a ninth rider'() {
     const code = wire.newCode();
     const all = await Promise.all(Array.from({ length: 8 }, (_, i) => join(code, 'R' + i)));
@@ -127,13 +140,18 @@ const scenarios = {
   },
   async 'quick race and bad requests'() {
     const quick = async () => (await (await fetch(base + '/api/race/quick')).json()).code;
-    const [x, y] = [await quick(), await quick()];
+    const [x, y] = await Promise.all([quick(), quick()]);
     assert.ok(wire.isCode(x) && x === y, 'Two riders looking for a race meet');
     const p = await join(x, 'Early');
     assert.equal(await quick(), x, 'A waiting rider is still findable');
     ready(p);
     await until(() => p.raceTime() !== null, 'the public race starts');
-    assert.notEqual(await quick(), x, 'Nobody is sent into a race that has started');
+    const next = await Promise.all(Array.from({ length: 2 }, quick));
+    assert.ok(next[0] !== x && next[0] === next[1], 'Nobody is sent into a started race, and two riders asking at once still meet');
+    // Six more, each connecting before the next asks, fill that same room to eight.
+    await join(next[0], 'Q0'); await join(next[1], 'Q1');
+    for (let i = 2; i < 8; i++) { const c = await quick(); assert.equal(c, next[0], 'Rider ' + (i + 1) + ' was split off'); await join(c, 'Q' + i); }
+    assert.notEqual(await quick(), next[0], 'A full room is passed over');
     assert.equal((await fetch(base + '/api/race/nope1')).status, 404);
     assert.equal((await fetch(base + '/api/race/' + x)).status, 426);
   },

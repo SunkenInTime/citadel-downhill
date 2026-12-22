@@ -18,7 +18,7 @@ The [Roblox Studio port](roblox/README.md) builds a local place from the same do
 
 ## Race
 
-Choose **Race** to join the next public race, or send friends the invite link from the lobby (`?race=CODE`). Races start when everyone in the room is ready. Bots fill the field to five, so you can also ride alone. The Gauntlet is 1.6 km and takes about a minute.
+Choose **Race** to join the next public race, or send friends the invite link from the lobby (`?race=CODE`). A race starts when everyone in the room is ready, or 20 seconds after the first rider is. Anyone not ready by then waits for the next one. Bots fill the field to five, so you can also ride alone. The Gauntlet is 1.6 km and takes about a minute.
 
 - **Red bars** you hop. **Blue bars** you duck. The moving ones pick a side about a second before you arrive.
 - **Tricks** pay more than twice the speed they do in the sandbox when you land them clean.
