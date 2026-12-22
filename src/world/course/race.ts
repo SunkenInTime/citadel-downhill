@@ -26,7 +26,7 @@ export { gridSlot, RACE, raceLength, raceSections } from './raceTrack';
 export const raceGaps = [{ d: 452, len: 11 }, { d: 540, len: 14 }, { d: 628, len: 12 }] as const;
 /** Straight on from the needle: a ramp, then a line of balloons that ends beside the rail. */
 export const balloonRamp = { x: -34, d: 1258 };
-export const balloons = [{ x: -36, d: 1322 }, { x: -40, d: 1385 }, { x: -43, d: 1444 }, { x: -44, d: 1514 }] as const;
+export const balloons = [{ x: -36, d: 1322 }, { x: -40, d: 1378 }, { x: -43, d: 1439 }, { x: -44, d: 1508 }] as const;
 
 export function buildRace(): Course {
   const hf = new Heightfield(641, 3801, 1, -420, 200);
@@ -152,7 +152,7 @@ export function buildRace(): Course {
     canvas(x, d + 25, 3, 3.6, 0.5);
   }
   // Festival balloons over the falling road. Miss one and you are back on the ground with everybody else.
-  for (const b of balloons) canvas(b.x, b.d, 9, 8, 2.4);
+  for (const b of balloons) canvas(b.x, b.d, 9, 9.5, 2.6);
   for (const n of needles) Object.assign(placeItem(c, 'needle', n.x, Z(n.d), index++), { r: 1.4 });
   preparePracticeRails(c);
   c.reindex();
