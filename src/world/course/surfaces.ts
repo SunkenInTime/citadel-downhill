@@ -14,6 +14,8 @@ export interface Surface {
   setting: number;
   crossSlope: number;
   approach?: boolean;
+  /** Every rider in a race shares this one. Once it falls it stays down until the next race. */
+  shared?: boolean;
   base: number;
   grade: number;
   boards: { deck: Deck; y: number }[];

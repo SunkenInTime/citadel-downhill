@@ -106,7 +106,7 @@ export const WALL_SPANS = DESCENT_RECIPE.wall.spans;
  * pier, so from anywhere on the meadow the rock closes the right of the frame and recedes toward
  * the Citadel without ever standing in front of the arch (reference frame 01's rising lines).
  */
-function cliffSweep(): [number, number][] {
+export function cliffSweep(): [number, number][] {
   const ray = revealRay();
   const out: [number, number][] = [];
   for (let z = 200; z >= -3900; z -= 100) {

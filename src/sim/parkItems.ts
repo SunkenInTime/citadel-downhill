@@ -3,6 +3,7 @@ import type { RiderState } from './RiderState';
 import type { EventBus } from '../core/events';
 import { barThickness, lift, offset, parkItems, type ParkItem } from '../world/course/parkItems';
 import { resetSurfaces, stepSurfaces } from './surfaces';
+import { surfaces } from '../world/course/surfaces';
 
 function reset(i: ParkItem) {
   i.hit = -1;
@@ -107,5 +108,35 @@ export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text:
     i.success = !clipped;
     if (clipped) impact(s, i.kind === 'manual' ? 0.68 : 0.54);
     feedback(label, clipped);
+  }
+}
+
+/**
+ * What one rider has hit so far. Obstacles keep that on the course itself, so a race with several
+ * simulated riders swaps each one's memory in for its own step. Falling bridges stay shared.
+ */
+export class ItemMemory {
+  private items: { hit: number; success: boolean; bar: ParkItem['bar'] }[];
+  private floors: { touching: boolean; fell: boolean; exited: boolean }[];
+
+  constructor(private c: Course) {
+    this.items = parkItems(c).map(() => ({ hit: -1, success: false, bar: undefined }));
+    this.floors = surfaces(c).map(() => ({ touching: false, fell: false, exited: false }));
+  }
+
+  /** Exchange this memory with the one on the course. Call again to put things back. */
+  swap() {
+    parkItems(this.c).forEach((i, k) => {
+      const m = this.items[k];
+      [i.hit, m.hit] = [m.hit, i.hit];
+      [i.success, m.success] = [m.success, i.success];
+      [i.bar, m.bar] = [m.bar, i.bar];
+    });
+    surfaces(this.c).forEach((f, k) => {
+      const m = this.floors[k];
+      [f.touching, m.touching] = [m.touching, f.touching];
+      [f.fell, m.fell] = [m.fell, f.fell];
+      [f.exited, m.exited] = [m.exited, f.exited];
+    });
   }
 }

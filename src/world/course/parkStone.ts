@@ -7,7 +7,7 @@ import { buildAqueduct, buildParapet, buildRamp, collider, cylCaster, place, TUR
 import { L } from '../stamps';
 
 // A detached watchtower has the same plinth, overhang and recessed roof as a wall turret.
-function watch(ctx: LevelCtx, x: number, z: number) {
+export function watch(ctx: LevelCtx, x: number, z: number) {
   const { c, ground } = ctx;
   const foot = ground.height(x, z) - 0.45;
   place(c, 'turretS', x, foot, z);
