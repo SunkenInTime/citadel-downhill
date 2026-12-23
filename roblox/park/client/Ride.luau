@@ -78,6 +78,8 @@ function Ride:recover()
 	s.x, s.z, s.heading, s.speed = at.x, at.z, at.heading, 4
 	s.y = c:heightAt(at.x, at.z, at.y + 0.5)
 	s.vx, s.vy, s.vz = 0, 0, 0
+	-- Off any rail, or the next tick puts the bike back on it.
+	s.mode, s.rail = "ground", nil
 	-- Half a flip left over would be the next crash.
 	tricks:resetTricks(s.trick)
 	s.immune = math.max(s.immune, 1)

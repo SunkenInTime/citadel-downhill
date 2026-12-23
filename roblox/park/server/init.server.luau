@@ -101,8 +101,11 @@ chain.OnServerEvent:Connect(function(player, action, value)
 	if not r then return end
 	local now = os.clock()
 	if action == "link" then
-		if now - r.sent < 0.12 then return end
+		-- A trick and the bounce it lands on come in the same instant. A few at once are fine, a stream is not.
+		r.links = math.min(4, (r.links or 4) + (now - r.sent) * 8)
 		r.sent = now
+		if r.links < 1 then return end
+		r.links -= 1
 		r.chain += 1
 		show(player, r)
 	elseif action == "end" then

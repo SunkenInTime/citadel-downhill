@@ -87,18 +87,21 @@ function Rig:attach(character)
 	self:dress()
 	character:GetAttributeChangedSignal("Chain"):Connect(self.name)
 	self.name()
-	self.root = character:WaitForChild("HumanoidRootPart", 10)
-	local humanoid = character:WaitForChild("Humanoid", 10)
-	if not self.root or not humanoid then return end
+	-- Any of these waits can outlast the avatar it is for. What arrives late for an old one is not wanted.
+	local root, humanoid = character:WaitForChild("HumanoidRootPart", 10), character:WaitForChild("Humanoid", 10)
+	if self.character ~= character or not root or not humanoid then return end
+	self.root = root
 	humanoid.PlatformStand = true
 	for _, p in character:GetDescendants() do if p:IsA("BasePart") then p.CanCollide, p.CanQuery, p.CanTouch = false, false, false end end
 	for _, name in { "LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head" } do character:WaitForChild(name, 5) end
+	if self.character ~= character then return end
 	-- Joints arrive in no particular order. Until all of them are here there is nothing to pose.
-	self.body = Body.new(character)
-	while not self.body and self.character == character and character.Parent do
+	local body = Body.new(character)
+	while not body and self.character == character and character.Parent do
 		task.wait(0.1)
-		self.body = Body.new(character)
+		body = Body.new(character)
 	end
+	if self.character == character then self.body = body end
 end
 
 local function lift(f, k) return CFrame.new(f * S) * k * CFrame.new(-f * S) end
