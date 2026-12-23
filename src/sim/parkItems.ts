@@ -55,6 +55,13 @@ function bounce(i: ParkItem, s: RiderState, dt: number, feedback: (text: string)
   s.vy = Math.min(24, 11 + 1.4 * Math.min(5, s.bounces - 1) + fall * (dive ? 0.32 : 0.06));
   const hs = Math.hypot(s.vx, s.vz) || 1, k = (hs + gain) / hs;
   s.vx *= k; s.vz *= k; s.speed = hs + gain;
+  if (i.kick && hs > 4) {
+    const v = Math.max(s.speed, i.kick), h = Math.atan2(-s.vx, -s.vz), off = Math.atan2(-(i.toX! - s.x), -(i.toZ! - s.z)) - h;
+    // Only for a rider already going that way. Anybody crossing the pad keeps their own line.
+    const turn = Math.atan2(Math.sin(off), Math.cos(off)), lean = Math.abs(turn) < 0.9 ? Math.max(-0.3, Math.min(0.3, turn)) : 0;
+    s.vx = -Math.sin(h + lean) * v; s.vz = -Math.cos(h + lean) * v; s.speed = v;
+    s.heading += lean;
+  }
   s.airT = 0; s.coyote = 0; s.lightBuffer = 0;
   s.popped = true; s.preloadArmed = false;
   s.takeoffX = s.x; s.takeoffZ = s.z; s.takeoffMode = 'loadedSpring';
@@ -80,15 +87,17 @@ function impact(s: RiderState, keep: number) {
 export function stepItems(c: Course, s: RiderState, dt: number, feedback: (text: string, miss?: boolean) => void, ev?: EventBus) {
   stepSurfaces(c, s, dt, feedback);
   if (s.mode === 'bail') return;
+  // Canvas works whichever way the bike is going.
+  if (s.mode !== 'air') s.bounces = 0;
+  else for (const i of parkItems(c)) if (i.kind === 'canvas') bounce(i, s, dt, feedback, ev);
   // Turn around and ride back to the approach to try a piece again without a full reset.
   if (s.vz >= 0 || s.reversing) {
-    for (const i of parkItems(c)) if ((i.hit >= 0 || i.bar) && s.z > i.z + 8) reset(i);
+    for (const i of parkItems(c)) if (i.kind !== 'canvas' && (i.hit >= 0 || i.bar) && s.z > i.z + 8) reset(i);
     return;
   }
   const t = s.runTime;
-  if (s.mode !== 'air') s.bounces = 0;
   for (const i of parkItems(c)) {
-    if (i.kind === 'canvas') { bounce(i, s, dt, feedback, ev); continue; }
+    if (i.kind === 'canvas') continue;
     if (i.kind === 'shutter' && !i.bar && i.hit < 0 && Math.abs(s.x - i.x) < 10 &&
         s.z >= i.z && s.z - i.z <= Math.max(7, -s.vz)) {
       const from = lift(i, t);

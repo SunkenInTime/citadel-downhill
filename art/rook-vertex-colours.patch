@@ -1,0 +1,55 @@
+diff --git a/crates/rook-content/src/decode/mesh/file.rs b/crates/rook-content/src/decode/mesh/file.rs
+index 7301ea1..66f32f9 100644
+--- a/crates/rook-content/src/decode/mesh/file.rs
++++ b/crates/rook-content/src/decode/mesh/file.rs
+@@ -109,6 +109,9 @@ pub(super) fn read_vertices(
+         out.positions.push([px, py, pz]);
+         out.normals.push([nx, ny, nz]);
+         out.uvs.push([u, w]);
++        if stride >= 40 {
++            out.colors.push([v[36], v[37], v[38], v[39]]);
++        }
+     }
+     Ok(())
+ }
+diff --git a/crates/rook-render/src/mesh/files.rs b/crates/rook-render/src/mesh/files.rs
+index 226ebb6..3c3e9b8 100644
+--- a/crates/rook-render/src/mesh/files.rs
++++ b/crates/rook-render/src/mesh/files.rs
+@@ -16,6 +16,12 @@ pub(crate) fn from_file(m: &rook_content::decode::mesh::Mesh) -> MeshData {
+     for ((v, face), [r, g, b, _]) in vertices.iter_mut().zip(&m.faces).zip(&m.colors) {
+         v.face = face.index() as u32 | UNION_FACE | u32::from_le_bytes([0, *r, *g, *b]);
+     }
++    if m.faces.is_empty() {
++        for (i, v) in vertices.iter_mut().enumerate() {
++            let [r, g, b, _] = m.colors.get(i).copied().unwrap_or([255; 4]);
++            v.face = NO_FACE | u32::from_le_bytes([0, r, g, b]);
++        }
++    }
+     if let Some(mapping) = m.terrain {
+         let face = TERRAIN_FACE
+             + match mapping {
+diff --git a/crates/rook-render/src/shaders/parts.wgsl b/crates/rook-render/src/shaders/parts.wgsl
+index b0e982c..e209159 100644
+--- a/crates/rook-render/src/shaders/parts.wgsl
++++ b/crates/rook-render/src/shaders/parts.wgsl
+@@ -60,6 +60,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
+     if (v.i_flags.x & VERTEX_COLORS) != 0u {
+         let c = vec3((v.face >> 8u) & 255u, (v.face >> 16u) & 255u, v.face >> 24u);
+         out.color = vec4(srgb_to_linear(vec3<f32>(c) / 255.0), v.i_color.a);
++        if packed == 255u { out.color = vec4(out.color.rgb * srgb_to_linear(v.i_color.rgb), v.i_color.a); }
+     }
+     out.uv = v.uv;
+     if is_terrain && (packed & TERRAIN_BLADES) != 0u {
+diff --git a/crates/rook-scene/src/look/meshes.rs b/crates/rook-scene/src/look/meshes.rs
+index 1ab614a..46f4085 100644
+--- a/crates/rook-scene/src/look/meshes.rs
++++ b/crates/rook-scene/src/look/meshes.rs
+@@ -23,6 +23,7 @@ impl SceneCache {
+             FileDraw::Mesh(hash) => {
+                 out.shape = DrawShape::File(hash);
+                 out.size = scale;
++                out.vertex_colors = true;
+                 out.double_sided = dom.bool_property(id, "DoubleSided").unwrap_or(false);
+                 out.fidelity = match dom.enum_property(id, "RenderFidelity") {
+                     Some(1) => Fidelity::Precise,

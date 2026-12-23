@@ -12,7 +12,7 @@ export const output = path.join(root, 'artifacts/roblox');
 const src = path.join(root, 'src');
 const inputs = [
   'app/save', 'audio/AudioEngine', 'core/events', 'sim/step', 'sim/RiderState', 'sim/parkItems', 'sim/cape/ClothSim', 'sim/testRide',
-  'world/course/descent', 'world/course/yard', 'world/course/park', 'world/course/endless',
+  'world/course/island', 'world/course/raceTrack', 'world/course/descent', 'world/course/yard', 'world/course/park', 'world/course/endless',
   'ui/PracticeCoach', 'ui/Hud', 'render/camera/CameraDirector', 'render/Whitebox', 'render/objects/Birds', 'render/objects/Particles',
   'config/controls', 'config/giLook', 'world/geology',
 ].map(name => path.join(src, name + '.ts'));

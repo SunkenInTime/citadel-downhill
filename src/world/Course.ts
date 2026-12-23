@@ -161,6 +161,8 @@ export class Course {
   private railB = new Map<number, Rail[]>();
   private deckB = new Map<number, Deck[]>();
   private colB = new Map<number, Collider[]>();
+  /** The turrets among them: the only colliders a tyre can stand on, asked for on every ground lookup. */
+  private drumB = new Map<number, Collider[]>();
   private bayB = new Map<number, WallBay[]>();
   private tmp: SurfaceSample = { h: 0, nx: 0, ny: 1, nz: 0 };
   private bhs: BayHit[] = [0, 1, 2, 3].map(() => ({ bay: null, lx: 0, f: 0, foot: 0 }));
@@ -188,6 +190,7 @@ export class Course {
     this.railB.clear();
     this.deckB.clear();
     this.colB.clear();
+    this.drumB.clear();
     for (const r of this.rails) Course.add(this.railB, r.minZ, r.maxZ, r);
     for (const d of this.decks) {
       const ext = d.kind === 'ramp' ? d.len + d.halfW : d.len + d.halfW;
@@ -196,6 +199,7 @@ export class Course {
     for (const c of this.colliders) {
       const ext = c.kind === 'cyl' ? Math.max(c.r, c.prof ? tableMax(c.prof, -1e9, 1e9) : 0) : Math.max(c.halfX, c.halfZ) * 1.5;
       Course.add(this.colB, c.z - ext, c.z + ext, c);
+      if (c.prof) Course.add(this.drumB, c.z - ext, c.z + ext, c);
     }
     // the wall-walk reads the bays as they were placed, so it stays in step with endless pruning
     this.bayB.clear();
@@ -363,7 +367,7 @@ export class Course {
     out.walkway = walkway;
     // A turret's roof carries whoever comes down onto it (the drum is never hollow): the deck
     // recessed inside its crenellated ring, and the ring's own top for whoever is up on it.
-    const cs = Course.get(this.colB, z);
+    const cs = Course.get(this.drumB, z);
     if (cs) {
       for (let i = 0; i < cs.length; i++) {
         const c = cs[i];

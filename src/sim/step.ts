@@ -2274,6 +2274,19 @@ function collisions(s: RiderState, ctx: SimContext) {
     // (out of the stone either way: a bail tumbles on from its face, not from inside it)
     s.x += ch.nx * ch.depth;
     s.z += ch.nz * ch.depth;
+    // A guard rail keeps a rider on the road: it turns the bike along itself and keeps most of the speed.
+    if (ch.collider?.name === 'guard' && vn > 0) {
+      let tx = -ch.nz, tz = ch.nx;
+      const along = s.vx * tx + s.vz * tz, was = Math.hypot(s.vx, s.vz);
+      if (along < 0 || (Math.abs(along) < 0.3 * was && s.steerCmd * (tx * Math.cos(s.heading) - tz * Math.sin(s.heading)) < 0)) { tx = -tx; tz = -tz; }
+      let keep = Math.max(Math.abs(along), 0.65 * was);
+      // Stalled where two rails meet: off the rail, back toward the road.
+      if (was < 3.5) { tx = ch.nx; tz = ch.nz; keep = 5; }
+      s.vx = tx * keep; s.vz = tz * keep; s.speed = keep; s.skidX = 0;
+      if (s.mode === 'ground') s.heading = Math.atan2(-tx, -tz);
+      s.shake = Math.max(s.shake, Math.min(0.5, vn / 20));
+      return;
+    }
     if (vn > BAIL.headOnSpeed && s.immune <= 0 && !seeking) {
       // glancing blows at speed along the wall are slides, not bails
       const hs = Math.hypot(s.vx, s.vz) || 1;

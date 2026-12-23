@@ -1,0 +1,95 @@
+{
+  "name": "Crown Island",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$className": "Workspace",
+      "$properties": {
+        "StreamingEnabled": false,
+        "FallenPartsDestroyHeight": -2000
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "ClockTime": 14.9,
+        "GeographicLatitude": 4,
+        "Brightness": 1.38,
+        "GlobalShadows": true,
+        "Ambient": [
+          0.3,
+          0.31,
+          0.43
+        ],
+        "OutdoorAmbient": [
+          0.46,
+          0.47,
+          0.56
+        ],
+        "EnvironmentDiffuseScale": 0.55,
+        "EnvironmentSpecularScale": 0.09,
+        "ShadowSoftness": 0.26,
+        "ExposureCompensation": -0.32,
+        "FogColor": [
+          0.64,
+          0.81,
+          0.93
+        ],
+        "FogStart": 65,
+        "FogEnd": 1420
+      },
+      "Pop": {
+        "$className": "ColorCorrectionEffect",
+        "$properties": {
+          "Saturation": 0.02,
+          "Contrast": 0.02,
+          "TintColor": [
+            1,
+            0.99,
+            0.98
+          ]
+        }
+      },
+      "Glow": {
+        "$className": "BloomEffect",
+        "$properties": {
+          "Intensity": 0.09,
+          "Size": 14,
+          "Threshold": 2
+        }
+      }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Engine": {
+        "$path": "../../artifacts/park/Engine"
+      },
+      "Park": {
+        "$path": "shared"
+      },
+      "Island": {
+        "$path": "../../artifacts/island/Data"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Park": {
+        "$path": "server"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$properties": {
+        "EnableMouseLockOption": false,
+        "CharacterUseJumpPower": false,
+        "DevTouchMovementMode": "Scriptable"
+      },
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Park": {
+          "$path": "client"
+        }
+      }
+    }
+  }
+}

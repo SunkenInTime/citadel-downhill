@@ -6,10 +6,12 @@
     "build": "node build/place.mjs",
     "test": "node tests/run.mjs",
     "bundle": "node build/place.mjs && python build/bundle.py",
-    "place": "node build/place.mjs --place-only"
+    "place": "node build/place.mjs --place-only",
+    "park": "node build/park.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",
+    "delaunator": "^5.0.1",
     "sharp": "0.35.6",
     "typescript": "6.0.2",
     "typescript-to-lua": "1.37.5"
