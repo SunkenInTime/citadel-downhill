@@ -46,7 +46,7 @@ local function trial()
 		local root = me.Character.HumanoidRootPart
 		while root.Position.Z / 3.2 > -60 do task.wait(); assert(os.clock() < limit, "never left") end
 		local peak, t, log, was = 0, os.clock(), {}, nil
-		while os.clock() - t < 11 do
+		while os.clock() - t < 10 do
 			task.wait()
 			local n = (me.Character:GetAttribute("Chain") or 0)
 			peak = math.max(peak, n)
@@ -65,7 +65,7 @@ local function trial()
 	while (hold.Position - first).Magnitude < 1 do task.wait(); assert(os.clock() < limit, "The other rider never moved") end
 	first = hold.Position
 	local t = os.clock()
-	while os.clock() - t < 10 do
+	while os.clock() - t < 13 do
 		task.wait()
 		local p = hold.Position
 		if last and (p - last).Magnitude > 0.05 then
@@ -91,3 +91,4 @@ print("CitadelBench report", report)
 assert(type(report) == "string" and string.sub(report, 1, 1) == "{", tostring(report))
 local seen = game:GetService("HttpService"):JSONDecode(report)
 assert(seen.watcher.chain == seen.rider.peak and seen.rider.peak > 1, "The two players saw different chains")
+print("CitadelBench PASS")

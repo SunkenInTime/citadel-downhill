@@ -7,7 +7,7 @@ const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), C = Object
   high: '#5bbd84', highLight: '#86d38f', mid: '#74c84c', midLight: '#98d052', gold: '#d39a3f', goldLight: '#dcae52', goldGreen: '#a9b04a', coast: '#8fd34f', coastLight: '#b0d65a',
   sand: '#e6c481', sandWet: '#e9bf80', bed: '#4fb9c2', bedDeep: '#2b7fae',
   rockHigh: '#9a93b8', rockHighDark: '#7d76a2', rockWarm: '#d99268', rockWarmDark: '#b9704f', rockWarmLight: '#eeb184', rockSea: '#a99cab', rockSeaDark: '#87799a',
-  dirt: '#e0a869', dirtEdge: '#b97d4b', clay: '#e38a5c', clayEdge: '#bd6040', cobble: '#c9b394', cobbleEdge: '#a8927c', plank: '#cfa873', square: '#d2c9c4', squareB: '#bdb5c2', quay: '#d0b384', quayB: '#bf9d6d', river: '#4a7f97',
+  dirt: '#e0a869', dirtEdge: '#b97d4b', clay: '#e38a5c', clayEdge: '#bd6040', cobble: '#c9b394', cobbleEdge: '#a8927c', plank: '#cfa873', square: '#d2c9c4', squareB: '#bdb5c2', quay: '#d0b384', quayB: '#bf9d6d', river: '#4a7f97', wall: '#d9c6a4', wallB: '#c4ad8c',
 }).map(([k, v]) => [k, hex(v)]));
 const blend = (a, b, k) => a.map((x, i) => x + (b[i] - x) * clamp(k));
 
@@ -44,7 +44,8 @@ export function paint({ T, near, which, at }, { pts, faces }, H) {
       col = blend(road, blend(road, [255, 240, 200], 0.4), (r - 0.4) * 0.5);
     }
     if (Math.hypot(x, d + 4) < 60 && y > TOP - 0.8 && y < TOP + 1.4) col = r > 0.5 ? C.square : C.squareB;
-    if (d > plaza.d0 - 2 && d < plaza.d1 + 1 && x > plaza.x0 && x < plaza.x1 && y > 3.6 && !(off < 0)) col = (Math.floor((x + 200) / 12.2) + Math.floor(d / 12)) % 2 ? C.quay : C.quayB;
+    if (d > plaza.d0 - 2 && d < plaza.d1 + 1 && x > plaza.x0 && x < plaza.x1 && y > 3.6 && !(off < 0)) col = blend((Math.floor((x - plaza.x0) / 7.625) + Math.floor((d - plaza.d0 - 7.5) / 8.23)) % 2 ? C.quay : C.quayB, C.sand, Math.abs(x) > 116 || d < plaza.d0 + 8 ? 0.8 : (r - 0.5) * 0.25);
+    if (d > plaza.d1 - 0.6 && d < plaza.d1 + 9 && x > plaza.x0 && x < plaza.x1 && y > -9 && up < 0.7) col = blend(C.wall, C.wallB, Math.floor((x - plaza.x0) / 7.625) % 2);
     const t = 1 + (r - 0.5) * 0.09;
     for (const [k, p] of [[a, A], [b, B], [c, E]]) {
       const s = 0.42 + 0.58 * clamp(sky[k] * 1.12), depth = [0.1, 0.09, 0.3];

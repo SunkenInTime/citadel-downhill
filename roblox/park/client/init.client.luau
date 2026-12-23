@@ -123,6 +123,7 @@ local function rideLift(dt)
 	local at, along = world:cable(math.min(k, 1))
 	local want = CFrame.lookAlong(at + Vector3.new(0, 9, 0) - Vector3.new(along.X, 0, along.Z) * 14, Vector3.new(along.X, along.Y - 0.12, along.Z))
 	cam.CFrame = cam.CFrame:Lerp(want, 1 - math.exp(-dt * 5))
+	cam.Focus = CFrame.new(at)
 	if lift.t >= 1 or (lift.t > 0.15 and input:take("light")) then
 		lift = nil
 		runs:reset()
@@ -156,7 +157,7 @@ RunService:BindToRenderStep("CrownIsland", Enum.RenderPriority.Camera.Value + 1,
 	audio:update(s, dt)
 	if rigs[me] then rigs[me].rig:pose(pose, dt) end
 	if lift then rideLift(dt) else ride:camera(cam, dt) end
-	if look then cam.CFrame, cam.FieldOfView = look, 60 end
+	if look then cam.CFrame, cam.Focus, cam.FieldOfView = look, look * CFrame.new(0, 0, -20), 60 end
 	debug.profileend()
 	sendT += dt
 	if sendT >= Pose.interval then sendT = 0; stream:FireServer(Pose.pack(pose)) end

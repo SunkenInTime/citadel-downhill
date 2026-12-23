@@ -51,7 +51,7 @@ export function wild(x, d) {
   const cliff = mix(-13, y * mix(0.62, 1, ss(0, 85, e)), ss(-13, 5, e)), sand = Math.min(y, mix(-9, 3.4, ss(-46, 26, e)) + Math.max(0, e - 26) * 0.1);
   y = mix(cliff, sand, beach);
   const flat = ss(plaza.d0 - 26, plaza.d0, d) * ss(plaza.x0 - 24, plaza.x0, x) * ss(plaza.x1 + 24, plaza.x1, x);
-  y = mix(y, d > plaza.d1 ? -9 : plaza.y, flat);
+  y = mix(y, d > plaza.d1 ? -9 : plaza.y, d > plaza.d0 + 4 && x > plaza.x0 + 1 && x < plaza.x1 - 1 ? 1 : flat);
   // The summit square, level enough for a castle.
   y = mix(y, TOP, ss(80, 57, Math.hypot(x, (d + (d > 0 ? 0 : 4)) * (d > 0 ? 1.24 : 1.05))));
   y = mix(y, TOP + 0.5, ss(74, 52, Math.hypot(x * 0.9, d + 62)));
@@ -180,13 +180,16 @@ export function facet({ T, G, near }) {
     const [ax, ay, ah] = line[i - 1], [bx, by, bh] = line[i], l = Math.hypot(bx - ax, by - ay), n = Math.ceil(l / 7);
     for (let k = 0; k < n; k++) { const t = k / n, h = mix(ah, bh, t), x = mix(ax, bx, t), d = mix(ay, by, t), nx = (by - ay) / l, nd = -(bx - ax) / l; for (const w of [0, h - 1, 1 - h, h + 5.5, -h - 5.5]) put(x + nx * w + (R() - 0.5) * 1.6, d + nd * w + (R() - 0.5) * 1.6, 3.2); }
   }
-  // Square corners for the quay.
-  for (let x = plaza.x0; x <= plaza.x1; x += 12.2) for (const d of [plaza.d1 - 0.5, plaza.d1 + 3]) put(x, d, 2.4);
+  // The quay is paved: a square grid, and a clean edge over the water.
+  const paved = (x, d) => x > plaza.x0 - 1 && x < plaza.x1 + 1 && d > plaza.d0 + 6 && d < plaza.d1 + 9;
+  for (let i = pts.length - 1; i >= 0; i--) if (paved(pts[i][0], pts[i][1])) { const p = pts[i], k = key(p[0], p[1]); grid.set(k, grid.get(k).filter(q => q !== p)); pts.splice(i, 1); }
+  for (let i = 0; i <= 32; i++) { const x = plaza.x0 + (i * (plaza.x1 - plaza.x0)) / 32; for (let j = 0; j <= 11; j++) put(x, plaza.d0 + 7.5 + (j * (plaza.d1 - 0.4 - plaza.d0 - 7.5)) / 11, 1); put(x, plaza.d1 + 1.2, 1); put(x, plaza.d1 + 8.5, 1); }
   // Everywhere else: closer together where the ground turns.
   const tries = 150000;
   for (let k = 0; k < tries; k++) {
     const x = X0 + 1 + R() * (NX - 3), d = D0 + 1 + R() * (ND - 3), h = H(x, d); if (h < -8.5 && R() > 0.3) continue;
     const q = 5, turn = Math.abs(H(x + q, d) + H(x - q, d) - 2 * h) + Math.abs(H(x, d + q) + H(x, d - q) - 2 * h);
+    if (paved(x, d)) continue;
     put(x, d, h < -8.5 ? (inland(x, d) > -26 ? 9 : 34) : turn > 2.2 ? 4.6 : turn > 0.9 ? 7 : 11.5);
   }
   for (const x of [X0 + 1, X0 + NX - 2]) for (let d = D0 + 1; d < D0 + ND - 1; d += 60) put(x, d, 1);

@@ -14,6 +14,8 @@ end
 function Runs:update(s)
 	local z, was = s.z, self.last or s.z
 	self.last = z
+	-- Moved back to the start some other way: that run is over.
+	if self.run and s.runTime < self.run.t then self.run = nil end
 	if was > -42 and z <= -42 and z > -60 then
 		for _, g in GATES do
 			if math.abs(s.x - g.x) < 6.5 and s.y > 190 then
