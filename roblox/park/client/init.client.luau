@@ -86,6 +86,7 @@ local function add(player)
 	if player.Character then on(player.Character) end
 end
 Players.PlayerAdded:Connect(add)
+RunService.PreSimulation:Connect(function() for _, r in rigs do r.rig:apply() end end)
 for _, p in Players:GetPlayers() do add(p) end
 Players.PlayerRemoving:Connect(function(p) if rigs[p] then rigs[p].rig:destroy(); rigs[p] = nil end end)
 stream.OnClientEvent:Connect(function(player, at, packet)

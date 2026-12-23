@@ -143,12 +143,13 @@ function bikeFrame() {
 }
 function bikeTrim() {
   const k = new Kit('BikeTrim', 12);
-  k.rod([0, -0.216, 0.75], [0, -0.288, 0.89], 0.0225, 8, 'metalDark');
+  // Dropped as low as it goes, the way downhill bikes ride: an avatar's legs are short, and it needs room to move.
+  const DROP = 0.115; k.rod([0, -0.216, 0.75], [0, -0.24, 0.8], 0.0225, 8, 'metalDark');
   k.at([0, -0.218, 0.754], [23, 0, 0], () => k.lathe([0, 0, 0], [[0.044, 0], [0.047, 0.008], [0.047, 0.03], [0.04, 0.036]], 8, 'gold')); // seat clamp
   // Saddle: a padded top with a painted stripe over a dark shell.
   const s = [[-0.445, 0.035, 0.945, 0.03], [-0.42, 0.082, 0.952, 0.045], [-0.35, 0.088, 0.94, 0.055], [-0.27, 0.05, 0.93, 0.05], [-0.18, 0.026, 0.928, 0.042], [-0.135, 0.016, 0.912, 0.026]];
-  loft(k, s.map(([y, w, z, h]) => [[0, y, z - 0.002], [w * 0.6, y, z], [w, y, z - h * 0.4], [w * 0.7, y, z - h], [-w * 0.7, y, z - h], [-w, y, z - h * 0.4], [-w * 0.6, y, z]]), (i, j) => (j === 0 || j === 6 ? 'ink' : j === 3 ? 'metalDark' : 'orange'), { lift: (i, j) => (j === 0 || j === 6 ? 0.1 : 0) });
-  k.box([0, -0.295, 0.888], [0.05, 0.12, 0.026], 'metal', { bevel: 0.006 });
+  loft(k, s.map(([y, w, z, h]) => [y, w, z - DROP, h]).map(([y, w, z, h]) => [[0, y, z - 0.002], [w * 0.6, y, z], [w, y, z - h * 0.4], [w * 0.7, y, z - h], [-w * 0.7, y, z - h], [-w, y, z - h * 0.4], [-w * 0.6, y, z]]), (i, j) => (j === 0 || j === 6 ? 'ink' : j === 3 ? 'metalDark' : 'orange'), { lift: (i, j) => (j === 0 || j === 6 ? 0.1 : 0) });
+  k.box([0, -0.295, 0.888 - DROP], [0.05, 0.12, 0.026], 'metal', { bevel: 0.006 });
   // Coil shock: rocker plates, a bright spring, a bottle on its back.
   const a = [0, -0.095, 0.655], b = [0, 0.14, 0.715], at = t => mix(a, b, t);
   k.rod(a, b, 0.017, 6, 'metal'); k.rod(at(0.62), at(0.97), 0.03, 8, 'metalDark');
