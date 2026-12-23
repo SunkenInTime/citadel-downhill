@@ -37,30 +37,40 @@ function Hud.new(player)
 	self.play = make("Frame", { Name = "Riding", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, gui)
 	local on = self.play
 	-- the chain
-	self.count = text(on, UDim2.fromOffset(400, 100), UDim2.new(0.5, 0, 0, 118), mid, 92, GOLD)
+	self.count = text(on, UDim2.fromOffset(400, 76), UDim2.new(0.5, 0, 0, 92), mid, 68, GOLD)
 	self.pulse = make("UIScale", {}, self.count)
-	self.what = text(on, UDim2.fromOffset(500, 40), UDim2.new(0.5, 0, 0, 184), mid, 32)
-	self.bar = make("Frame", { AnchorPoint = mid, Position = UDim2.new(0.5, 0, 0, 218), Size = UDim2.fromOffset(230, 14), BackgroundColor3 = INK, BorderSizePixel = 0, Visible = false }, on)
+	self.what = text(on, UDim2.fromOffset(500, 40), UDim2.new(0.5, 0, 0, 140), mid, 25)
+	self.bar = make("Frame", { AnchorPoint = mid, Position = UDim2.new(0.5, 0, 0, 166), Size = UDim2.fromOffset(170, 10), BackgroundColor3 = INK, BorderSizePixel = 0, Visible = false }, on)
 	self.fill = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = GOLD, BorderSizePixel = 0 }, self.bar)
 	for _, f in { self.bar, self.fill } do make("UICorner", { CornerRadius = UDim.new(1, 0) }, f) end
 	make("UIStroke", { Thickness = 3, Color = INK }, self.bar)
 	-- coins and the run
 	self.coins = text(on, UDim2.fromOffset(240, 60), UDim2.new(1, -34, 0, 76), Vector2.new(1, 0.5), 44, GOLD)
 	self.coins.TextXAlignment, self.coins.Text = Enum.TextXAlignment.Right, "0"
+	-- a coin beside the number, so the number means something
+	local coin = make("Frame", { Size = UDim2.fromOffset(34, 34), Position = UDim2.new(1, -50, 0, 77), AnchorPoint = mid, BackgroundColor3 = GOLD, BorderSizePixel = 0 }, on)
+	make("UICorner", { CornerRadius = UDim.new(1, 0) }, coin)
+	make("UIStroke", { Thickness = 3, Color = INK }, coin)
+	local dot = make("Frame", { Size = UDim2.fromScale(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = mid, BackgroundColor3 = Color3.fromRGB(255, 240, 170), BorderSizePixel = 0, Rotation = 45 }, coin)
+	make("UICorner", { CornerRadius = UDim.new(0, 3) }, dot)
+	self.coins.Position = UDim2.new(1, -78, 0, 76)
 	self.coinPulse = make("UIScale", {}, self.coins)
 	self.line = text(on, UDim2.fromOffset(360, 30), UDim2.new(1, -34, 0, 122), Vector2.new(1, 0.5), 24)
 	self.time = text(on, UDim2.fromOffset(360, 44), UDim2.new(1, -34, 0, 156), Vector2.new(1, 0.5), 38)
 	for _, t in { self.line, self.time } do t.TextXAlignment = Enum.TextXAlignment.Right end
-	-- speed
-	self.speed = text(on, UDim2.fromOffset(200, 80), UDim2.new(1, -92, 1, -58), Vector2.new(1, 0.5), 74)
+	-- speed: the number, and a bar under it that fills all the way to flat out
+	self.speed = text(on, UDim2.fromOffset(200, 70), UDim2.new(1, -92, 1, -74), Vector2.new(1, 0.5), 66)
 	self.speed.TextXAlignment = Enum.TextXAlignment.Right
-	local unit = text(on, UDim2.fromOffset(60, 30), UDim2.new(1, -30, 1, -44), Vector2.new(1, 0.5), 24)
-	unit.Text = "km/h"
-	self.unit = unit
+	self.unit = text(on, UDim2.fromOffset(60, 30), UDim2.new(1, -30, 1, -62), Vector2.new(1, 0.5), 24)
+	self.unit.Text = "km/h"
+	self.gauge = make("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -34, 1, -30), Size = UDim2.fromOffset(210, 14), BackgroundColor3 = INK, BorderSizePixel = 0 }, on)
+	self.pace = make("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, self.gauge)
+	for _, f in { self.gauge, self.pace } do make("UICorner", { CornerRadius = UDim.new(1, 0) }, f) end
+	make("UIStroke", { Thickness = 3, Color = INK }, self.gauge)
 	-- words
 	self.big = text(gui, UDim2.fromOffset(900, 90), UDim2.fromScale(0.5, 0.36), mid, 62)
 	self.big.TextTransparency, self.big.UIStroke.Transparency = 1, 1
-	self.keys = text(on, UDim2.fromOffset(460, 190), UDim2.new(0, 28, 1, -26), Vector2.new(0, 1), 22)
+	self.keys = text(on, UDim2.fromOffset(620, 80), UDim2.new(0, 28, 1, -26), Vector2.new(0, 1), 25)
 	self.keys.TextXAlignment, self.keys.TextYAlignment = Enum.TextXAlignment.Left, Enum.TextYAlignment.Bottom
 	-- the loading card
 	self.cover = make("Frame", { Size = UDim2.fromScale(2, 2), Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = mid, BackgroundColor3 = Color3.fromRGB(74, 150, 240), BorderSizePixel = 0, ZIndex = 20 }, gui)
@@ -87,15 +97,26 @@ function Hud:ready()
 end
 local function pop(s, k) s.Scale = k; TweenService:Create(s, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Scale = 1 }):Play() end
 function Hud:link(n, what)
+	self.paid, self.what.TextColor3 = nil, WHITE
+	-- A named trick is not wiped off by the landing that came with it.
+	local now = os.clock()
+	if what == "Big air" and self.named and now - self.named < 0.7 then what = self.what.Text elseif what ~= "Big air" then self.named = now end
 	self.count.Text, self.what.Text, self.bar.Visible = "x" .. n, what, true
 	self.count.TextColor3 = GOLD:Lerp(Units.tints.pink, math.clamp((n - 3) / 9, 0, 1))
-	pop(self.pulse, 1.45)
+	pop(self.pulse, 1.22)
 end
 function Hud:finish(n, landed)
 	self.count.Text, self.what.Text, self.bar.Visible = "", "", false
-	if n >= 2 then self:shout(if landed then `Chain x{n}   +{n * n}` else `Lost x{n}`, if landed then GOLD else Units.tints.red) end
+	-- Paid where the counter was, out of the way of the road.
+	if n >= 2 then
+		local mine = {}
+		self.paid = mine
+		self.what.Text, self.what.TextColor3 = if landed then `Chain x{n}   +{n * n}` else `Lost x{n}`, if landed then GOLD else Units.tints.red
+		task.delay(0.9, function() if self.paid == mine then self.what.Text, self.what.TextColor3, self.paid = "", WHITE, nil end end)
+	end
 end
 function Hud:coin(n) self.coins.Text = tostring(n); pop(self.coinPulse, 1.25) end
+function Hud:clear() if self.panel then self.panel:Destroy(); self.panel = nil end end
 function Hud:shout(message, color)
 	local b = self.big
 	b.Text, b.TextColor3, b.TextTransparency, b.UIStroke.Transparency = message, color or WHITE, 0, 0
@@ -115,12 +136,26 @@ function Hud:result(name, color, took, best, coins)
 	end
 	local s = make("UIScale", {}, p)
 	pop(s, 0.4)
-	task.delay(5, function() if p.Parent then TweenService:Create(s, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 0 }):Play(); task.wait(0.3); p:Destroy() end end)
+	-- Gone in a few seconds, or as soon as the next run starts.
+	task.delay(3, function() if p.Parent then TweenService:Create(s, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 0 }):Play(); task.wait(0.3); p:Destroy() end end)
+end
+function Hud:place(touch)
+	local y = if touch then UDim2.new(1, -92, 0, 128) else UDim2.new(1, -92, 1, -74)
+	self.speed.Position = y
+	self.unit.Position = y + UDim2.fromOffset(62, 12)
+	self.gauge.Position = y + UDim2.fromOffset(58, 44)
+	self.line.Position, self.time.Position = UDim2.new(if touch then 0 else 1, if touch then 390 else -34, 0, if touch then 40 else 122), UDim2.new(if touch then 0 else 1, if touch then 390 else -34, 0, if touch then 74 else 156)
 end
 function Hud:update(left, hold, speed, run, t)
 	self.fill.Size = UDim2.fromScale(math.clamp(left / hold, 0, 1), 1)
 	local kmh = tostring(math.floor(speed * 3.6 + 0.5))
-	if kmh ~= self.kmh then self.kmh = kmh; self.speed.Text = kmh end
+	if kmh ~= self.kmh then
+		self.kmh = kmh
+		self.speed.Text = kmh
+		local hot = math.clamp((speed - 20) / 14, 0, 1)
+		self.pace.Size = UDim2.fromScale(math.clamp(speed / 40, 0, 1), 1)
+		self.pace.BackgroundColor3 = WHITE:Lerp(GOLD, math.min(1, hot * 2)):Lerp(Units.tints.orange, math.max(0, hot * 2 - 1))
+	end
 	if run ~= self.run then self.run = run; self.line.Text = run or ""; if not run then self.time.Text = "" end end
 	if run then self.time.Text = clock(t) end
 end

@@ -3,12 +3,13 @@
 import { NX, ND, X0, D0, clamp, mix, ss, noise, rng, sampler } from './terrain.mjs';
 import { TOP, village, plaza, lake } from './plan.mjs';
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), C = Object.fromEntries(Object.entries({
-  snow: '#d6e1f2', snowBlue: '#b4c9ec', packed: '#a3c2f0', packedEdge: '#7ea6e6',
+  snow: '#cbd9ee', snowBlue: '#a9c1e6', packed: '#8db1e4', packedEdge: '#5f88cb',
   high: '#5bbd84', highLight: '#86d38f', mid: '#74c84c', midLight: '#98d052', gold: '#d39a3f', goldLight: '#dcae52', goldGreen: '#a9b04a', coast: '#8fd34f', coastLight: '#b0d65a',
   sand: '#e6c481', sandWet: '#e9bf80', bed: '#4fb9c2', bedDeep: '#2b7fae',
   rockHigh: '#9a93b8', rockHighDark: '#7d76a2', rockWarm: '#d99268', rockWarmDark: '#b9704f', rockWarmLight: '#eeb184', rockSea: '#a99cab', rockSeaDark: '#87799a',
-  dirt: '#e0a869', dirtEdge: '#b97d4b', clay: '#e38a5c', clayEdge: '#bd6040', cobble: '#c9b394', cobbleEdge: '#a8927c', plank: '#cfa873', square: '#d2c9c4', squareB: '#bdb5c2', quay: '#d0b384', quayB: '#bf9d6d', river: '#4a7f97', wall: '#d9c6a4', wallB: '#c4ad8c',
+  dirt: '#e0a869', dirtEdge: '#b97d4b', clay: '#e38a5c', clayEdge: '#bd6040', cobble: '#c9b394', cobbleEdge: '#a8927c', plank: '#cfa873', square: '#bcb6c6', squareB: '#aaa4ba', quay: '#d0b384', quayB: '#bf9d6d', river: '#4a7f97', wall: '#d9c6a4', wallB: '#c4ad8c',
 }).map(([k, v]) => [k, hex(v)]));
+export const tones = C;
 const blend = (a, b, k) => a.map((x, i) => x + (b[i] - x) * clamp(k));
 
 export function shade(H) { // how open the sky is at a point, 0..1

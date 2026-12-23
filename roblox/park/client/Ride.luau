@@ -1,13 +1,13 @@
 --!native
--- The local bike. The 120 Hz physics, its race rules and the chase camera are the web game's own code;
--- this adds checkpoints, the sea and the lifts.
+-- The local bike. The 120 Hz physics and its race rules are the web game's own code; this adds
+-- checkpoints, the sea and the lifts.
 local RS = game:GetService("ReplicatedStorage")
 local E, Units = RS.Engine, require(RS.Park.Units)
 local new = require(E.lualib_bundle).__TS__New
 local EventBus = require(E.core.events).EventBus
 local step, state, items = require(E.sim.step), require(E.sim.RiderState), require(E.sim.parkItems)
-local RACE, lens = require(E.world.course.raceTrack).RACE, require(E.render.camera.CameraDirector)
-local nowhere = { x = 0, y = 0, z = -1e5 }
+local RACE = require(E.world.course.raceTrack).RACE
+local ChaseCam = require(script.Parent.ChaseCam)
 local S, DT = Units.studs, 1 / 120
 local Ride = {}
 Ride.__index = Ride
@@ -16,8 +16,7 @@ Ride.__index = Ride
 function Ride.new(park, input)
 	local self = setmetatable({ park = park, input = input, ev = new(EventBus), frame = state:emptyInput(),
 		previous = state:emptySnapshot(), current = state:emptySnapshot(), draw = state:emptySnapshot(),
-		acc = 0, marks = {}, markT = 0, load = 0, time = 0, director = new(lens.CameraDirector, 1.77) }, Ride)
-	self.director.opening = 1
+		acc = 0, marks = {}, markT = 0, load = 0, chase = ChaseCam.new() }, Ride)
 	self.ev:on(function(_, e)
 		if e.type == "respawn" then self:recover() end
 		self:feel(e)
@@ -40,18 +39,14 @@ function Ride:place(at)
 	self:cut()
 end
 
--- The lens punches and knocks the web game gives the same moments (Game.onEvent).
+-- Moments worth a punch of the lens.
 function Ride:feel(e)
-	local d, k = self.director, e.type
-	if k == "pop" then if e.crest == "perfect" then d.fovKick = 2 end
-	elseif k == "driftBoost" then d.fovKick = if e.tier == "super" then 3.5 else 2.2
-	elseif k == "latch" then d:jolt(math.min(0.9, 0.15 + e.impact * 0.12))
-	elseif k == "railSnap" then d.fovKick = math.max(d.fovKick, 1.6 + 1.4 * e.charge)
-	elseif k == "unlatch" then if e.endPop then d.fovKick = 2.4 end
-	elseif k == "railJoint" then d:jolt(0.12 + 0.4 * e.slide)
-	elseif k == "bonk" then d.fovKick = math.max(d.fovKick, 1.2)
-	elseif k == "slam" then d.fovKick = 3; d:jolt(0.5)
-	elseif k == "bounce" then d.fovKick = 1.5 + 0.5 * math.min(5, e.n) end
+	local k = e.type
+	if k == "boost" then self.chase:punch(2.6)
+	elseif k == "driftBoost" then self.chase:punch(if e.tier == "super" then 2.6 else 1.6)
+	elseif k == "slam" or k == "railSnap" then self.chase:punch(2)
+	elseif k == "bounce" then self.chase:punch(1.5)
+	elseif k == "pop" and e.crest == "perfect" then self.chase:punch(1) end
 end
 
 function Ride:cut()
@@ -60,7 +55,8 @@ function Ride:cut()
 	state:snapshot(self.s, self.draw)
 	-- The drawn pose carries two fields the physics does not. Blending needs them on every sample.
 	for _, sample in { self.previous, self.current, self.draw } do sample.bobTarget, sample.bailTime = 0, 0 end
-	self.load, self.seat = 0, true
+	self.load = 0
+	self.chase:cut()
 end
 
 -- The physics only remembers safe ground. Up here most of the riding is on decks, so keep our own marks.
@@ -93,10 +89,12 @@ function Ride:advance(dt)
 		if self.auto then self.auto(s, self.frame) end
 		state:snapshot(s, self.previous)
 		self.previous.bobTarget, self.previous.bailTime = self.current.bobTarget, self.current.bailTime
-		local rise = s.vy
+		local rise, boost = s.vy, s.boostT
 		step:step(s, self.frame, self.ctx, DT)
 		self.load = self.load * 0.8 + (s.vy - rise) / DT * 0.2
 		items:stepItems(c, s, DT, self.quiet, self.ev)
+		-- The physics boosts without saying so, and everything else wants to know.
+		if s.boostT > boost + 0.5 then self.ev:emit({ type = "boost" }) end
 		state:snapshot(s, self.current)
 		-- The rider's weight settles as the ground pushes.
 		self.current.bobTarget = if s.mode == "ground" then math.clamp(-0.003 * self.load, -0.07, 0.05) else 0
@@ -119,21 +117,6 @@ function Ride:advance(dt)
 	return self.draw
 end
 
-function Ride:camera(cam, dt)
-	local d, s, at = self.director, self.s, self.draw
-	self.time += dt
-	d.cam.aspect = cam.ViewportSize.X / math.max(1, cam.ViewportSize.Y)
-	local view = {
-		s = at, mode = s.mode, airT = s.airT, pred = s.predLand, apexIn = s.apexIn, gliding = s.gliding, finished = false,
-		shake = s.shake, tier = s.tier, course = self.park.course, citadel = nowhere, classic = false, sandbox = false, side = false,
-		dt = dt, time = self.time,
-	}
-	if self.seat then self.seat = false; d:reset(view) else d:update(view) end
-	local p, r = d.cam.position, d.cam.rotation
-	cam.CameraType = Enum.CameraType.Scriptable
-	cam.CFrame = CFrame.new(Units.at(p.x, p.y, p.z)) * CFrame.fromOrientation(r.x, r.y, r.z)
-	cam.FieldOfView = d.cam.fov
-	cam.Focus = CFrame.new(Units.at(at.x, at.y + 1, at.z))
-end
+function Ride:camera(cam, dt, touch) self.chase:update(cam, self.draw, self.s, self.park.course, dt, touch) end
 
 return Ride

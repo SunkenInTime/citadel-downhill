@@ -41,7 +41,7 @@ export function layout({ T, H }) {
   canvas(24, perch, canyon.perch, 8, 0.3, [20, 24, canyon.d1 + 20]); prop('TrampRing', 24, perch, canyon.perch); prop('TrampMat', 24, perch, canyon.perch); prop('CliffB', 24, perch - 24.5, canyon.perch, 0.3, 0.98); keep(24, canyon.perch, 24);
   // The dragon.
   const dg = at(run, dragon.d), slope = (at(run, dragon.to - 2).y - at(run, dragon.from + 2).y) / (dragon.to - dragon.from - 4), tilt = Math.atan(slope), c = Math.cos(tilt), s = Math.sin(tilt);
-  prop('Dragon', dragon.x, dg.y, dragon.d, 0, 1, '', tilt); keep(dragon.x, 520, 40); keep(dragon.x, 570, 34);
+  for (const m of ['Dragon', 'DragonTail1', 'DragonTail2', 'DragonTail3']) prop(m, dragon.x, dg.y, dragon.d, 0, 1, '', tilt); keep(dragon.x, 520, 40); keep(dragon.x, 570, 34);
   const bone = []; const sp = dragon.spine; for (let i = 0; i < sp.length - 1; i++) for (let k = 0; k < 4; k++) { const q = j => sp[clamp(j, 0, sp.length - 1)], t = k / 4, f = a => 0.5 * (2 * q(i)[a] + (q(i + 1)[a] - q(i - 1)[a]) * t + (2 * q(i - 1)[a] - 5 * q(i)[a] + 4 * q(i + 1)[a] - q(i + 2)[a]) * t * t + (3 * q(i)[a] - q(i - 1)[a] - 3 * q(i + 1)[a] + q(i + 2)[a]) * t ** 3); bone.push([f(0), f(1)]); } bone.push(sp[sp.length - 1]);
   rails.push(bone.flatMap(([a, u]) => r2(dragon.x, dg.y + a * s + u * c + 0.02, -(dragon.d + a * c - u * s))));
   for (const sx of [-1, 1]) for (let a = 2; a < 62; a += 6) block(dragon.x + sx * 8.2, dragon.d + a, 0.8, 3.2, 0, dg.y + a * slope - 2, dg.y + a * slope + 5);

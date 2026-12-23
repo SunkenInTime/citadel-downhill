@@ -17,6 +17,24 @@ local function put(p, parent, shadow)
 	end
 	return part
 end
+-- What may fade when it stands in the way. Not arches and gates: those are for riding through.
+local SOLID = { Star = true, Fini = true, Brid = true, Kick = true, Boos = true, Tram = true, Pier = true, Isle = true, Clou = true, SeaS = true, SeaF = true, Keep = true, Roof = true }
+--- Does the line from a to b pass through this part's box? The box is drawn in, because trees taper.
+local function between(part, a, b, pad)
+	local cf, half = part.CFrame, part.Size / 2 * 0.72 + Vector3.one * pad
+	local p, q = cf:PointToObjectSpace(a), cf:PointToObjectSpace(b)
+	local d, t0, t1 = q - p, 0, 1
+	for _, k in { "X", "Y", "Z" } do
+		if math.abs(d[k]) < 1e-5 then if math.abs(p[k]) > half[k] then return false end
+		else
+			local u, v = (-half[k] - p[k]) / d[k], (half[k] - p[k]) / d[k]
+			if u > v then u, v = v, u end
+			t0, t1 = math.max(t0, u), math.min(t1, v)
+			if t0 > t1 then return false end
+		end
+	end
+	return true
+end
 local function rod(parent, a, b, width, color, material)
 	local p = Instance.new("Part")
 	p.Shape, p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = Enum.PartType.Cylinder, true, false, false, false, false
@@ -45,7 +63,7 @@ function World.build(data, breathe)
 	local self = setmetatable({ root = root, cells = {}, mats = {}, sails = {}, coins = {} }, { __index = World })
 	local function folder(name) local f = Instance.new("Folder"); f.Name = name; f.Parent = root; return f end
 	local ground, always, extra = folder("Ground"), folder("Landmarks"), folder("Rails")
-	self.always, self.sea, self.wait, self.jobs = always, {}, {}, {}
+	self.always, self.sea, self.wait, self.block = always, {}, {}, {}
 	for _, m in data.meshes do
 		if m[12] == 0 then continue end
 		local p = Meshes.clone(m[1], CFrame.identity)
@@ -87,6 +105,7 @@ function World:settle(limit)
 		if limit > 0 and Meshes.parts[p[1]] then
 			limit -= 1
 			local part = put(p, self.always, not QUIET[string.sub(p[1], 1, 4)] and not QUIET[string.sub(p[1], 1, 5)])
+			if part and not SOLID[string.sub(p[1], 1, 4)] and p[1] ~= "Dragon" and part.Size.Magnitude < 60 * S then table.insert(self.block, part) end
 			if p[1] == "TrampMat" then table.insert(self.mats, { part = part, cf = part.CFrame, x = p[2], z = p[4] }) end
 		else table.insert(left, p) end
 	end
@@ -153,6 +172,37 @@ function World:stream(eye, all)
 			local hide = if c.nearShown == #c.near then 1 else 0
 			if c.far.Transparency ~= hide then c.far.Transparency = hide end
 		end
+	end
+end
+
+--- Fade anything between the camera and the rider, quickly out and slowly back. Only looks at what is close.
+function World:clear(cam, d, dt, grinding)
+	local eye, body, wheels = cam.CFrame.Position, Units.at(d.x, d.y + 1.1, d.z), Units.at(d.x, d.y + 0.3, d.z)
+	self.tick = (self.tick or 0) + 1
+	self.faded = self.faded or {}
+	if self.tick % 2 == 0 then
+		for _, f in self.faded do f.want = false end
+		local function test(part)
+			if (part.Position - eye).Magnitude > 34 * S + part.Size.Magnitude / 2 then return end
+			if between(part, eye, body, 0.8) or between(part, eye, wheels, 0.4) then
+				local f = self.faded[part]
+				if not f then f = { was = part.Transparency, k = 0 }; self.faded[part] = f end
+				f.want, f.hold = true, 0.08
+			end
+		end
+		for _, c in self.cells do
+			if math.abs(c.at.X - eye.X) < 95 * S and math.abs(c.at.Z - eye.Z) < 95 * S then
+				for i = 1, c.nearShown do test(c.nearParts[i]) end
+				for i = 1, c.smallShown do local p = c.smallParts[i]; if p.Size.Y > 3 then test(p) end end
+			end
+		end
+		for _, p in self.block do if not (grinding and p.Name:sub(1, 6) == "Dragon") then test(p) end end
+	end
+	for part, f in self.faded do
+		f.hold = if f.want then 0.08 else f.hold - dt
+		f.k = math.clamp(f.k + (if f.want then dt / 0.05 elseif f.hold <= 0 then -dt / 0.2 else 0), 0, 1)
+		part.Transparency = f.was + (0.94 - f.was) * f.k
+		if f.k == 0 and not f.want then part.Transparency = f.was; self.faded[part] = nil end
 	end
 end
 
