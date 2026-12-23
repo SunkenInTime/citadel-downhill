@@ -1,22 +1,15 @@
--- The server builds the park, seats every avatar on a bike and passes poses along. Each rider's own
+-- The server seats every avatar on a bike and passes poses along. Each rider's own
 -- machine runs their bike, so riding feels instant whatever their ping.
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local Park = RS:WaitForChild("Park")
-local Units, World, Pose = require(Park.Units), require(Park.World), require(Park.Pose)
-local park = require(RS.Engine.world.course.bikePark):buildBikePark()
-
-local water = workspace.Terrain
-water:FillBlock(CFrame.new(0, -14, -600), Vector3.new(4000, 16, 4000), Enum.Material.Water)
-water.WaterColor, water.WaterTransparency = Color3.fromRGB(40, 150, 230), 0.4
-local clouds = Instance.new("Clouds")
-clouds.Cover, clouds.Density, clouds.Parent = 0.55, 0.5, water
-World.build(park).Parent = workspace
+local Units, Pose = require(Park.Units), require(Park.Pose)
+local S = Units.studs
+local START = Vector3.new(0, 201, 0) * S
 
 local spawnAt = Instance.new("SpawnLocation")
 spawnAt.Anchored, spawnAt.CanCollide, spawnAt.Transparency = true, false, 1
-spawnAt.Size, spawnAt.CFrame = Vector3.new(12, 1, 12), CFrame.new(Units.at(park.top.x, park.top.y, park.top.z))
-spawnAt.Duration = 0
+spawnAt.Size, spawnAt.CFrame, spawnAt.Duration = Vector3.new(12, 1, 12), CFrame.new(START), 0
 spawnAt.Parent = workspace
 
 local net = Instance.new("Folder")
@@ -25,6 +18,8 @@ local stream = Instance.new("UnreliableRemoteEvent")
 stream.Name, stream.Parent = "Pose", net
 local chain = Instance.new("RemoteEvent")
 chain.Name, chain.Parent = "Chain", net
+local score = Instance.new("RemoteEvent")
+score.Name, score.Parent = "Score", net
 net.Parent = Park
 
 local riders = {}
@@ -42,7 +37,7 @@ local function seat(player, character)
 end
 local function join(player)
 	if riders[player] then return end
-	riders[player] = { packets = 4, last = os.clock(), sent = 0, chain = 0 }
+	riders[player] = { packets = 4, last = os.clock(), sent = 0, chain = 0, coin = 0 }
 	local stats = Instance.new("Folder")
 	stats.Name = "leaderstats"
 	for _, name in { "Best Chain", "Coins" } do
@@ -93,5 +88,21 @@ chain.OnServerEvent:Connect(function(player, action, value)
 		local stats = player.leaderstats
 		stats["Best Chain"].Value = math.max(stats["Best Chain"].Value, n)
 		stats.Coins.Value += n * n
+	end
+end)
+
+-- Coins and times. The bike runs on the rider's machine, so these are only as honest as it is: fine
+-- for a scoreboard, and to be checked here before anything can be bought with them.
+score.OnServerEvent:Connect(function(player, kind, id, took)
+	local r = riders[player]
+	if not r then return end
+	if kind == "coin" then
+		local now = os.clock()
+		if now - r.coin < 0.03 then return end
+		r.coin = now
+		player.leaderstats.Coins.Value += 1
+	elseif kind == "run" and (id == "easy" or id == "jumps" or id == "sky") and type(took) == "number" and took > 15 and took < 3600 then
+		local best = player:GetAttribute("Best_" .. id)
+		if not best or took < best then player:SetAttribute("Best_" .. id, took) end
 	end
 end)

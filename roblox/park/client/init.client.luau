@@ -1,40 +1,79 @@
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local RS = game:GetService("ReplicatedStorage")
-local Park = RS:WaitForChild("Park")
+local boot = os.clock()
+local Players, RunService, UIS, RS = game:GetService("Players"), game:GetService("RunService"), game:GetService("UserInputService"), game:GetService("ReplicatedStorage")
+local Park, Engine = RS:WaitForChild("Park"), RS:WaitForChild("Engine")
 local Net = Park:WaitForChild("Net")
 local Units, Pose = require(Park.Units), require(Park.Pose)
-local Input, Rig, Ride, Chain, Hud = require(script.Input), require(script.Rig), require(script.Ride), require(script.Chain), require(script.Hud)
-local state = require(RS.Engine.sim.RiderState)
-local me = Players.LocalPlayer
+local Data, Meshes, World, Input, Rig, Ride, Chain, Hud, Runs, Effects, Audio = require(script.Data), require(script.Meshes), require(script.World), require(script.Input), require(script.Rig),
+	require(script.Ride), require(script.Chain), require(script.Hud), require(script.Runs), require(script.Effects), require(script.Audio)
+local state = require(Engine.sim.RiderState)
+local me, S = Players.LocalPlayer, Units.studs
+local cam = workspace.CurrentCamera
 
-local park = require(RS.Engine.world.course.bikePark):buildBikePark()
+-- ---- build the island
+local began = os.clock()
 local hud = Hud.new(me)
-local input = Input.new(hud.gui)
-local ride = Ride.new(park, input)
+cam.CameraType = Enum.CameraType.Scriptable
+-- The game brings its own touch buttons.
+game:GetService("GuiService").TouchControlsEnabled = false
+local data = Data.world()
+local spec = data.course
+local heights = require(Engine.Compat).Float32Array(spec.nx * spec.nz)
+Data.heights(spec.nx, spec.nz, heights.data)
+hud:progress(0.05)
+local t1, frames, slow = os.clock(), 0, 0
+local counting = RunService.Heartbeat:Connect(function(dt) frames += 1; slow = math.max(slow, dt) end)
+local course = require(Engine.world.course.island):loadIsland(spec, heights)
+task.wait()
+Meshes.load(Data.bytes("Mesh"), data.meshes, data.first, function(k) hud:progress(0.05 + k * 0.85) end)
+local t2 = os.clock()
+counting:Disconnect()
+local world = World.build(data, function() task.wait() end)
+hud:progress(0.95)
+local top = spec.start
+cam.CFrame = CFrame.new(Units.at(top.x, top.y + 4, top.z + 7))
+world:stream(cam.CFrame.Position, true)
+world.root.Parent = workspace
+hud:progress(1)
+
+-- ---- ride it
+local input = Input.new(hud.play)
+local ride = Ride.new({ course = course, top = top, lifts = { { x = -30, z = -1012, r = 5 }, { x = 34, z = -1012, r = 5 } } }, input)
 local chain = Chain.new(Net:WaitForChild("Chain"))
 local stream = Net:WaitForChild("Pose")
+local runs, effects, audio = Runs.new(data, world, Net:WaitForChild("Score")), Effects.new(), Audio.new()
+local lift = nil
 
 chain.onLink = function(n, what) hud:link(n, what) end
-chain.onEnd = function(n, landed) hud:finish(n, landed) end
-ride.onEvent = function(e, s) chain:event(e, s) end
-ride.onLift = function() hud:shout("Going up!") end
-
--- Trampolines give under the wheels.
-local mats = {}
-for _, m in workspace:WaitForChild("BikePark"):GetChildren() do
-	if m.Name == "Trampoline" then
-		local i, parts = m:GetAttribute("Index"), {}
-		for _, p in m:GetChildren() do if p.Name == "Mat" or p.Name == "Star" then parts[p] = p.CFrame end end
-		mats[i] = { item = park.tramps[i], parts = parts }
-	end
+chain.onEnd = function(n, landed) hud:finish(n, landed); if landed and n > 1 then audio:chime(2); runs.coins += n * n; hud:coin(runs.coins) end end
+ride.onEvent = function(e, s)
+	chain:event(e, s)
+	audio:event(e, s)
+	if e.type == "land" and s.airT > 0.3 then effects:land(s, math.clamp(s.airT / 2, 0.1, 1)) elseif e.type == "bounce" then effects:bounce() end
 end
-local itemList = require(RS.Engine.world.course.parkItems):parkItems(park.course)
+ride.onSplash = function(x, y, z) effects:splashAt(Units.at(x, y, z)); audio:splash(); chain:finish(false) end
+runs.onStart = function(id, name) hud:shout(name, Units.lines[id]); audio:chime(1) end
+runs.onFinish = function(id, name, took, best, coins) hud:result(name, Units.lines[id], took, best, coins); effects:confetti(); audio:chime(4) end
+runs.onCoin = function(n, at) hud:coin(n); effects:coin(at); audio:coin() end
+-- The lift is a flight back up the cable: the best view of the island there is.
+ride.onLift = function()
+	if lift then return end
+	chain:finish(true)
+	lift = { t = 0 }
+	hud:shout("Going up!")
+end
+
+local items = require(Engine.world.course.parkItems):parkItems(course)
 
 local keys = { [Enum.PreferredInput.KeyboardAndMouse] = "W pedal   S brake   A D steer\nSpace hop   Shift dive\nLeft click trick   Right click + W/S flip\nR get back on",
 	[Enum.PreferredInput.Gamepad] = "RT pedal   LT brake\nA hop   B dive\nX trick   Y + stick flip" }
-local function hint() hud.keys.Text = keys[UIS.PreferredInput] or "" end
+local function hint()
+	hud.keys.Text = keys[UIS.PreferredInput] or ""
+	local touch = UIS.PreferredInput == Enum.PreferredInput.Touch
+	hud.speed.Visible, hud.unit.Visible = not touch, not touch
+	ride.reach = if touch then 0.8 else 1
+	-- Phones draw a little less far.
+	World.scale, World.keep = if touch then 0.7 else 1, not touch
+end
 UIS:GetPropertyChangedSignal("PreferredInput"):Connect(hint)
 hint()
 
@@ -49,9 +88,7 @@ local function add(player)
 end
 Players.PlayerAdded:Connect(add)
 for _, p in Players:GetPlayers() do add(p) end
-Players.PlayerRemoving:Connect(function(p)
-	if rigs[p] then rigs[p].rig:destroy(); rigs[p] = nil end
-end)
+Players.PlayerRemoving:Connect(function(p) if rigs[p] then rigs[p].rig:destroy(); rigs[p] = nil end end)
 stream.OnClientEvent:Connect(function(player, at, packet)
 	local r = rigs[player]
 	if not r then return end
@@ -59,7 +96,7 @@ stream.OnClientEvent:Connect(function(player, at, packet)
 	if #r.samples > 20 then table.remove(r.samples, 1) end
 end)
 
--- In Studio only: set Goto to "x y z heading speed" on yourself to start from anywhere in the park.
+-- In Studio only: set Goto to "x y z heading speed" on yourself to start from anywhere on the island.
 if RunService:IsStudio() then
 	me:GetAttributeChangedSignal("Goto"):Connect(function()
 		local n = {}
@@ -70,40 +107,80 @@ if RunService:IsStudio() then
 		ride.s.started, ride.s.speed = true, v
 		ride.s.vx, ride.s.vz = -math.sin(n[4]) * v, -math.cos(n[4]) * v
 	end)
+	me:GetAttributeChangedSignal("Auto"):Connect(function()
+		local id = me:GetAttribute("Auto")
+		if not id or id == "" then ride.auto = nil return end
+		ride:place({ x = ({ easy = -32, jumps = 0, sky = 32 })[id], y = 200, z = -16, heading = 0 })
+		ride.auto = require(script.Auto)(id, data)
+	end)
+	me:SetAttribute("LoadParts", string.format("began %.1f unpack %.1f meshes %.1f (%d frames, worst %d ms) scenery %.1f", began - boot, t1 - began, t2 - t1, frames, slow * 1000, os.clock() - t2))
+	me:SetAttribute("LoadSeconds", os.clock() - began)
 end
 
-local BEHIND, sendT, first = 0.14, 0, true
-RunService:BindToRenderStep("BikePark", Enum.RenderPriority.Camera.Value + 1, function(dt)
-	local pose = ride:advance(dt)
-	chain:update(dt, ride.s.mode)
-	hud:update(chain.left, Chain.hold)
-	if rigs[me] then rigs[me].rig:pose(pose, dt) end
-	ride:camera(workspace.CurrentCamera, dt)
-	sendT += dt
-	if sendT >= Pose.interval then
-		sendT = 0
-		stream:FireServer(Pose.pack(pose))
+local function rideLift(dt)
+	lift.t += dt / 5.2
+	local k = lift.t * lift.t * (3 - 2 * lift.t)
+	local at, along = world:cable(math.min(k, 1))
+	local want = CFrame.lookAlong(at + Vector3.new(0, 9, 0) - Vector3.new(along.X, 0, along.Z) * 14, Vector3.new(along.X, along.Y - 0.12, along.Z))
+	cam.CFrame = cam.CFrame:Lerp(want, 1 - math.exp(-dt * 5))
+	if lift.t >= 1 or (lift.t > 0.15 and input:take("light")) then
+		lift = nil
+		runs:reset()
+		ride:place(top)
 	end
-	local now = workspace:GetServerTimeNow() - BEHIND
+end
+
+local look = nil
+if RunService:IsStudio() then
+	-- Look: "x y z tx ty tz" holds the camera still, for pictures.
+	me:GetAttributeChangedSignal("Look"):Connect(function()
+		local n = {}
+		for v in string.gmatch(me:GetAttribute("Look") or "", "%S+") do table.insert(n, tonumber(v)) end
+		look = if #n == 6 then CFrame.lookAt(Units.at(n[1], n[2], n[3]), Units.at(n[4], n[5], n[6])) else nil
+		hud.gui.Enabled = look == nil
+	end)
+end
+local BEHIND, sendT, first = 0.14, 0, true
+RunService:BindToRenderStep("CrownIsland", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	debug.profilebegin("Island ride")
+	local s, now = ride.s, workspace:GetServerTimeNow()
+	local pose = if lift then ride.draw else ride:advance(dt)
+	if not lift then
+		s = ride.s
+		chain:update(dt, s.mode)
+		runs:update(s)
+	end
+	local run = runs.run
+	hud:update(chain.left, Chain.hold, s.speed, run and runs.names[run.id], run and runs:clock(s))
+	effects:update(s, dt, chain.n)
+	audio:update(s, dt)
+	if rigs[me] then rigs[me].rig:pose(pose, dt) end
+	if lift then rideLift(dt) else ride:camera(cam, dt) end
+	if look then cam.CFrame, cam.FieldOfView = look, 60 end
+	debug.profileend()
+	sendT += dt
+	if sendT >= Pose.interval then sendT = 0; stream:FireServer(Pose.pack(pose)) end
+	local eye = cam.CFrame.Position
+	local when = now - BEHIND
 	for player, r in rigs do
 		if player == me or #r.samples == 0 then continue end
-		while #r.samples > 2 and r.samples[2].t <= now do table.remove(r.samples, 1) end
+		while #r.samples > 2 and r.samples[2].t <= when do table.remove(r.samples, 1) end
 		local a, b = r.samples[1], r.samples[2] or r.samples[1]
-		local k = if b.t > a.t then math.clamp((now - a.t) / (b.t - a.t), 0, 1.4) else 0
+		local k = if b.t > a.t then math.clamp((when - a.t) / (b.t - a.t), 0, 1) else 0
 		if (a.s.x - b.s.x) ^ 2 + (a.s.z - b.s.z) ^ 2 > 81 then k = if k >= 1 then 1 else 0 end
-		r.rig:pose(Pose.blend(a.s, b.s, math.min(k, 1), r.draw), dt)
+		r.rig:pose(Pose.blend(a.s, b.s, k, r.draw), dt)
 	end
-	for i, m in mats do
-		local hit = itemList[i].hit
-		local age = if hit >= 0 then ride.s.runTime - hit else 9
+	debug.profilebegin("Island scenery")
+	world:stream(eye)
+	world:animate(now % 10000, eye)
+	for _, m in world.mats do
+		if not m.item then for _, item in items do if math.abs(item.x - m.x) < 0.1 and math.abs(item.z - m.z) < 0.1 then m.item = item end end end
+		if not m.item then continue end
+		local age = if m.item.hit >= 0 then ride.s.runTime - m.item.hit else 9
 		local dip = if age >= 0 and age < 0.8 then math.exp(-age * 5) * math.cos(age * 20) else 0
-		if dip ~= 0 or m.moved then
-			for p, cf in m.parts do p.CFrame = cf - Vector3.new(0, dip * 0.9 * Units.studs, 0) end
-			m.moved = dip ~= 0
-		end
+		if dip ~= 0 or m.moved then m.part.CFrame = m.cf - Vector3.new(0, dip * 0.9 * S, 0); m.moved = dip ~= 0 end
 	end
-	if first and ride.s.speed > 3 then
-		first = false
-		task.delay(14, function() hud.keys.Visible = false end)
-	end
+	debug.profileend()
+	if first and s.speed > 3 then first = false; task.delay(16, function() hud.keys.Visible = false end) end
 end)
+hud:ready()

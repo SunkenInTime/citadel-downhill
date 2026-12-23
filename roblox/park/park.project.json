@@ -1,24 +1,114 @@
 {
-  "name": "Bike Park",
+  "name": "Crown Island",
   "tree": {
     "$className": "DataModel",
-    "Workspace": { "$className": "Workspace", "$properties": { "StreamingEnabled": false, "FallenPartsDestroyHeight": -2000 } },
+    "Workspace": {
+      "$className": "Workspace",
+      "$properties": {
+        "StreamingEnabled": false,
+        "FallenPartsDestroyHeight": -2000
+      }
+    },
     "Lighting": {
       "$className": "Lighting",
-      "$properties": { "ClockTime": 14.2, "GeographicLatitude": 30, "Brightness": 1.9, "GlobalShadows": true, "Ambient": [0.35, 0.4, 0.5], "OutdoorAmbient": [0.45, 0.5, 0.62], "EnvironmentDiffuseScale": 0.6, "EnvironmentSpecularScale": 0.4 },
-      "Atmosphere": { "$className": "Atmosphere", "$properties": { "Density": 0.22, "Offset": 0.1, "Color": [0.78, 0.88, 1], "Decay": [0.55, 0.72, 1], "Haze": 1.1 } },
-      "Pop": { "$className": "ColorCorrectionEffect", "$properties": { "Saturation": 0.08, "Contrast": 0.06 } }
+      "$properties": {
+        "ClockTime": 14.9,
+        "GeographicLatitude": 4,
+        "Brightness": 1.55,
+        "GlobalShadows": true,
+        "Ambient": [
+          0.3,
+          0.31,
+          0.43
+        ],
+        "OutdoorAmbient": [
+          0.44,
+          0.47,
+          0.62
+        ],
+        "EnvironmentDiffuseScale": 0.55,
+        "EnvironmentSpecularScale": 0.25,
+        "ShadowSoftness": 0.12,
+        "ExposureCompensation": 0
+      },
+      "Atmosphere": {
+        "$className": "Atmosphere",
+        "$properties": {
+          "Density": 0.26,
+          "Offset": 0.15,
+          "Color": [
+            0.8,
+            0.9,
+            1
+          ],
+          "Decay": [
+            0.62,
+            0.78,
+            1
+          ],
+          "Glare": 0.15,
+          "Haze": 1.3
+        }
+      },
+      "Pop": {
+        "$className": "ColorCorrectionEffect",
+        "$properties": {
+          "Saturation": 0.1,
+          "Contrast": 0.09,
+          "TintColor": [
+            1,
+            0.985,
+            0.95
+          ]
+        }
+      },
+      "Glow": {
+        "$className": "BloomEffect",
+        "$properties": {
+          "Intensity": 0.35,
+          "Size": 26,
+          "Threshold": 1.6
+        }
+      },
+      "Rays": {
+        "$className": "SunRaysEffect",
+        "$properties": {
+          "Intensity": 0.06,
+          "Spread": 0.7
+        }
+      }
     },
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
-      "Engine": { "$path": "../../artifacts/park/Engine" },
-      "Park": { "$path": "shared" }
+      "Engine": {
+        "$path": "../../artifacts/park/Engine"
+      },
+      "Park": {
+        "$path": "shared"
+      },
+      "Island": {
+        "$path": "../../artifacts/island/Data"
+      }
     },
-    "ServerScriptService": { "$className": "ServerScriptService", "Park": { "$path": "server" } },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Park": {
+        "$path": "server"
+      }
+    },
     "StarterPlayer": {
       "$className": "StarterPlayer",
-      "$properties": { "EnableMouseLockOption": false, "CharacterUseJumpPower": false },
-      "StarterPlayerScripts": { "$className": "StarterPlayerScripts", "Park": { "$path": "client" } }
+      "$properties": {
+        "EnableMouseLockOption": false,
+        "CharacterUseJumpPower": false,
+        "DevTouchMovementMode": "Scriptable"
+      },
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Park": {
+          "$path": "client"
+        }
+      }
     }
   }
 }

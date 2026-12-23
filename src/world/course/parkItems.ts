@@ -16,6 +16,10 @@ export interface ParkItem {
   y?: number;
   r?: number;
   sag?: number;
+  /** A canvas hung at a tilt: it throws the bike on at least this fast (m/s), leaning it toward (toX, toZ). */
+  kick?: number;
+  toX?: number;
+  toZ?: number;
   bar?: { high: boolean; at: number; from: number };
 }
 

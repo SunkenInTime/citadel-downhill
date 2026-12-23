@@ -1,4 +1,5 @@
--- The local bike: the shared 120 Hz physics, a chase camera, checkpoints and the lifts.
+--!native
+-- The local bike: the shared 120 Hz physics, a chase camera, checkpoints, the sea and the lifts.
 local RS = game:GetService("ReplicatedStorage")
 local E, Units = RS.Engine, require(RS.Park.Units)
 local new = require(E.lualib_bundle).__TS__New
@@ -8,6 +9,7 @@ local S, DT = Units.studs, 1 / 120
 local Ride = {}
 Ride.__index = Ride
 
+--- `park` is { course, top, lifts }.
 function Ride.new(park, input)
 	local self = setmetatable({ park = park, input = input, ev = new(EventBus), frame = state:emptyInput(),
 		previous = state:emptySnapshot(), current = state:emptySnapshot(), draw = state:emptySnapshot(),
@@ -27,7 +29,7 @@ function Ride:place(at)
 	local s = state:createRiderState(at.x, at.y, at.z, at.heading)
 	s.y = c:heightAt(at.x, at.z, at.y + 0.5)
 	self.s, self.ctx = s, step:createSimContext(c, self.ev, "park")
-	self.ctx.trickGain, self.ctx.slam = 1.5, 0.3
+	self.ctx.trickGain, self.ctx.slam, self.ctx.gentle = 1.5, 0.3, true
 	items:resetItems(c)
 	self.marks = { { x = at.x, y = s.y, z = at.z, heading = at.heading } }
 	self.look = at.heading
@@ -47,10 +49,10 @@ end
 function Ride:mark(dt)
 	local s = self.s
 	self.markT += dt
-	if self.markT < 0.25 or s.mode ~= "ground" or s.landedT < 0.5 or s.speed < 2 then return end
+	if self.markT < 0.25 or s.mode ~= "ground" or s.landedT < 0.4 or s.speed < 2 or s.y < 1.2 then return end
 	self.markT = 0
 	table.insert(self.marks, { x = s.x, y = s.y, z = s.z, heading = s.heading })
-	if #self.marks > 40 then table.remove(self.marks, 1) end
+	if #self.marks > 60 then table.remove(self.marks, 1) end
 end
 
 function Ride:recover()
@@ -71,6 +73,7 @@ function Ride:advance(dt)
 	if self.input:take("reset") and s.mode ~= "bail" then self:recover() end
 	while self.acc >= DT do
 		self.input:sample(self.frame)
+		if self.auto then self.auto(s, self.frame) end
 		state:snapshot(s, self.previous)
 		step:step(s, self.frame, self.ctx, DT)
 		items:stepItems(c, s, DT, self.quiet, self.ev)
@@ -79,16 +82,16 @@ function Ride:advance(dt)
 		self:mark(DT)
 		self.acc -= DT
 	end
-	if s.y < 1.2 and s.mode == "ground" then
+	if s.mode == "ground" then
 		for _, l in self.park.lifts do
-			if (s.x - l.x) ^ 2 + (s.z - l.z) ^ 2 < l.r * l.r then
-				if self.onLift then self.onLift() end
-				self:place(self.park.top)
-				break
-			end
+			if (s.x - l.x) ^ 2 + (s.z - l.z) ^ 2 < l.r * l.r and self.onLift then self.onLift() break end
 		end
-		-- Off the grass and into the water.
-		if math.abs(s.x) > 226 or s.z > 96 or s.z < -416 - 60 then self:place(self.park.top) end
+	end
+	-- Into the sea, or the lake: a splash, and back to dry land.
+	local wet = if s.z > -300 and c.hf:heightAt(s.x, s.z) > 100 then 142.6 else -0.35
+	if s.y < wet and c.hf:heightAt(s.x, s.z) < wet and s.mode ~= "bail" then
+		if self.onSplash then self.onSplash(s.x, wet, s.z) end
+		self:recover()
 	end
 	state:lerpSnapshot(self.previous, self.current, math.min(1, self.acc / DT), self.draw)
 	return self.draw
@@ -104,12 +107,17 @@ function Ride:camera(cam, dt)
 	-- High up, ease back and look down the line, so the next landing is on screen.
 	local up = math.clamp((s.airT - 0.4) / 1.2, 0, 1) * (if s.mode == "air" then 1 else 0)
 	self.up = (self.up or 0) + (up - (self.up or 0)) * (1 - math.exp(-dt * 3))
-	local want = focus + back:VectorToWorldSpace(Vector3.new(0, 1.7 + self.up * 1.6, 5.4 + fast * 1.2 + self.up * 2.2) * S)
+	local want = focus + back:VectorToWorldSpace(Vector3.new(0, 1.75 + self.up * 1.7, 5.6 + fast * 1.4 + self.up * 2.6) * S * (self.reach or 1))
+	-- Stay out of the hillside.
+	local floor = (self.park.course.hf:heightAt(want.X / S, want.Z / S) + 0.9) * S
+	if want.Y < floor then want = Vector3.new(want.X, floor, want.Z) end
 	self.eye = if self.eye then self.eye:Lerp(want, 1 - math.exp(-dt * 16)) else want
 	local ahead = focus + back:VectorToWorldSpace(Vector3.new(0, -0.3 - self.up * 0.8, -4) * S)
-	self.fov += (70 + fast * 16 - self.fov) * (1 - math.exp(-dt * 4))
+	self.fov += (70 + fast * 20 - self.fov) * (1 - math.exp(-dt * 4))
 	cam.CameraType = Enum.CameraType.Scriptable
-	cam.CFrame = CFrame.lookAt(self.eye, ahead)
+	self.shake = math.max((self.shake or 0) * math.exp(-dt * 9), s.shake or 0)
+	local j = self.shake * 0.05
+	cam.CFrame = CFrame.lookAt(self.eye, ahead) * CFrame.Angles((math.random() - 0.5) * j, (math.random() - 0.5) * j, -math.clamp(d.lean or 0, -0.8, 0.8) * 0.09)
 	cam.FieldOfView = self.fov
 	cam.Focus = CFrame.new(focus)
 end

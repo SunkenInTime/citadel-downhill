@@ -1,4 +1,4 @@
--- Two clients in the bike park. One rides the trampolines while the other watches.
+-- Two clients on Crown Island. One rides Cloud Line while the other watches.
 local test = game:GetService("StudioTestService")
 print("CitadelBench begin", version())
 local result = Instance.new("RemoteEvent", game:GetService("ReplicatedStorage"))
@@ -42,11 +42,11 @@ local function trial()
 	while #Players:GetPlayers() < 2 or not rider do task.wait(); assert(os.clock() < limit, "alone") end
 	while workspace:GetServerTimeNow() < start do task.wait() end
 	if me == rider then
-		me:SetAttribute("Goto", "24 31.5 -88 -0.05 21")
+		me:SetAttribute("Auto", "sky")
 		local root = me.Character.HumanoidRootPart
-		while root.Position.Z / 3.2 > -80 do task.wait(); assert(os.clock() < limit, "never left") end
+		while root.Position.Z / 3.2 > -60 do task.wait(); assert(os.clock() < limit, "never left") end
 		local peak, t, log, was = 0, os.clock(), {}, nil
-		while os.clock() - t < 7 do
+		while os.clock() - t < 11 do
 			task.wait()
 			local n = (me.Character:GetAttribute("Chain") or 0)
 			peak = math.max(peak, n)
@@ -65,7 +65,7 @@ local function trial()
 	while (hold.Position - first).Magnitude < 1 do task.wait(); assert(os.clock() < limit, "The other rider never moved") end
 	first = hold.Position
 	local t = os.clock()
-	while os.clock() - t < 5.6 do
+	while os.clock() - t < 10 do
 		task.wait()
 		local p = hold.Position
 		if last and (p - last).Magnitude > 0.05 then

@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",
+    "delaunator": "^5.0.1",
     "sharp": "0.35.6",
     "typescript": "6.0.2",
     "typescript-to-lua": "1.37.5"

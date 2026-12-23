@@ -55,6 +55,13 @@ function bounce(i: ParkItem, s: RiderState, dt: number, feedback: (text: string)
   s.vy = Math.min(24, 11 + 1.4 * Math.min(5, s.bounces - 1) + fall * (dive ? 0.32 : 0.06));
   const hs = Math.hypot(s.vx, s.vz) || 1, k = (hs + gain) / hs;
   s.vx *= k; s.vz *= k; s.speed = hs + gain;
+  if (i.kick && hs > 4) {
+    const v = Math.max(s.speed, i.kick), h = Math.atan2(-s.vx, -s.vz), off = Math.atan2(-(i.toX! - s.x), -(i.toZ! - s.z)) - h;
+    // Only for a rider already going that way. Anybody crossing the pad keeps their own line.
+    const turn = Math.atan2(Math.sin(off), Math.cos(off)), lean = Math.abs(turn) < 0.9 ? Math.max(-0.3, Math.min(0.3, turn)) : 0;
+    s.vx = -Math.sin(h + lean) * v; s.vz = -Math.cos(h + lean) * v; s.speed = v;
+    s.heading += lean;
+  }
   s.airT = 0; s.coyote = 0; s.lightBuffer = 0;
   s.popped = true; s.preloadArmed = false;
   s.takeoffX = s.x; s.takeoffZ = s.z; s.takeoffMode = 'loadedSpring';

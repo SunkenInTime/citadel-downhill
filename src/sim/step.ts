@@ -26,6 +26,8 @@ export interface SimContext {
   trickGain: number;
   /** Share of a dive's impact that a downslope landing turns into speed, on top of the usual. */
   slam: number;
+  /** A wheels-down landing never throws the rider off, from any height. It only costs speed. */
+  gentle: boolean;
   /** 0..1: how well the bike sits in another rider's slipstream. */
   slip: number;
   /** A cached course reuses colliders but every run starts its clock at zero. */
@@ -35,7 +37,7 @@ export interface SimContext {
 }
 
 export const createSimContext = (course: Course, ev: EventBus, mode: GameMode): SimContext => ({
-  course, ev, mode, pure: false, trickGain: 1, slam: 0, slip: 0, pred: newPrediction(), threadCooldown: new WeakMap(),
+  course, ev, mode, pure: false, trickGain: 1, slam: 0, gentle: false, slip: 0, pred: newPrediction(), threadCooldown: new WeakMap(),
 });
 
 const G = PHYS.G;
@@ -1239,7 +1241,7 @@ function land(s: RiderState, ctx: SimContext, g: GroundHit, inp: InputFrame) {
       speed = vt * (1 - LANDING.slamLoss);
       // (coming off the rampart is survivable from any height on its face: a hard landing, not a bail)
       // (and so is slipping off a rail: losing the balance costs the rail and a hard landing, no more)
-      if ((impact > LANDING.bailNormal || misalign > LANDING.bailMisalign) && s.immune <= 0 && s.takeoffMode !== 'wall' && !s.softLand) {
+      if ((impact > LANDING.bailNormal || misalign > LANDING.bailMisalign) && s.immune <= 0 && s.takeoffMode !== 'wall' && !s.softLand && !ctx.gentle) {
         s.speed = speed;
         doBail(s, ctx, 'slam');
         return;

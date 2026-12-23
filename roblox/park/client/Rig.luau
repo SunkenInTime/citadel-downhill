@@ -1,10 +1,10 @@
--- One rider: a chunky bike built from parts, with the player's own avatar on it. Hands and feet are
+-- One rider: the modelled bike, posed piece by piece, with the player's own avatar on it. Hands and feet are
 -- held to the bars and pedals by IKControls, so any R15 body and outfit fits.
 local Units = require(game:GetService("ReplicatedStorage").Park.Units)
+local Meshes = require(script.Parent.Meshes)
 local S = Units.studs
 local Rig = {}
 Rig.__index = Rig
-local DARK, METAL = Color3.fromRGB(32, 34, 44), Color3.fromRGB(205, 212, 225)
 local WHEEL, PIVOT = 0.36, 0.75
 local axis = { front = Vector3.new(0, WHEEL, -0.58), rear = Vector3.new(0, WHEEL, 0.56), crank = Vector3.new(0, 0.36, 0.06),
 	head = Vector3.new(0, 0.92, -0.42), seat = Vector3.new(0, 0.88, 0.3), bars = Vector3.new(0, 1.12, -0.36) }
@@ -15,40 +15,21 @@ function Rig.new(player)
 	model.Name = player.Name .. "'s bike"
 	self.model = model
 	local color = Units.bikeColor(player.UserId)
-	local function add(group, size, cf, tint, shape, material)
-		local p = Instance.new("Part")
-		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Massless = true, false, false, false, true
-		p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
-		p.Size, p.Color, p.Material = size * S, tint, material or Enum.Material.SmoothPlastic
-		if shape then p.Shape = shape end
+	-- Each piece is modelled round the bike's own origin, or round its own axle.
+	local function add(group, id, at, tint)
+		local p = Meshes.clone(id, CFrame.identity, 1, tint)
+		p.CastShadow = true
 		p.Parent = model
 		table.insert(self.parts, p)
-		table.insert(self.frames, { group = group, cf = CFrame.new(cf.Position * S) * cf.Rotation })
-		return p
+		table.insert(self.frames, { group = group, cf = CFrame.new(at * S + Meshes.centers[id]) })
 	end
-	local function tube(group, a, b, w, tint)
-		add(group, Vector3.new(w, w, (b - a).Magnitude), CFrame.lookAt((a + b) / 2, b), tint)
-	end
-	local flat = CFrame.identity
-	for _, g in { "front", "rear" } do
-		local at = CFrame.new(axis[g]) * flat
-		add(g, Vector3.new(0.15, WHEEL * 2, WHEEL * 2), at, DARK, Enum.PartType.Cylinder)
-		add(g, Vector3.new(0.17, WHEEL * 1.5, WHEEL * 1.5), at, METAL, Enum.PartType.Cylinder)
-		add(g, Vector3.new(0.18, WHEEL * 1.32, WHEEL * 1.32), at, color:Lerp(Color3.new(1, 1, 1), 0.7), Enum.PartType.Cylinder)
-		for k = 0, 2 do add(g, Vector3.new(0.19, 0.05, WHEEL * 1.4), at * CFrame.Angles(k * math.pi / 3, 0, 0), METAL) end
-	end
-	tube("frame", axis.crank, axis.head, 0.13, color)
-	tube("frame", axis.crank, axis.seat, 0.1, color)
-	tube("frame", axis.seat - Vector3.new(0, 0.1, 0), axis.head - Vector3.new(0, 0.06, 0), 0.1, color)
-	for _, side in { -1, 1 } do
-		tube("frame", axis.crank + Vector3.new(side * 0.1, 0, 0), axis.rear + Vector3.new(side * 0.12, 0, 0), 0.06, color)
-		tube("fork", axis.head + Vector3.new(side * 0.1, 0, 0), axis.front + Vector3.new(side * 0.12, 0, 0), 0.07, METAL)
-	end
-	add("frame", Vector3.new(0.2, 0.09, 0.42), CFrame.new(axis.seat + Vector3.new(0, 0.08, 0.02)), DARK)
-	tube("fork", axis.head, axis.bars, 0.09, METAL)
-	add("fork", Vector3.new(0.86, 0.07, 0.07), CFrame.new(axis.bars), METAL)
-	for _, side in { -1, 1 } do add("fork", Vector3.new(0.2, 0.1, 0.1), CFrame.new(axis.bars + Vector3.new(side * 0.36, 0, 0)), DARK) end
-	add("crank", Vector3.new(0.08, 0.26, 0.26), CFrame.new(axis.crank), METAL, Enum.PartType.Cylinder)
+	local zero = Vector3.zero
+	add("frame", "BikeFrame", zero, color)
+	add("frame", "BikeTrim", zero)
+	add("fork", "BikeFork", zero)
+	add("front", "BikeWheel", axis.front)
+	add("rear", "BikeWheel", axis.rear)
+	add("crank", "BikeCrank", axis.crank)
 	self.holder = Instance.new("Part")
 	self.holder.Name, self.holder.Anchored, self.holder.CanCollide, self.holder.CanQuery = "Hold", true, false, false
 	self.holder.Transparency, self.holder.Size, self.holder.Parent = 1, Vector3.one * 0.2, model
@@ -58,9 +39,9 @@ function Rig.new(player)
 		a.Name, a.Parent = name, self.holder
 		self.grips[name] = a
 	end
-	for _, name in { "PedalL", "PedalR" } do self[name] = add(name, Vector3.new(0.22, 0.05, 0.16), CFrame.identity, DARK) end
+	for _, name in { "PedalL", "PedalR" } do add(name, "BikePedal", zero) end
 	local tag = Instance.new("BillboardGui")
-	tag.Size, tag.StudsOffsetWorldSpace, tag.AlwaysOnTop, tag.MaxDistance = UDim2.fromOffset(200, 64), Vector3.new(0, 7.2, 0), true, 420
+	tag.Size, tag.StudsOffsetWorldSpace, tag.AlwaysOnTop, tag.MaxDistance = UDim2.fromOffset(200, 64), Vector3.new(0, 7.2, 0), false, 420
 	tag.Adornee, tag.Parent = self.holder, model
 	local label = Instance.new("TextLabel")
 	label.Size, label.BackgroundTransparency, label.RichText, label.TextScaled = UDim2.fromScale(1, 1), 1, true, true
@@ -99,6 +80,11 @@ function Rig:attach(character)
 		local ik = Instance.new("IKControl")
 		ik.Name, ik.Type, ik.SmoothTime = limb, Enum.IKControlType.Position, 0
 		ik.EndEffector, ik.ChainRoot, ik.Target = tip, start, self.grips[limb]
+		-- Elbows down and out, knees forward: how anybody sits on a bike.
+		local side, arm = if string.sub(limb, 1, 4) == "Left" then -1 else 1, string.find(limb, "Hand") ~= nil
+		local pole = Instance.new("Attachment")
+		pole.Name, pole.Position, pole.Parent = limb .. "Pole", (if arm then Vector3.new(side * 0.95, 0.55, 0.5) else Vector3.new(side * 0.5, 1.5, -1.6)) * S, self.holder
+		ik.Pole = pole
 		ik.Parent = humanoid
 		self.controls[limb] = ik
 	end
