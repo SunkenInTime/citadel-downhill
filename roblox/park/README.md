@@ -1,6 +1,6 @@
 # Crown Island
 
-A Roblox bike park on one big low-poly island. The ride is the web game's own code: the 120 Hz physics under the race's rules, the chase camera, the control curves and the way the rider moves. The world, the look and the game around it are its own. Riders are the players' own avatars.
+A Roblox bike park on one big low-poly island. The physics is the web game's own code, 120 Hz under the race's rules, with its control curves. The camera, the rider's movement and everything that sells the speed are made for this game and for a chunky avatar. The world, the look and the game around it are its own. Riders are the players' own avatars.
 
 ```powershell
 npm ci; npm --prefix roblox ci
@@ -25,8 +25,9 @@ A **chain** grows with every trick, bounce, grind, drift and big landing. It onl
 | `art/world/terrain.mjs` | The ground. The tyres ride the triangles you see, with the creases rounded off by a few centimetres (`rounded`): a hard crease throws the bike at speed |
 | `art/world/course.mjs`, `sky.mjs` | Ramps, roofs, bridges, rails. `sky.mjs` flies a rider and hangs each balloon where they land |
 | `art/world/pack.mjs` | Packs all of it into the place. Nothing is uploaded to Roblox |
+| `art/world/detail.mjs` | What makes speed visible: ruts and chips on the trails, tufts and stakes at their edges, the paths to the gates |
 | `src/world/course/island.ts` | Turns the packed numbers into a course the physics can ride |
-| `roblox/park/client` | Loading, scenery, the bike and avatar, camera, input, runs, effects, sound |
+| `roblox/park/client` | Loading, scenery, input, runs, effects, sound. `ChaseCam` is the camera, `Rig` moves the bike and decides the rider's pose, `Body` puts that pose on any R15 avatar |
 | `roblox/park/server` | Seats riders, relays poses, keeps chains, coins and best times |
 
 After changing a kit: `bash art/run.sh <kit>`, then `node art/world/models.mjs --save`. After moving anything on Cloud Line: `node art/world/sky.mjs`, then `node scripts/sim_island.mjs --coins`.

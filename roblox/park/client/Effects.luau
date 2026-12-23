@@ -26,7 +26,7 @@ function Effects.new(gui)
 		return e
 	end
 	local front = Enum.NormalId.Front
-	self.dirt = emitter(self.tyre, { Texture = FLECK, Size = fade(0.26, 0.08), Lifetime = span(0.16, 0.34), Speed = span(9, 20), SpreadAngle = Vector2.new(13, 13), Acceleration = Vector3.new(0, -62, 0), EmissionDirection = front })
+	self.dirt = emitter(self.tyre, { Texture = FLECK, Size = fade(0.19, 0.06), Lifetime = span(0.16, 0.34), Speed = span(9, 20), SpreadAngle = Vector2.new(13, 13), Acceleration = Vector3.new(0, -62, 0), EmissionDirection = front })
 	self.dust = emitter(self.tyre, { Texture = PUFF, Size = fade(0.7, 2.6), Transparency = fade(0.72, 1), Lifetime = span(0.2, 0.42), Speed = span(3, 8), SpreadAngle = Vector2.new(18, 18), EmissionDirection = front })
 	self.spark = emitter(self.tyre, { Texture = FLECK, Color = ColorSequence.new(Color3.fromRGB(255, 236, 150), Color3.fromRGB(255, 120, 40)), LightEmission = 1, LightInfluence = 0, Size = fade(0.3, 0), Lifetime = span(0.16, 0.36), Speed = span(16, 32), SpreadAngle = Vector2.new(24, 24), Acceleration = Vector3.new(0, -60, 0), EmissionDirection = front })
 	self.star = emitter(self.spot, { Texture = SHINE, Color = ColorSequence.new(Color3.fromRGB(255, 220, 90)), LightEmission = 0.8, LightInfluence = 0, Size = fade(0.8, 0), Lifetime = span(0.15, 0.25), Speed = span(8, 16), SpreadAngle = Vector2.new(180, 180) })

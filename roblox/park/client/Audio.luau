@@ -47,9 +47,9 @@ function Audio:update(s, dt, crank)
 	toward(c.p, if down then smooth(0.12, 0.44, math.abs(s.driftAngle or 0)) * 0.3 elseif s.mode == "grind" then 0.34 else 0, if down then 0.07 else 0.1)
 	c.p.PlaybackSpeed = if s.mode == "grind" then 3.4 else 1.9 + rush
 	-- Two clicks a turn, but only while the legs are pushing.
-	if crank and down and s.pedaling and speed < 17 then
+	if crank and down and s.pedaling and speed < 21 then
 		local half = math.floor(crank / math.pi)
-		if half ~= self.turn then self.turn = half; self:play("volume_slider.ogg", 0.05, 0.75) end
+		if half ~= self.turn then self.turn = half; self:play("action_footsteps_plastic.mp3", 0.035, 3.4) end
 	end
 	self.comboT -= dt
 	self.coinT -= dt
@@ -62,7 +62,8 @@ function Audio:coin()
 	self.comboT = 1.4
 	if self.coinT > 0 then return end
 	self.coinT = 0.075
-	self:play("volume_slider.ogg", 0.17, 1.3 * 2 ^ (steps[self.combo] / 12))
+	-- A long row settles to a tick under the wind instead of ringing the top note over and over.
+	self:play("volume_slider.ogg", if self.combo < #steps then 0.1 else 0.055, 1.3 * 2 ^ (steps[self.combo] / 12))
 end
 function Audio:event(e, s)
 	if e.type == "pop" then self:play("action_jump.mp3", 0.3, 1.15)

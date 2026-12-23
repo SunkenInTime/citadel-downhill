@@ -160,7 +160,7 @@ RunService:BindToRenderStep("CrownIsland", Enum.RenderPriority.Camera.Value + 1,
 	local run = runs.run
 	local mine = rigs[me] and rigs[me].rig
 	hud:update(chain.left, Chain.hold, s.speed, run and runs.names[run.id], run and runs:clock(s))
-	if mine then mine:pose(pose, dt); mine:shade(pose, course) end
+	if mine then mine:pose(pose, dt, s.apexIn); mine:shade(pose, course) end
 	if lift then rideLift(dt) else ride:camera(cam, dt, onTouch) end
 	effects:update(s, dt, chain.n, mine and mine.rear, cam, onTouch)
 	audio:update(s, dt, mine and mine.crank)

@@ -88,9 +88,9 @@ function Cam:update(cam, d, s, course, dt, touch)
 	-- ---- up and down: follow the climb without lag on a steady slope, and let bumps move the rider instead
 	if self.first then self.y, self.vy = d.y, 0
 	elseif dt > 0 then
-		self.vy += (math.clamp((d.y - self.last.Y) / dt, -40, 40) - self.vy) * (1 - math.exp(-dt / 0.2))
+		self.vy += (math.clamp((d.y - self.last.Y) / dt, -40, 40) - self.vy) * (1 - math.exp(-dt / 0.24))
 		self.y += self.vy * dt
-		self.y += (d.y - self.y) * (1 - math.exp(-dt / 0.14))
+		self.y += (d.y - self.y) * (1 - math.exp(-dt / 0.17))
 	end
 	local rise, fall
 	if mode == "air" then
@@ -102,8 +102,8 @@ function Cam:update(cam, d, s, course, dt, touch)
 		rise = math.clamp(course:heightAt(back.X, back.Z, d.y + 3) - ground, -0.6 * dist, 0.6 * dist) * 0.75
 		fall = math.clamp(course:heightAt(front.X, front.Z, d.y + 3) - ground, -4.2, 4.2) / 7 * AHEAD * 0.75
 	end
-	rise = self:ease("rise", rise, if mode == "air" then 0.28 else 0.18, dt)
-	fall = self:ease("fall", fall, if mode == "air" then 0.28 else 0.18, dt)
+	rise = self:ease("rise", rise, if mode == "air" then 0.3 else 0.24, dt)
+	fall = self:ease("fall", fall, if mode == "air" then 0.3 else 0.24, dt)
 	-- Over a crest, lift enough to see what is behind it.
 	local crest = 0
 	if mode == "ground" and speed > 5 then
@@ -119,7 +119,7 @@ function Cam:update(cam, d, s, course, dt, touch)
 	elseif self.mode == "air" and mode ~= "air" and not crashed then
 		local w = self.vel
 		local hit = math.max(0, -(w.X * d.nx + w.Y * d.ny + w.Z * d.nz))
-		self.dipV -= math.clamp((hit - 1.5) * 0.45, 0, 5)
+		self.dipV -= math.clamp((hit - 1.5) * 0.4, 0, 4)
 	end
 	local n = math.max(1, math.ceil(dt / 0.004))
 	for _ = 1, n do

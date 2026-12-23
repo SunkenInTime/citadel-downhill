@@ -13,7 +13,7 @@ local buttons = {
 	heavy = { { K.LeftShift, K.RightShift, K.ButtonB, K.ButtonL1 }, "DIVE", UDim2.new(1, -226, 1, -72), 92 },
 	trick = { { K.J, K.E, K.MouseLeftButton, K.ButtonX }, "TRICK", UDim2.new(1, -76, 1, -226), 92 },
 	style = { { K.K, K.F, K.MouseRightButton, K.ButtonY }, "FLIP", UDim2.new(1, -190, 1, -196), 92 },
-	reset = { { K.R, K.ButtonSelect }, "↺", UDim2.new(1, -60, 0, 90), 56 },
+	reset = { { K.R, K.ButtonSelect }, "↺", UDim2.new(0, 62, 0, 138), 60 },
 }
 
 function Input.new(gui)

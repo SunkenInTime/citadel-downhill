@@ -178,13 +178,15 @@ end
 --- Fade anything between the camera and the rider, quickly out and slowly back. Only looks at what is close.
 function World:clear(cam, d, dt, grinding)
 	local eye, body, wheels = cam.CFrame.Position, Units.at(d.x, d.y + 1.1, d.z), Units.at(d.x, d.y + 0.3, d.z)
+	-- And where all three will be in a moment, so a thing is gone before it matters.
+	local on = Units.at(d.vx, d.vy, d.vz) * 0.14
 	self.tick = (self.tick or 0) + 1
 	self.faded = self.faded or {}
 	if self.tick % 2 == 0 then
 		for _, f in self.faded do f.want = false end
 		local function test(part)
-			if (part.Position - eye).Magnitude > 34 * S + part.Size.Magnitude / 2 then return end
-			if between(part, eye, body, 0.8) or between(part, eye, wheels, 0.4) then
+			if (part.Position - eye).Magnitude > 9 * S + part.Size.Magnitude / 2 then return end
+			if between(part, eye, body, 0.8) or between(part, eye, wheels, 0.4) or between(part, eye + on, wheels + on, 0.8) or between(part, body, wheels + on, 0.4) then
 				local f = self.faded[part]
 				if not f then f = { was = part.Transparency, k = 0 }; self.faded[part] = f end
 				f.want, f.hold = true, 0.08
@@ -192,8 +194,14 @@ function World:clear(cam, d, dt, grinding)
 		end
 		for _, c in self.cells do
 			if math.abs(c.at.X - eye.X) < 95 * S and math.abs(c.at.Z - eye.Z) < 95 * S then
-				for i = 1, c.nearShown do test(c.nearParts[i]) end
-				for i = 1, c.smallShown do local p = c.smallParts[i]; if p.Size.Y > 3 then test(p) end end
+				-- Only what is tall enough to reach the sightline: never fences, flowers or stones.
+				local tall = c.tall
+				if not tall or c.tallOf ~= c.nearShown then
+					tall = {}
+					for i = 1, c.nearShown do local p = c.nearParts[i]; if p.Size.Y > 1.7 * S and p.Name ~= "Fence" and p.Name ~= "LampPost" then table.insert(tall, p) end end
+					c.tall, c.tallOf = tall, c.nearShown
+				end
+				for _, p in tall do test(p) end
 			end
 		end
 		for _, p in self.block do if not (grinding and p.Name:sub(1, 6) == "Dragon") then test(p) end end

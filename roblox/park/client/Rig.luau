@@ -79,6 +79,7 @@ local function lift(f, k) return CFrame.new(f * S) * k * CFrame.new(-f * S) end
 local ID = CFrame.identity
 -- The cranks lie flat at 0 and half a turn. The left pedal is at the bottom a quarter turn before 0.
 local TAU, LEVEL = math.pi * 2, 0
+local SPUN = 21 -- m/s where the legs can no longer keep up, and the rider settles into the attack crouch
 local STEER = Vector3.new(0, 0.962, 0.275).Unit -- the modelled fork's own line, through axis.head
 local function mix(a, b, k) return a + (b - a) * k end
 local function smooth(a, b, x) local t = math.clamp((x - a) / (b - a), 0, 1) return t * t * (3 - 2 * t) end
@@ -104,7 +105,7 @@ function Rig:spring(key, to, omega, zeta, dt)
 end
 --- The cranks follow the pedalling, and coast to level. Through a corner the outside pedal drops.
 function Rig:cranks(s, lean, dt)
-	if s.pedal > 0.5 and s.speed < 17 then
+	if s.pedal > 0.5 and s.speed < SPUN then
 		-- Pick the stroke up from wherever the pedals are, always forwards.
 		self.off = wrap(self.off) * math.exp(-1.5 * dt)
 		self.crank = s.pedalPhase + self.off
@@ -121,8 +122,8 @@ function Rig:cranks(s, lean, dt)
 	self.off = wrap(self.crank - s.pedalPhase)
 end
 
---- `s` is the physics' own snapshot, in metres and radians.
-function Rig:pose(s, elapsed)
+--- `s` is the physics' own snapshot, in metres and radians. `lip` is the seconds to a take-off, when known.
+function Rig:pose(s, elapsed, lip)
 	local here = Vector3.new(s.x, s.y, s.z)
 	local reset = not self.last or (here - self.last).Magnitude > MOTION.teleport
 	self.last = here
@@ -147,10 +148,10 @@ function Rig:pose(s, elapsed)
 	self.joint = (self.joint + s.speed * dt / GRIND.jointPitch) % 1
 	local knock = grind * (1 + RAIL.knockSlide * railSlide) * math.exp(-self.joint * 5) * math.sin(math.min(1, self.joint * 6) * math.pi)
 	-- A slide turns the bike about its front tyre, so the back steps out.
-	local at = Units.at(s.x + ahead * (math.sin(yaw) - math.sin(s.heading)), s.y + knock * RAIL.knock + axis.front.Z * math.sin(dip), s.z + ahead * (math.cos(yaw) - math.cos(s.heading)))
+	local at = Units.at(s.x + ahead * (math.sin(yaw) - math.sin(s.heading)), s.y + knock * RAIL.knock + axis.front.Z * math.sin(dip) + smooth(0, 0.18, s.bailTime or 0) * 0.42, s.z + ahead * (math.cos(yaw) - math.cos(s.heading)))
 	-- Out of the saddle, the bike swings under the rider with every stroke.
-	local turning = self:ease("turning", if s.pedal > 0.5 and s.speed < 17 then 1 else 0, 7, dt)
-	local sprint = turning * (1 - smooth(9, 17, s.speed))
+	local turning = self:ease("turning", if s.pedal > 0.5 and s.speed < SPUN then 1 else 0, 7, dt)
+	local sprint = turning * (1 - smooth(10, SPUN, s.speed))
 	local sway = math.cos(self.crank) * sprint * -0.12
 	local rest = self:ease("rest", if s.speed < 0.6 and s.pedal < 0.5 and s.air < 0.5 then 1 else 0, 5, dt)
 	local bail = s.bailTime or 0
@@ -179,11 +180,11 @@ function Rig:pose(s, elapsed)
 	workspace:BulkMoveTo(self.parts, cfs, Enum.BulkMoveMode.FireCFrameChanged)
 	self.holder.CFrame = base
 	self.rear, self.front = base * (groups.rear * (axis.rear * S)), base * (groups.front * (axis.front * S))
-	self.facing = yaw
+	self.facing, self.up = yaw, (base * groups.frame).UpVector
 
 	if self.body then self.body:pose(self:ride(s, dt, base, groups, feet, {
 		air = air, drift = math.max(drift, railSlide), grind = grind * (1 - railSlide), manual = manual, sprint = sprint, turning = turning, fast = fast,
-		carve = carve, shoulder = shoulder, hip = hip, squash = squash, drop = drop, sway = sway, rest = rest, scrub = scrub, bail = bail,
+		carve = carve, shoulder = shoulder, hip = hip, squash = squash, drop = drop, sway = sway, rest = rest, lip = if lip and lip < 0.32 and s.air < 0.5 and s.pitch > 0.06 and s.speed > 8 then 1 else 0, scrub = scrub, bail = bail,
 	})) end
 end
 
@@ -192,11 +193,14 @@ function Rig:ride(s, dt, base, groups, feet, w)
 	local tuck, curl, stay = s.tuck, math.clamp(s.trickCurl, 0, 1), 1 - w.air
 	local inside = if s.driftAngle + s.railYaw < 0 then -1 else 1
 	local brake = self:ease("brake", s.brake * smooth(1.5, 7, s.speed) * (1 - s.air), 9, dt) * (1 - w.drift)
-	local rush = smooth(7, 27, s.speed) -- how far into the attack crouch
+	local rush = smooth(8, 27, s.speed) -- how far into the attack crouch
 	local rest = w.rest
 
+	-- Over rough ground the weight never sits still: a slow shift from side to side that grows with speed.
+	local restless = math.sin((self.clock or 0) * 3.1) * math.sin((self.clock or 0) * 1.3 + 1) * rush * stay * (1 - w.drift)
 	-- Hips (height, back) and how far the chest folds forward: start from coasting, then lean on whatever is happening.
-	local y, z, fold = mix(0.8, 0.76, rush), mix(0.22, 0.31, rush), mix(0.46, 0.74, rush)
+	-- (This torso is short: with the hips low the shoulders end up under the bars. Low means folded, hips high and back.)
+	local y, z, fold = mix(0.84, 0.82, rush), mix(0.18, 0.38, rush), mix(0.34, 0.9, rush)
 	local function toward(k, y1, z1, f1) y, z, fold = mix(y, y1, k), mix(z, z1, k), mix(fold, f1, k) end
 	toward(rest, 0.8, 0.27, 0.2)
 	toward(w.sprint, 0.86, 0.04, 0.68)
@@ -204,13 +208,14 @@ function Rig:ride(s, dt, base, groups, feet, w)
 	toward(w.manual, 0.8, 0.46, 0.3)
 	toward(w.drift, 0.72, 0.27, 0.74)
 	toward(w.grind, 0.7, 0.25, 0.6)
-	toward(w.air, 0.8, 0.2, 0.58)
-	toward(tuck, 0.66, 0.34, 1.16)
-	toward(curl, 0.68, 0.16, 1.1)
+	toward(w.air, 0.82, 0.24, 0.62)
+	toward(self:ease("tuckPose", tuck, 11, dt), 0.85, 0.46, 1.12)
+	toward(curl, 0.74, 0.2, 1.05)
 	y += math.clamp(s.trickFeet, 0, 1) * 0.12
 	-- Legs reach for the ground on the way down, and fold when it arrives.
-	y += w.air * (1 - tuck) * smooth(3, 10, -s.vy) * 0.07 - math.max(0, w.squash) * 0.15 - math.min(0, w.squash) * 0.2 - w.drop
-	fold += math.max(0, w.squash - tuck * 0.6) * 0.22 + math.min(0, w.squash) * 0.35
+	y += w.air * (1 - tuck) * smooth(3, 10, -s.vy) * 0.07 - math.max(0, w.squash - tuck * 0.7) * 0.2 - math.min(0, w.squash) * 0.32 - w.drop
+		- w.air * (1 - tuck) * smooth(1, 6, s.vy) * 0.09 - self:ease("load", w.lip, 16, dt) * 0.12
+	fold += math.max(0, w.squash - tuck * 0.6) * 0.22 + math.min(0, w.squash) * 0.5 + w.lip * 0.16
 	-- Weight arrives late and overshoots a little.
 	y = self:spring("hipY", y, 21, 0.62, dt)
 	z = self:spring("hipZ", z, 12, 0.72, dt)
@@ -218,13 +223,21 @@ function Rig:ride(s, dt, base, groups, feet, w)
 	-- The trail comes up through the bars at speed.
 	self.clock = (self.clock or 0) + dt
 	local buzz = smooth(16, 36, s.speed) * stay * (1 - 0.6 * tuck) * 0.008
-	y += (math.sin(self.clock * 57) + math.sin(self.clock * 83)) * buzz * 0.5 + (s.bobTarget or 0) * 0.6
+	y += (math.sin(self.clock * 57) + math.sin(self.clock * 83)) * buzz * 0.5 + (s.bobTarget or 0) * 1.3
+
+	-- Arms push down on the bars, never hang from them: the shoulders stay over the grips, but for the moment of a landing.
+	local tall = self.body.torso / S
+	local least = 1.27 - 0.2 * math.max(0, w.squash - tuck * 0.7) - 0.06 * curl
+	if y + tall * math.cos(fold) < least then
+		y = math.max(y, least - tall * 0.94)
+		fold = math.acos(math.clamp((least - y) / tall, -1, 1))
+	end
 
 	-- In a turn the bike goes over and the rider stays up: hips out over the outside pedal, chest level, inside knee open.
 	local lean = w.carve * stay
-	local x = math.sin(w.hip) * -0.13 * stay - 0.05 * inside * w.drift + math.cos(self.crank) * w.sprint * 0.065
-	local level = lean * mix(0.7, 0.5, w.fast) * (1 - w.drift * 0.6) + w.sway * 0.9
-	local twist = (s.driftAngle + s.railYaw) * 0.55 + s.whip * PHYS.whipYaw * (1 - w.scrub) * 0.5 - (s.steer * 0.12 + lean * 0.22) * (1 - w.drift)
+	local x = math.sin(w.hip) * -0.13 * stay + restless * 0.035 - 0.05 * inside * w.drift + math.cos(self.crank) * w.sprint * 0.065
+	local level = lean * mix(mix(0.7, 0.5, w.fast), 0.72, w.drift) + w.sway * 0.9 - restless * 0.07
+	local twist = (s.driftAngle + s.railYaw) * 0.32 + s.whip * PHYS.whipYaw * (1 - w.scrub) * 0.5 - (s.steer * 0.12 + lean * 0.22) * (1 - w.drift)
 	local hips = CFrame.Angles(0, twist * 0.35, 0) * CFrame.Angles(0, 0, level * 0.4 + s.trickRoll * 0.25) * CFrame.Angles(-fold * 0.42, 0, 0)
 	local spine = CFrame.Angles(-fold * 0.58, 0, 0) * CFrame.Angles(0, twist * 0.65, level * 0.6)
 
@@ -238,20 +251,20 @@ function Rig:ride(s, dt, base, groups, feet, w)
 
 	local out = {}
 	-- A tabletop, a barspin or a tailwhip takes hands or feet off the bike. A slide puts the inside foot out.
-	local wide = mix(0.4, 0.75, rush) + 0.2 * w.drift - 0.4 * tuck
+	local wide = mix(0.4, 0.75, rush) + 0.15 * w.drift - 0.75 * tuck
 	for side, name in { [-1] = "LeftHand", [1] = "RightHand" } do
 		local grip = groups.fork * ((axis.bars + Vector3.new(side * 0.34, 0.06, 0.05)) * S)
 		local free = Vector3.new(side * 0.72, 1.5, -0.25) * S
 		-- One hand lets go first and the other catches first.
 		local off = smooth(if side == -1 then 0 else 0.25, if side == -1 then 0.75 else 1, s.trickHands)
 		-- Elbows out and up, the one on the outside of the turn higher.
-		out[name] = { at = grip:Lerp(free, off):Lerp(Vector3.new(side * 1.05, 1.62, 0.1) * S, math.clamp(s.arms, 0, 1)), pole = Vector3.new(side * math.max(0.1, wide), -0.85 + 0.25 * rush - 0.15 * tuck - side * lean * 0.7, 0.35) }
+		out[name] = { at = grip:Lerp(free, off):Lerp(Vector3.new(side * 1.05, 1.62, 0.1) * S, math.clamp(s.arms, 0, 1)), pole = Vector3.new(side * math.max(-0.05, wide), -0.85 + 0.25 * rush - 0.5 * tuck - side * lean * 0.7, 0.35) }
 	end
 	for side, name in { [-1] = "LeftFoot", [1] = "RightFoot" } do
 		local on, flat = feet[side], 0.12 * (1 - w.turning) + math.sin(self.crank) * side * 0.22 * w.turning
-		local dab = if side == inside then smooth(0.35, 0.8, w.drift) * stay else 0
+		local dab = if side == inside then smooth(0.4, 0.9, self:ease("dab" .. side, w.drift, 7, dt)) * stay else 0
 		if side == -1 then dab = math.max(dab, rest) end
-		local floor = Vector3.new(side * mix(0.5, 0.36, rest), 0.02 + RAIL.footUp * w.grind + 0.35 * math.tan(math.min(0.8, math.abs(s.lean))) * (1 - rest), mix(-0.34, 0.12, rest))
+		local floor = Vector3.new(side * mix(0.62, 0.36, rest), 0.02 + RAIL.footUp * w.grind + 0.35 * math.tan(math.min(0.8, math.abs(s.lean))) * (1 - rest), mix(-0.34, 0.12, rest))
 		if dab > 0 then on = on:Lerp(floor, dab) end
 		-- A tailwhip kicks one leg out and tucks the other up out of the frame's way.
 		on = on:Lerp(if side == 1 then Vector3.new(0.62, 0.66, 0.2) else Vector3.new(-0.3, 0.78, 0.42), math.clamp(s.trickFeet, 0, 1) * (1 - dab))
@@ -305,30 +318,30 @@ end
 function Rig:shade(s, course)
 	if not self.blobs then
 		self.blobs = {}
-		for i = 1, 2 do
+		for i = 1, 3 do
 			local p = Instance.new("Part")
 			p.Name, p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = "Contact", true, false, false, false, false
-			p.Material, p.Color, p.Size = Enum.Material.SmoothPlastic, Color3.fromRGB(28, 24, 48), Vector3.one
+			p.Material, p.Color, p.Size = Enum.Material.Neon, Color3.fromRGB(20, 18, 44), Vector3.one
 			local m = Instance.new("SpecialMesh")
 			m.MeshType, m.Scale, m.Parent = Enum.MeshType.Sphere, Vector3.new(0.2, 0.09, 0.5) * S, p
 			p.Parent = self.model
 			self.blobs[i] = { part = p, mesh = m }
 		end
 	end
-	for i, wheel in { self.rear, self.front } do
-		local b = self.blobs[i]
-		local at = wheel / S
-		local hit = course:groundAt(at.X, at.Z, at.Y + 0.3, self.hit or {})
+	local ahead = Vector3.new(-math.sin(self.facing), 0, -math.cos(self.facing))
+	local function lay(b, p, w, l, clear)
+		local hit = course:groundAt(p.X, p.Z, p.Y + 0.4, self.hit or {})
 		self.hit = hit
-		local gap = at.Y - 0.36 - hit.h
 		local up = Vector3.new(hit.nx, hit.ny, hit.nz)
-		-- Tight and dark at the tyre, spreading and fading as it leaves the ground.
-		local k = math.clamp(gap / 5, 0, 1)
-		b.mesh.Scale = Vector3.new(0.2 + k * 0.5, 0.09, 0.5 + k * 0.3) * S
-		b.part.Transparency = 0.38 + 0.46 * smooth(0, 1, math.clamp(gap / 0.8, 0, 1)) + 0.16 * smooth(5, 12, gap)
-		local ahead = Vector3.new(-math.sin(s.heading - s.driftAngle), 0, -math.cos(s.heading - s.driftAngle))
-		b.part.CFrame = CFrame.lookAlong(Vector3.new(at.X, hit.h + 0.05, at.Z) * S, ahead - up * ahead:Dot(up), up)
+		b.mesh.Scale = Vector3.new(w, 0.09, l) * S
+		b.part.CFrame = CFrame.lookAlong(Vector3.new(p.X, hit.h + 0.05, p.Z) * S, ahead - up * ahead:Dot(up), up)
+		b.part.Transparency = clear(p.Y - hit.h)
 	end
+	-- Where a leaned tyre really touches, not under its axle.
+	for i, wheel in { self.rear, self.front } do
+		lay(self.blobs[i], (wheel - self.up * 0.36 * S) / S, 0.2, 0.5, function(gap) return 0.38 + 0.62 * smooth(0.02, 0.35, gap) end)
+	end
+	lay(self.blobs[3], (self.rear + self.front) / 2 / S - Vector3.new(0, 0.36, 0), 0.8, 1.7, function(gap) return 1 - 0.24 * smooth(0.25, 0.7, gap) * (1 - smooth(5, 14, gap)) end)
 end
 
 --- The joints take the pose when the engine is about to move them.
