@@ -33,7 +33,7 @@ export function layout({ T, H }) {
 
   // Three nests before the gates (roblox/park/shared/Eggs.luau has the same places), and a plinth for each dragon.
   for (const x of [-25.5, 6.5, 38.5]) { prop('Nest', x, H(x, 31) - 0.06, 31, x * 0.2); keep(x, 31, 4); }
-  for (const x of [0.6, -2.9, 19.4, 22.9]) for (let g = 0; g < 4; g++) { const d = 990 + g * 5.6; prop('HatchPad', x, H(x, d) - 0.02, d, 0, 0.8); post(x, d, 0.95, H(x, d) - 1, H(x, d) + 0.6); keep(x, d, 2); }
+  for (const x of [0.6, -2.9, 26, 29.5]) for (let g = 0; g < 4; g++) { const d = 990 + g * 5.6; prop('HatchPad', x, H(x, d) - 0.02, d, 0, 0.8); post(x, d, 0.95, H(x, d) - 1, H(x, d) + 0.6); keep(x, d, 2); }
   // The boards behind the shop pads. Heist.luau writes on them.
   for (const x of [-20, -13, -6, 10, 17, 24]) { prop('HatchSign', x, H(x, 1022) - 0.05, 1022, 0, 1.9); post(x, 1022, 0.7, H(x, 1022) - 1, H(x, 1022) + 4); keep(x, 1021, 4); }
 

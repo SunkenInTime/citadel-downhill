@@ -44,7 +44,7 @@ Eggs.lead = { start = 45, quiet = 20, shadow = 30, close = 15, snatch = 2, shake
 Eggs.warmth = {
 	Barspin = 2, Tailwhip = 2, Tabletop = 2, ["X-up"] = 2, Banner = 1, ["180"] = 2, ["360"] = 3, ["540"] = 4, ["720"] = 5, ["900"] = 5, ["1080"] = 5,
 	Backflip = 3, Frontflip = 3, ["Double Backflip"] = 5, ["Double Frontflip"] = 5,
-	Grind = 2, Drift = 1, ["Rail slide"] = 1, Manual = 1, ["Big air"] = 1, ["Fire hop"] = 2, Ducked = 2,
+	Grind = 2, Drift = 1, ["Rail slide"] = 1, Manual = 1, ["Big air"] = 1, Bounce = 1, ["Fire hop"] = 2, Ducked = 2,
 }
 --- What an egg may ask for, easy ones first. `from` is how many dragons before it starts asking.
 Eggs.cravings = {
@@ -62,10 +62,10 @@ Eggs.cravings = {
 }
 --- Bought at the harbour. `by` is the gain a level.
 Eggs.upgrades = {
-	{ id = "straps", name = "Straps", say = "Crashes cost less warmth", prices = { 150, 900 } },
-	{ id = "blanket", name = "Blanket", say = "Eggs start warmer", prices = { 200, 800, 2600 } },
-	{ id = "tyres", name = "Soft tyres", say = "She wakes up later", prices = { 100, 300, 900, 2200 } },
-	{ id = "arms", name = "Long arms", say = "Grab from further away", prices = { 80, 240, 700, 1800 } },
+	{ id = "straps", name = "Straps", say = "Crashes cost less warmth", prices = { 150, 1500 } },
+	{ id = "blanket", name = "Blanket", say = "Eggs start warmer", prices = { 200, 1200, 6000 } },
+	{ id = "tyres", name = "Soft tyres", say = "She wakes up later", prices = { 100, 400, 1800, 7000 } },
+	{ id = "arms", name = "Long arms", say = "Dropped eggs jump to you", prices = { 80, 300, 1200, 5000 } },
 	{ id = "paint", name = "Bike paint", say = "A new colour", prices = { 60, 60, 60, 60, 60, 60, 60, 60 }, loop = true },
 	{ id = "trail", name = "Trail", say = "A new trail", prices = { 120, 120, 120, 120, 120, 120 }, loop = true },
 }

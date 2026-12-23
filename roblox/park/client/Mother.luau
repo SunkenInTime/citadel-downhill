@@ -10,7 +10,7 @@ Mother.__index = Mother
 local BED = { x = 19.5, z = -24, turn = 0.9 } -- where she sleeps, between two of the gates
 local function smooth(a, b, x) local t = math.clamp((x - a) / (b - a), 0, 1) return t * t * (3 - 2 * t) end
 -- Fire only where there is road to dodge on: never over a gap, a landing or the roofs.
-local OPEN = { easy = { { -120, -560 }, { -640, -930 } }, jumps = { { -165, -262 }, { -478, -575 }, { -885, -945 } } }
+local OPEN = { easy = { { -120, -560 }, { -640, -930 } }, jumps = { { -148, -286 }, { -452, -505 }, { -880, -955 } } }
 local MEET = 2.6 -- seconds from first sight of her to when she goes over your head
 
 function Mother.new(course, paths, audio)
@@ -31,7 +31,7 @@ function Mother:wake(family, quiet, late, streak, gentle)
 	self.held = late or 0 -- seconds before she sets off
 	self.gentle = gentle
 	self.state, self.t = "wake", 0
-	self.next, self.calm, self.low, self.lowT = if gentle then 14 else 9, 0, 0, 0
+	self.next, self.calm, self.low, self.lowT = if gentle then 14 else 4, 0, 0, 0
 	self.turn = 0
 	self.snatch = nil
 end
@@ -120,7 +120,7 @@ function Mother:ignite(s, further, side)
 	flame.Lifetime, flame.Speed, flame.SpreadAngle = NumberRange.new(0.35, 0.7), NumberRange.new(9, 17), Vector2.new(10, 10)
 	flame.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 5), NumberSequenceKeypoint.new(1, 0.8) })
 	flame.Color = ColorSequence.new(Color3.fromRGB(255, 190, 60), Color3.fromRGB(232, 48, 20))
-	flame.LightEmission, flame.LightInfluence, flame.EmissionDirection, flame.Rotation, flame.Parent = 0.35, 0, Enum.NormalId.Top, NumberRange.new(0, 360), p
+	flame.LightEmission, flame.LightInfluence, flame.EmissionDirection, flame.Rotation, flame.Parent = 0.75, 0, Enum.NormalId.Top, NumberRange.new(0, 360), p
 	table.insert(self.strips, { part = p, glow = glow, flame = flame, x = cx, z = cz, dx = dx, dz = dz, wide = wide, t = 0, warn = 1.5, last = 3.6 + further / 14, top = y })
 	return true, Units.at(cx, y, cz), Vector3.new(dx, 0, dz)
 end
@@ -194,12 +194,12 @@ function Mother:update(s, d, dt, now, carrying, eye)
 			-- Something to look at, now and then, when there is time to look.
 			if not self.act then
 				self.next -= dt
-				if self.next <= 0 and s.mode == "ground" and s.speed > 9 then
+				if self.next <= 0 and s.speed > 9 and (s.mode == "ground" or self.next < -5) then
 					-- What she does next. Never the same thing twice running, and never where there is no room for it.
 					local fires = self.family.fires
-					local plan = if self.gentle or self.last == "swoop" and fires == 0 then "pass" elseif fires > 0 and self.last ~= "fire" then "fire" else "swoop"
+					local plan = if self.gentle or s.mode ~= "ground" or self.last == "swoop" and fires == 0 then "pass" elseif fires > 0 and self.last ~= "fire" then "fire" else "swoop"
 					local done = false
-					if plan == "fire" and self:clear(s, 78 + (fires - 1) * 26) then
+					if plan == "fire" and self:clear(s, math.clamp(s.speed * 2.5, 34, 78) + 6) then
 						local side, first = if math.random() < 0.5 then -1 else 1, nil
 						for n = 1, fires do
 							local lit, where, way = self:ignite(s, (n - 1) * 26, side)
@@ -208,7 +208,7 @@ function Mother:update(s, d, dt, now, carrying, eye)
 						end
 						if first then done = true; self.act = { kind = "fire", t = 0, at = first[1], way = first[2], from = here }; self.audio:roar(0.6) end
 					elseif plan == "swoop" then
-						local ok, name, i = self:clear(s, s.speed * MEET + 20)
+						local ok, name, i = self:clear(s, s.speed * MEET + 4)
 						if ok then done = true; self.act = { kind = "swoop", t = 0, name = name, i = i }; self.audio:roar(0.8) end
 					end
 					if done then self.last = plan; self.next = 13 - fires * 2 + math.random() * 4
@@ -310,15 +310,16 @@ function Mother:draw(here, facing, d, dt, eye)
 			local k = if self.snatch then self.snatch / L.snatch else 1
 			if not self.snatch and not a.off then a.off = 0 end
 			if a.off then a.off += dt end
-			local up = 11 - 6.2 * smooth(0, 1, k) + (if a.off then 22 * smooth(0, 1.2, a.off) else 0)
-			local p = here + (facing * (-3 + 5 * smooth(0, 0.6, k) + (if a.off then 14 * smooth(0, 1.2, a.off) else 0)) + Vector3.yAxis * up) * S
-			self.body:pose(CFrame.lookAlong(p, facing) * CFrame.Angles(if a.off then 0.6 else -0.12, 0, math.sin(t * 5) * 0.08), dt, { flap = 1, beat = 2.4, jaw = if a.off then 0.9 else 0.35, look = if a.off then p + facing * 60 * S else here, claws = if a.off then 0 else 1 })
+			local up = 11 - 6.2 * smooth(0, 1, k) + (if a.off then 34 * smooth(0, 1.1, a.off) else 0)
+			local p = here + (facing * (-3 + 5 * smooth(0, 0.6, k) + (if a.off then 14 * smooth(0, 1.2, a.off) else 0)) + Vector3.yAxis * up + right * (if a.off then 16 * smooth(0, 1.2, a.off) else 0)) * S
+			-- Nose down, so her tail stays up out of the view.
+			self.body:pose(CFrame.lookAlong(p, facing) * CFrame.Angles(if a.off then -0.05 else -0.16, 0, math.sin(t * 5) * 0.08), dt, { flap = 1, beat = 2.4, jaw = if a.off then 0.9 else 0.35, look = if a.off then p + facing * 60 * S else here, claws = if a.off then 0 else 1 })
 			if a.off and a.off > 1.4 then self.act = nil end
 		elseif a.kind == "away" then
 			-- Home with it, up over the trail where you can watch it go.
-			local p = a.from + (a.dir * (4 + 24 * t) + Vector3.yAxis * (5 + 3 * t + 5.5 * t * t)) * S
+			local p = a.from + (a.dir * (4 + 24 * t) + Vector3.yAxis * (6 + 7 * t + 5.5 * t * t)) * S
 			self.claw = CFrame.lookAlong(p, a.dir) * CFrame.new(0, -2.6 * S, 1.6 * S)
-			self.body:pose(CFrame.lookAlong(p, (a.dir + Vector3.yAxis * 0.4).Unit), dt, { flap = 1, beat = 1.9, jaw = 0.2, look = p + a.dir * 80 * S, claws = 1 })
+			self.body:pose(CFrame.lookAlong(p, (a.dir + Vector3.yAxis * 0.06).Unit), dt, { flap = 1, beat = 1.9, jaw = 0.2, look = p + a.dir * 80 * S, claws = 1 })
 			if t > 4 then self.act = nil; self.claw = nil end
 		end
 		return

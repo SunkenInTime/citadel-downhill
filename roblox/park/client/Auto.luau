@@ -22,7 +22,9 @@ return function(id, data, asks)
 		out.down = if s.speed > limit + 1 and s.mode == "ground" and math.abs(out.steer) < 0.34 then 0.8 else 0
 		out.pitch = -out.up
 		if not asks then return end
-		if asks() == "Manual" and s.mode == "ground" then out.trick = true end
+		local wish, alarm = asks()
+		if (wish == "Manual" or alarm == "shake") and alarm ~= "duck" and s.mode == "ground" then out.trick = true end
+		if alarm == "duck" then out.heavy = 1 end
 		if s.mode ~= "air" then trick = nil return end
 		local left = if s.predLand.valid then s.predLand.t else 0
 		if not trick and s.airT > 0.08 and s.airT < 0.3 and left > 0.75 then

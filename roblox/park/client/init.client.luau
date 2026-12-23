@@ -58,7 +58,14 @@ ride.onEvent = function(e, s)
 end
 ride.onSplash = function(x, y, z) effects:splashAt(Units.at(x, y, z)); audio:splash(); chain:finish(false); if heist then heist:moved("splash", ride.s) end end
 runs.onStart = function(id, name) hud:clear(); audio:chime(1) end
-runs.onFinish = function(id, name, took, best, coins) hud:result(name, Units.lines[id], took, best, coins); effects:confetti(ride.s); audio:chime(4) end
+runs.onFinish = function(id, name, took, best, coins)
+	local function say() hud:result(name, Units.lines[id], took, best, coins) end
+	-- With an egg aboard, the egg goes first and the time is told after.
+	if heist and heist.egg then heist.after = say return end
+	say()
+	effects:confetti(ride.s)
+	audio:chime(4)
+end
 runs.onCoin = function(n, at) hud:coin(n); effects:coin(at); audio:coin() end
 -- The lift is a flight back up the cable: the best view of the island there is.
 ride.onLift = function()
@@ -120,9 +127,10 @@ if RunService:IsStudio() then
 	me:GetAttributeChangedSignal("Auto"):Connect(function()
 		local id = me:GetAttribute("Auto")
 		if not id or id == "" then ride.auto = nil return end
-		ride:place({ x = ({ easy = -20, jumps = 0, sky = 25 })[id], y = 200, z = -16, heading = 0 })
-		ride.auto = require(script.Auto)(id, data, if me:GetAttribute("Flair") then function() return heist.craving and heist.craving.trick end else nil)
+		ride:place({ x = ({ easy = -20, jumps = 0, sky = 32 })[id], y = 200, z = -16, heading = 0 })
+		ride.auto = require(script.Auto)(id, data, if me:GetAttribute("Flair") then function() return heist.craving and heist.craving.trick, heist.mother:alarm() end else nil)
 	end)
+	me:GetAttributeChangedSignal("Crash"):Connect(function() if me:GetAttribute("Crash") then require(Engine.sim.step):doBail(ride.s, ride.ctx, "test") end end)
 	me:SetAttribute("LoadParts", string.format("began %.1f unpack %.1f meshes %.1f (%d frames, worst %d ms) scenery %.1f", began - boot, t1 - began, t2 - t1, frames, slow * 1000, os.clock() - t2))
 	me:SetAttribute("LoadSeconds", os.clock() - began)
 end

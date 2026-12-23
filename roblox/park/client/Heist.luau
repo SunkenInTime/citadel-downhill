@@ -19,8 +19,11 @@ local function make(class, props, parent)
 	o.Parent = parent
 	return o
 end
+-- Labels in the world are sized in pixels, so a phone gets smaller ones: never so small they cannot be read.
+local K = math.clamp(workspace.CurrentCamera.ViewportSize.Y / 640, 0.68, 1.2)
+local function px(size) return math.max(14, math.round(size * K)) end
 local function words(parent, size, color, place)
-	local t = make("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), FontFace = FONT, TextSize = size, TextColor3 = color, Text = "" }, parent)
+	local t = make("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), FontFace = FONT, TextSize = if parent:IsA("SurfaceGui") then size else px(size), TextColor3 = color, Text = "" }, parent)
 	for k, v in place or {} do t[k] = v end
 	return t
 end
@@ -28,12 +31,12 @@ local function anchor(name)
 	return make("Part", { Name = name, Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Transparency = 1, Size = Vector3.one * 0.2 }, workspace)
 end
 local function board(at, w, h, up, far)
-	return make("BillboardGui", { Adornee = at, Size = UDim2.fromOffset(w, h), StudsOffsetWorldSpace = Vector3.new(0, up, 0), MaxDistance = far or 300, LightInfluence = 0, AlwaysOnTop = false }, at)
+	return make("BillboardGui", { Adornee = at, Size = UDim2.fromOffset(w * K, h * K), StudsOffsetWorldSpace = Vector3.new(0, up, 0), MaxDistance = far or 300, LightInfluence = 0, AlwaysOnTop = false }, at)
 end
 --- The harbour: where the dragons live and what can be bought. The nests' plinths are placed by art/world/course.mjs.
 local function roostAt(key)
 	local family, grade = math.ceil(key / 4), (key - 1) % 4 + 1
-	return ({ 0.6, -2.9, 19.4, 22.9 })[family], -990 - (grade - 1) * 5.6
+	return ({ 0.6, -2.9, 26, 29.5 })[family], -990 - (grade - 1) * 5.6
 end
 local SHOP = { { -20, -1019 }, { -13, -1019 }, { -6, -1019 }, { 10, -1019 }, { 17, -1019 }, { 24, -1019 } }
 
@@ -49,13 +52,18 @@ function Heist.new(kit)
 	-- the bubble over the egg
 	self.tag = anchor("EggTag")
 	local b = board(self.tag, 236, 80, 0, 120)
-	b.Enabled = false
+	b.Enabled, b.SizeOffset = false, Vector2.new(0.5, 0) -- it hangs from its left edge, so it never covers the rider
 	local f = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, b)
 	make("UICorner", { CornerRadius = UDim.new(0, 16) }, f)
 	make("UIStroke", { Thickness = 3, Color = INK }, f)
 	local tip = make("Frame", { Size = UDim2.fromOffset(18, 18), Position = UDim2.new(0, 0, 0.62, 0), AnchorPoint = Vector2.new(0.5, 0.5), Rotation = 45, BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 0 }, f)
-	self.want = words(f, 30, INK, { Size = UDim2.fromScale(1, 0.6), ZIndex = 2 })
+	self.want = words(f, 30, INK, { Size = UDim2.fromScale(0.9, 0.5), Position = UDim2.fromScale(0.05, 0.07), ZIndex = 2 })
 	self.how = words(f, 17, Color3.fromRGB(96, 88, 128), { Size = UDim2.fromScale(1, 0.36), Position = UDim2.fromScale(0, 0.55), ZIndex = 2 })
+	-- Long help shrinks to fit instead of running over the edge.
+	self.how.TextScaled, self.how.Size, self.how.Position = true, UDim2.fromScale(0.9, 0.34), UDim2.fromScale(0.05, 0.55)
+	make("UITextSizeConstraint", { MaxTextSize = px(17) }, self.how)
+	self.want.TextScaled = true
+	self.wantSize = make("UITextSizeConstraint", { MaxTextSize = px(30) }, self.want)
 	self.bubble, self.grow, self.face, self.tip = b, make("UIScale", {}, f), f, tip
 	-- what it is now, and what it could be
 	self.nowTag = anchor("EggGrade")
@@ -80,7 +88,7 @@ function Heist:pop(text, color, where, size)
 		p = { part = a, text = t, edge = make("UIStroke", { Thickness = 3, Color = INK }, t), scale = make("UIScale", {}, t) }
 	end
 	table.insert(self.pops, p)
-	p.text.Text, p.text.TextColor3, p.text.TextSize, p.t, p.follow = text, color or WHITE, size or 34, 0, where == nil
+	p.text.Text, p.text.TextColor3, p.text.TextSize, p.t, p.follow = text, color or WHITE, px(size or 34), 0, where == nil
 	p.at = where or Vector3.zero
 	p.scale.Scale = 0.3
 	p.rank = 0
@@ -280,7 +288,7 @@ function Heist:nestwork(s, now, dt, mine)
 			n = { top = Units.at(at.x, y + 0.55, at.z), y = y }
 			local a = anchor("NestTag")
 			a.Position = n.top
-			local b = board(a, 260, 74, 4.6, 260)
+			local b = board(a, 260, 74, 6.4, 260)
 			n.name = words(b, 30, WHITE, { Size = UDim2.fromScale(1, 0.55) })
 			n.more = words(b, 19, GOLD, { Size = UDim2.fromScale(1, 0.4), Position = UDim2.fromScale(0, 0.55) })
 			for _, t in { n.name, n.more } do make("UIStroke", { Thickness = 2.5, Color = INK }, t) end
@@ -433,6 +441,11 @@ function Heist:event(e, s)
 		if e.grade == "sketchy" then if #list > 0 then self:pop("Sketchy", Color3.fromRGB(255, 190, 150)) end return end
 		if #list == 0 and s.airT > 1.3 and e.grade ~= "slam" then list = { "Big air" } end
 		self:warm(list, s)
+	elseif k == "bounce" then
+		-- Off the canvas without ever touching the ground: whatever was done on the way here counts.
+		local list = table.clone(self.batch)
+		table.clear(self.batch)
+		self:warm(if #list > 0 then list else { "Bounce" }, s)
 	elseif k == "latch" then
 		local list = table.clone(self.batch)
 		table.clear(self.batch)
@@ -506,7 +519,7 @@ function Heist:card(at, title, color, line, pay, opens)
 	local b = board(a, 460, if opens then 176 else 136, 0, 400)
 	local f = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, b)
 	local function line_(text, size, tint, y)
-		local t = words(f, size, tint, { Size = UDim2.new(1, 0, 0, size + 6), Position = UDim2.fromOffset(0, y), Text = text })
+		local t = words(f, size, tint, { Size = UDim2.new(1, 0, 0, px(size) + 6), Position = UDim2.fromOffset(0, y * K), Text = text })
 		make("UIStroke", { Thickness = 3, Color = INK }, t)
 	end
 	line_(title, 50, color, 0)
@@ -528,6 +541,9 @@ function Heist:arrive(s)
 end
 function Heist:hatching(s, d, dt, now, mine, cam)
 	self.t += dt
+	-- However fast the finish was, it stops on the quay.
+	local slow = math.exp(-dt * 1.9)
+	s.speed, s.vx, s.vz = s.speed * slow, s.vx * slow, s.vz * slow
 	local t, rack = self.t, mine and mine.rack
 	if not rack then return end
 	local egg = self.egg
@@ -586,7 +602,7 @@ function Heist:finish()
 	self.halves, self.star, self.born, self.sneezed, self.knock = nil, nil, nil, nil, nil
 	self.ride.chase:cut()
 	if self.sign then self.sign:Destroy(); self.sign = nil end
-	if self.you.runs <= 2 then self.hud:shout("Cable car up for another!", WHITE) end
+	if self.after then self.after(); self.after = nil elseif self.you.runs <= 2 then self.hud:shout("Cable car up for another!", WHITE) end
 end
 
 -- ---- what everybody carries, seen on every bike
@@ -703,7 +719,7 @@ function Heist:update(s, d, dt, now, mine, cam, touch, lift)
 	self.bubble.Enabled = carrying and self.craving ~= nil
 	if carrying and self.craving then
 		-- Something it has asked for a long while and not had: it changes its mind.
-		if os.clock() - self.shown > 20 and s.mode == "ground" then self:crave() end
+		if os.clock() - self.shown > 20 then self:crave() end
 		local alarm = self.mother:alarm()
 		self:speak(alarm)
 		local fresh = alarm ~= nil or os.clock() - self.shown < 4.5
@@ -713,10 +729,10 @@ function Heist:update(s, d, dt, now, mine, cam, touch, lift)
 		if self.how.Visible ~= help then
 			self.how.Visible = help
 			-- With no help line under it, the word fills the bubble.
-			self.want.Size, self.want.TextSize = UDim2.fromScale(1, if help then 0.6 else 1), if help then 30 else 38
+			self.want.Size, self.wantSize.MaxTextSize = UDim2.fromScale(0.9, if help then 0.5 else 0.86), px(if help then 30 else 38)
 		end
 		-- Beside the egg, clear of the road ahead.
-		self.tag.Position = home + cam.CFrame.RightVector * 6.1 + Vector3.new(0, 0.9, 0)
+		self.tag.Position = home + cam.CFrame.RightVector * 3 + Vector3.new(0, 0.9, 0)
 	end
 	self.gradeBoard.Enabled = carrying and os.clock() - (self.toldAt or 0) < 3.4
 	if self.gradeBoard.Enabled then self.nowTag.Position = rack.Position - Vector3.new(0, 1.7, 0) - Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z).Unit * 5 end
