@@ -12,7 +12,7 @@ export function noise(x, y, s = 0) { // smooth value noise, -1..1
   return 2 * mix(mix(hash(i, j, s), hash(i + 1, j, s), a), mix(hash(i, j + 1, s), hash(i + 1, j + 1, s), a), b) - 1;
 }
 const lerpTable = (t, x) => { if (x <= t[0][0]) return t[0][1]; for (let i = 1; i < t.length; i++) if (x <= t[i][0]) return mix(t[i - 1][1], t[i][1], (x - t[i - 1][0]) / (t[i][0] - t[i - 1][0])); return t[t.length - 1][1]; };
-const smoothTable = (t, x, w) => { let s = 0; for (let k = -4; k <= 4; k++) s += lerpTable(t, x + (k / 4) * w); return s / 9; };
+export const smoothTable = (t, x, w) => { let s = 0; for (let k = -4; k <= 4; k++) s += lerpTable(t, x + (k / 4) * w); return s / 9; };
 
 /** Metres inside the coast (negative at sea). */
 export function inland(x, d) {
@@ -116,8 +116,13 @@ export function buildTrails() {
   for (const [a, b] of [[find(dragon.from), find(dragon.to)], [find(village.from), find(village.to)]]) { const ya = run[a].y, yb = run[b].y; for (let i = a; i <= b; i++) run[i].y = mix(ya, yb, (i - a) / (b - a)); }
   for (const p of run) { const k = ss(village.ledge - 0.8, village.ledge + 0.8, p.d) * ss(village.to + 34, village.to - 6, p.d); p.y -= village.cut * k; p.half = 6 + 7.5 * ss(village.ledge - 10, village.ledge - 2, p.d) * ss(village.to + 22, village.to - 2, p.d); }
   for (const t of Object.values(out)) for (const p of t.path) p.half ??= t.half;
+  // The bank round the outside of a bend carries on past its end, where a fast rider drifts wide.
+  for (const t of Object.values(out)) t.path.forEach((p, i) => { p.turn = 0; for (let k = -30; k <= 8; k++) { const q = t.path[i + k], b = q ? q.bend * (k < 0 ? 1 - ss(-16, -30, k) : 1) : 0; if (Math.abs(b) > Math.abs(p.turn)) p.turn = b; } });
+  // The viaduct is one straight grade, and the road runs onto it at both ends without a step.
+  const e = out.easy.path, i0 = e.findIndex(p => p.d > 570 && p.x > viaduct.x0 - 10), i1 = e.findIndex(p => p.d > 570 && p.x > viaduct.x1 + 10), v0 = e[i0].y, v1 = e[i1].y;
+  for (let i = i0; i <= i1; i++) e[i].y = mix(v0, v1, (i - i0) / (i1 - i0));
   // Rollers on the Royal Road.
-  const e = out.easy.path; for (const p of e) for (const s0 of [250, 640, 1010, 1560]) p.y += 0.55 * Math.sin(((p.s - s0) / 17) * Math.PI * 2 - Math.PI / 2) * ss(s0 - 4, s0 + 6, p.s) * ss(s0 + 72, s0 + 60, p.s);
+   for (const p of e) for (const s0 of [160, 740, 1420, 1770]) p.y += 0.55 * Math.sin(((p.s - s0) / 17) * Math.PI * 2 - Math.PI / 2) * ss(s0 - 4, s0 + 6, p.s) * ss(s0 + 72, s0 + 60, p.s);
   return out;
 }
 
@@ -132,18 +137,22 @@ export function sculpt() {
       if (off < near[i]) { near[i] = off; which[i] = ti + 1; across[i] = dx * p.dir[1] - dd * p.dir[0]; at[i] = p.s; }
     }
   });
-  const isDeck = (x, d) => (x > viaduct.x0 && x < viaduct.x1 && Math.abs(d - viaduct.d) < 26) || (Math.abs(x - 24) < 34 && d > canyon.d0 && d < canyon.d1);
+  const isDeck = (x, d) => (x > viaduct.x0 + 5 && x < viaduct.x1 - 5 && Math.abs(d - viaduct.d) < 26) || (Math.abs(x - 24) < 34 && d > canyon.d0 && d < canyon.d1);
   for (let r = 0; r < ND; r++) for (let c = 0; c < NX; c++) {
     const i = r * NX + c, x = c + X0, d = r + D0; let y = cuts(x, d, wild(x, d));
     const n = near[i];
     if (n < 99 && !isDeck(x, d)) {
       const t = T[names[which[i] - 1]], p = t.path[at[i]], w = across[i] * -1, out = Math.max(0, n);
       // Lean the trail into its bends and give it something to rail off on the outside.
-      const lean = clamp(p.bend * 9, -0.2, 0.2), outside = Math.sign(w) === Math.sign(p.bend) ? 1 : 0, berm = outside * 2.1 * ss(0.006, 0.02, Math.abs(p.bend));
-      const road = p.y + lean * clamp(w, -p.half - 2, p.half + 2) * 0.8 + berm * ss(-1.2, 2.2, n) * ss(7.5, 3.4, n) - 0.12 * ss(-0.4, 0.6, n) * ss(2, 0.8, n) * (1 - outside);
+      const lean = clamp(p.bend * 9, -0.2, 0.2), outside = Math.sign(w) === Math.sign(p.turn) ? 1 : 0, berm = outside * 2.4 * ss(0.006, 0.017, Math.abs(p.turn));
+      // The nearest path point is up to half a metre away along the road: follow the grade to where this is.
+      const a = t.path[Math.max(0, at[i] - 1)], b = t.path[Math.min(t.path.length - 1, at[i] + 1)], on = clamp((x - p.x) * p.dir[0] + (d - p.d) * p.dir[1], -1, 1);
+      const road = p.y + ((b.y - a.y) / Math.max(1, b.s - a.s)) * on + lean * clamp(w, -p.half - 2, p.half + 2) * 0.8 + berm * ss(-1.2, 2.2, n) * ss(7.5, 3.4, n) - 0.12 * ss(-0.4, 0.6, n) * ss(2, 0.8, n) * (1 - outside);
       const reach = clamp(Math.abs(y - road) * 1.25, 7, 27);
-      y = mix(road, y, ss(1.5 + 3 * ss(0.006, 0.02, Math.abs(p.bend)) * outside, reach + 2, out));
+      y = mix(road, y, ss(1.5 + 3 * ss(0.006, 0.017, Math.abs(p.turn)) * outside, reach + 2, out));
     }
+    // Nothing may stand in the arches, or over the bridge.
+    if (n < 99 && x > viaduct.x0 + 5 && x < viaduct.x1 - 5) y = mix(y, Math.min(y, T.easy.path[at[i]].y - 3.5), ss(24, 11, Math.abs(d - viaduct.d)));
     G[i] = y;
   }
   return { T, G, near, which, at, names };
@@ -203,7 +212,7 @@ export function facet({ T, G, near }) {
   }
   return { pts, faces };
 }
-/** Read the triangles back onto the metre grid, so physics rides exactly the facets. */
+/** Read the triangles back onto the metre grid. Props stand on this. */
 export function raster({ pts, faces }) {
   const H = new Float32Array(NX * ND).fill(-13), id = new Int32Array(NX * ND).fill(-1);
   faces.forEach(([a, b, c], f) => {
@@ -214,4 +223,13 @@ export function raster({ pts, faces }) {
     }
   });
   return { H, id };
+}
+/** What the tyres ride: the same facets with their creases rounded off. A crease is a kink the bike
+ * would be thrown off at speed; the web game's ground has none. Rounding moves the ground a few
+ * centimetres, never more than `most`, and leaves real edges (a ledge, the canyon) where they are. */
+export function rounded(H, radius = 1.8, most = 0.12) {
+  const R = Math.ceil(radius * 2.5), k = []; let total = 0; for (let i = -R; i <= R; i++) { k.push(Math.exp(-i * i / (2 * radius * radius))); total += k[i + R]; }
+  const pass = (src, down) => { const o = new Float32Array(src.length); for (let r = 0; r < ND; r++) for (let c = 0; c < NX; c++) { let s = 0; for (let q = -R; q <= R; q++) s += k[q + R] * src[down ? clamp(r + q, 0, ND - 1) * NX + c : r * NX + clamp(c + q, 0, NX - 1)]; o[r * NX + c] = s / total; } return o; };
+  const soft = pass(pass(H, false), true);
+  return H.map((h, i) => { const off = soft[i] - h; return h + off / (1 + (off / (2 * most)) ** 2); });
 }

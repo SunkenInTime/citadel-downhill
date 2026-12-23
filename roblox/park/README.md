@@ -1,6 +1,6 @@
 # Crown Island
 
-A Roblox bike park on one big low-poly island. It uses the same 120 Hz bike physics as the web game; the world, the look and the game around it are its own. Riders are the players' own avatars.
+A Roblox bike park on one big low-poly island. The ride is the web game's own code: the 120 Hz physics under the race's rules, the chase camera, the control curves and the way the rider moves. The world, the look and the game around it are its own. Riders are the players' own avatars.
 
 ```powershell
 npm ci; npm --prefix roblox ci
@@ -22,7 +22,7 @@ A **chain** grows with every trick, bounce, grind, drift and big landing. It onl
 | `art/lib/kit.js` | The shared look: flat facets, light chamfers, gradients and creases painted into the corners |
 | `art/models.zst` | The finished models, so building the game does not need Baku |
 | `art/world/plan.mjs` | Where everything on the island is |
-| `art/world/terrain.mjs` | The ground. The triangles you see are the ones the tyres ride on |
+| `art/world/terrain.mjs` | The ground. The tyres ride the triangles you see, with the creases rounded off by a few centimetres (`rounded`): a hard crease throws the bike at speed |
 | `art/world/course.mjs`, `sky.mjs` | Ramps, roofs, bridges, rails. `sky.mjs` flies a rider and hangs each balloon where they land |
 | `art/world/pack.mjs` | Packs all of it into the place. Nothing is uploaded to Roblox |
 | `src/world/course/island.ts` | Turns the packed numbers into a course the physics can ride |
@@ -35,7 +35,7 @@ After changing a kit: `bash art/run.sh <kit>`, then `node art/world/models.mjs -
 
 ## Checks
 
-- `node scripts/sim_island.mjs` rides every line headless, fast, slow and badly.
+- `node scripts/sim_island.mjs` rides every line headless, fast and slow, under the race's rules. Nothing on a line may crash a rider who keeps to it. If one does, fix the line, not the rules.
 - `pwsh -File roblox/tests/studio.ps1 -Test park -TimeoutSeconds 160` runs two players in Studio.
 - In Studio, set `Goto` on your Player to `"x y z heading speed"` to start anywhere, or `Auto` to `"easy"`, `"jumps"` or `"sky"` to be ridden down a line.
 

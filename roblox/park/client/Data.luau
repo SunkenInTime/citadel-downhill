@@ -21,7 +21,7 @@ function Data.heights(nx, nz, into)
 		for i = r * nx, r * nx + nx - 1 do
 			local e = buffer.readu8(raw, i) * 256 + buffer.readu8(raw, n + i)
 			last += if e >= 32768 then e - 65536 else e
-			buffer.writef32(into, i * 4, last / 100 - 40)
+			buffer.writef32(into, i * 4, last / 400 - 40)
 		end
 	end
 end

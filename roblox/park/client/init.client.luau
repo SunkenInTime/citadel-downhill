@@ -70,7 +70,6 @@ local function hint()
 	hud.keys.Text = keys[UIS.PreferredInput] or ""
 	local touch = UIS.PreferredInput == Enum.PreferredInput.Touch
 	hud.speed.Visible, hud.unit.Visible = not touch, not touch
-	ride.reach = if touch then 0.8 else 1
 	-- Phones draw a little less far.
 	World.scale, World.keep = if touch then 0.7 else 1, not touch
 end

@@ -1,12 +1,15 @@
 // Builds Crown Island: ground, course and scenery, written as compact data for the game and as a
 // plain place for a quick look. node art/world/build.mjs
 import path from 'node:path'; import { fileURLToPath } from 'node:url';
-import { sculpt, facet, raster, sampler, NX, ND, X0, D0 } from './terrain.mjs';
+import { sculpt, facet, raster, rounded, sampler, smoothTable, NX, ND, X0, D0 } from './terrain.mjs';
+import { spine } from './plan.mjs';
 import { layout } from './course.mjs'; import { plant } from './plant.mjs'; import { paint } from './paint.mjs'; import { models } from './models.mjs'; import { sea } from './sea.mjs';
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), out = path.join(root, 'artifacts/island');
 export function build({ quick = false } = {}) {
-  const ground = sculpt(), tris = facet(ground), { H: grid } = raster(tris), H = sampler(grid);
-  const L = layout({ T: ground.T, H }); const course = () => ({ nx: NX, nz: ND, x0: X0, z0: -D0, start: { x: 0, y: 200, z: 0, heading: 0 }, decks: L.decks, rails: L.rails, items: L.items, posts: L.posts, blocks: L.blocks });
+  const ground = sculpt(), tris = facet(ground), { H: facets } = raster(tris), H = sampler(facets), grid = rounded(facets);
+  // The hill's own fall, every 10 m: a landing pays back speed for it.
+  const base = Array.from({ length: Math.ceil(ND / 10) + 1 }, (_, i) => +smoothTable(spine, D0 + i * 10, 40).toFixed(2));
+  const L = layout({ T: ground.T, H }); const course = () => ({ nx: NX, nz: ND, x0: X0, z0: -D0, start: { x: 0, y: 200, z: 0, heading: 0 }, base, decks: L.decks, rails: L.rails, items: L.items, posts: L.posts, blocks: L.blocks });
   if (quick) return { ground, grid, H, L, course: course() };
   const counts = plant(L, ground, H);
   const colors = paint(ground, tris, H), meshes = chunks(tris, colors);

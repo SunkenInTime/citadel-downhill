@@ -9,6 +9,8 @@ import { placeItem, type ItemKind } from './parkItems';
 export interface IslandData {
   nx: number; nz: number; x0: number; z0: number;
   start: { x: number; y: number; z: number; heading: number };
+  /** Height of the hill itself every 10 m from z0 down, without trails or bumps. */
+  base: number[];
   /** [x, y, z, rotY, halfW, half length or length, slope, lip height, name]. A lip height makes it a ramp. */
   decks: [number, number, number, number, number, number, number, number, string][];
   /** Flat x, y, z runs. */
@@ -27,6 +29,10 @@ export function loadIsland(data: IslandData, heights: Float32Array): Course {
   hf.h.set(heights);
   const c = new Course('descent', hf);
   c.boundsX = [-900, 900];
+  c.wallBase = z => {
+    const at = Math.min(data.base.length - 1.001, Math.max(0, (data.z0 - z) / 10)), i = Math.floor(at);
+    return data.base[i] + (data.base[i + 1] - data.base[i]) * (at - i);
+  };
   c.start = { x: data.start.x, z: data.start.z, heading: data.start.heading };
   c.zones = [{ name: 'Crown Island', z0: 9999, z1: -9999 }];
   for (const [x, y, z, rotY, halfW, len, slope, lip, name] of data.decks) {

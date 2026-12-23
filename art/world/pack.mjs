@@ -40,8 +40,8 @@ export function assemble(w, coins = []) {
     for (const q of m.rgb) b[o++] = q; for (const q of m.t) { b.writeUInt16LE(q, o); o += 2; } for (const q of m.corner) { b.writeUInt16LE(q, o); o += 2; }
     table.push([m.id, at, nv, nt, nc, ...m.center.map(q => +q.toFixed(4)), ...m.size.map(q => +q.toFixed(4)), m.ground ? 1 : m.water === 'sea' ? 2 : m.water ? 3 : 0]); at += b.length; bytes.push(b);
   }
-  // Heights in quarter-centimetres, each as the change from its neighbour, high bytes first.
-  const h = Buffer.alloc(NX * ND * 2); for (let r = 0; r < ND; r++) { let last = 0; for (let c = 0; c < NX; c++) { const q = Math.round((w.grid[r * NX + c] + 40) * 100), e = (q - last) & 0xffff; last = q; h[r * NX + c] = e >> 8; h[NX * ND + r * NX + c] = e & 255; } }
+  // Heights in 2.5 mm steps (coarser and the tyres feel the grain), each as the change from its neighbour, high bytes first.
+  const h = Buffer.alloc(NX * ND * 2); for (let r = 0; r < ND; r++) { let last = 0; for (let c = 0; c < NX; c++) { const q = Math.round((w.grid[r * NX + c] + 40) * 400), e = (q - last) & 0xffff; last = q; h[r * NX + c] = e >> 8; h[NX * ND + r * NX + c] = e & 255; } }
   const world = { first: keep.filter(m => rank(m) < 2).length, course: w.course, meshes: table, always, cells: [...cells.values()], signs, rails, sails, coins, cable: w.L.cable.map(p => [p[0], p[1], -p[2]]), top: TOP,
     lines: Object.entries(trails).map(([id, t]) => ({ id, name: t.name })), paths: Object.fromEntries(['easy', 'jumps'].map(k => [k, w.ground.T[k].path.filter((_, i) => i % 12 === 0).map(p => [+p.x.toFixed(1), +p.y.toFixed(1), +(-p.d).toFixed(1)])])), plaza };
   const dir = path.join(out, 'Data'); fs.rmSync(dir, { recursive: true, force: true }); const sizes = {};

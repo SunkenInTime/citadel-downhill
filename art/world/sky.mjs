@@ -6,7 +6,7 @@ const file = path.join(root, 'art/world/skyline.json');
 fs.writeFileSync(file, '[]\n');
 const w = build({ quick: true }), sim = await loadSim({ t: 'config/tuning', i: 'world/course/island', p: 'world/course/parkItems', st: 'sim/step', it: 'sim/parkItems', ev: 'core/events', rs: 'sim/RiderState' });
 const { DT } = sim.t, c = sim.i.loadIsland(w.course, w.grid), H = w.H, e = new sim.ev.EventBus(), ctx = sim.st.createSimContext(c, e, 'park');
-ctx.trickGain = 1.5; ctx.slam = 0.3; ctx.gentle = true;
+ctx.trickGain = 1.5; ctx.slam = 0.3;
 const s = sim.rs.createRiderState(32, c.heightAt(32, -44, 1e9), -44, 0), inp = sim.rs.emptyInput(), stops = [];
 s.started = true; s.speed = 9; s.vz = -9;
 // Out over the east cliffs, along them, then home to the harbour.

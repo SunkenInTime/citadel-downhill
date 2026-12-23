@@ -38,7 +38,7 @@ export function layout({ T, H }) {
   }
   // The canyon: miss the far side and a trampoline on a rock in the river sends you on.
   const far = at(run, canyon.d1 + 2); const perch = far.y - 3.5;
-  canvas(24, perch, canyon.perch, 8, 0.3); prop('TrampRing', 24, perch, canyon.perch); prop('TrampMat', 24, perch, canyon.perch); prop('CliffB', 24, perch - 24.5, canyon.perch, 0.3, 0.98); keep(24, canyon.perch, 24);
+  canvas(24, perch, canyon.perch, 8, 0.3, [20, 24, canyon.d1 + 20]); prop('TrampRing', 24, perch, canyon.perch); prop('TrampMat', 24, perch, canyon.perch); prop('CliffB', 24, perch - 24.5, canyon.perch, 0.3, 0.98); keep(24, canyon.perch, 24);
   // The dragon.
   const dg = at(run, dragon.d), slope = (at(run, dragon.to - 2).y - at(run, dragon.from + 2).y) / (dragon.to - dragon.from - 4), tilt = Math.atan(slope), c = Math.cos(tilt), s = Math.sin(tilt);
   prop('Dragon', dragon.x, dg.y, dragon.d, 0, 1, '', tilt); keep(dragon.x, 520, 40); keep(dragon.x, 570, 34);
@@ -49,9 +49,14 @@ export function layout({ T, H }) {
   village.rows.forEach((d, i) => {
     const g = at(run, d).y; prop('RoofHouse' + 'ABC'[i % 3], village.x, g, d);
     for (const e of [-1, 1]) deck(village.x, g + 6.1, d + e * 5, 0, 6.5, 5.02, -e * 0.18, 'roof');
+    // Pads down the far side keep the speed up from roof to roof.
+    if (i < 4) { const e = 4.4, y = g + 6.1 + 0.9 - e * 0.18; items.push(r2('boost', village.x, y, -(d + e), 3, 0)); prop('BoostPad', village.x, y + 0.04, d + e, 0, 0.8, '', -Math.atan(0.18)); }
     block(village.x, d, 5.6, 9, 0, g - 5, g + 5); keep(village.x, d, 13);
   });
-  const gate = at(run, 624); void gate;
+  // Planks: off the ledge, from each roof down to the next, and off the last one. Fast riders fly over them.
+  const eave = d => at(run, d).y + 5.2, rows = village.rows, hops = [[631, H(24, 630.5) + 0.02, rows[0] - 9.6, eave(rows[0]) + 0.05]];
+  rows.forEach((d, i) => { const n = rows[i + 1]; hops.push(n ? [d + 9.6, eave(d) + 0.1, n - 9.6, eave(n) + 0.05] : [d + 9.6, eave(d) + 0.1, d + 30, at(run, d + 30).y]); });
+  for (const [a, ya, b, yb] of hops) { const slope = (yb - ya) / (b - a), n = Math.max(1, Math.round((b - a) / 5.4)), size = 0.5; deck(village.x, (ya + yb) / 2, (a + b) / 2, 0, 3, (b - a) / 2 + 0.2, slope, 'plank'); for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; prop('Pier', village.x, mix(ya, yb, t) - 0.01, mix(a, b, t), 0, size, '', Math.atan(slope)); } }
   // ---- the viaduct on the Royal Road
   const vy = x => { const p = T.easy.path.filter(q => q.d > 560 && q.d < 620).reduce((a, b) => (Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b)); return p.y; };
   const ya = vy(viaduct.x0 - 2), yb = vy(viaduct.x1 + 2), bay = (viaduct.x1 - viaduct.x0) / viaduct.bays, vs = (yb - ya) / (viaduct.x1 - viaduct.x0);
