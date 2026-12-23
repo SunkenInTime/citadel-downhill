@@ -6,7 +6,7 @@ local Stores, RunService = game:GetService("DataStoreService"), game:GetService(
 local Save = { live = {} }
 local ok, store = pcall(function() return Stores:GetDataStore("Riders", "v1") end)
 local FRESH = { coins = 0, roost = {}, levels = {}, riding = 0, runs = 0, best = {} }
-local US = game:GetService("HttpService"):GenerateGUID(false)
+local Http = game:GetService("HttpService")
 local EVERY, QUIET, ASK = 60, 150, 5 -- seconds between saves; without one before a lock is anybody's; between asking
 
 local function copy(t)
@@ -26,7 +26,8 @@ end
 
 --- The player's record. `saves` is false when nothing will be kept, and then nothing is ever written over.
 function Save.load(player)
-	local r = { data = copy(FRESH), saves = false, dirty = false }
+	-- The lock belongs to this visit, not to this server: they may leave and come straight back to the same one.
+	local r = { data = copy(FRESH), saves = false, dirty = false, id = Http:GenerateGUID(false) }
 	Save.live[player] = r
 	if not ok then return r end
 	local began = os.clock()
@@ -35,10 +36,10 @@ function Save.load(player)
 		local good, value = try(if RunService:IsStudio() then 1 else 4, function()
 			return store:UpdateAsync("u_" .. player.UserId, function(old)
 				local lock = type(old) == "table" and old.lock
-				taken = type(lock) == "table" and lock.by ~= US and os.time() - lock.at < QUIET
+				taken = type(lock) == "table" and lock.by ~= r.id and os.time() - lock.at < QUIET
 				if taken then return nil end
 				local new = if type(old) == "table" then old else {}
-				new.lock = { by = US, at = os.time() }
+				new.lock = { by = r.id, at = os.time() }
 				return new, { player.UserId }
 			end)
 		end)
@@ -63,17 +64,17 @@ function Save.write(player, last, record)
 	if not r.saves then return end
 	r.writing, r.dirty = true, false
 	local data, lost = copy(r.data), false
-	if not last then data.lock = { by = US, at = os.time() } end
+	if not last then data.lock = { by = r.id, at = os.time() } end
 	local good, why = try(3, function()
 		store:UpdateAsync("u_" .. player.UserId, function(old)
 			local lock = type(old) == "table" and old.lock
-			lost = type(lock) ~= "table" or lock.by ~= US
+			lost = type(lock) ~= "table" or lock.by ~= r.id
 			if lost then return nil end
 			return data, { player.UserId }
 		end)
 	end)
 	if not good then r.dirty = true; warn("Could not save", why)
-	elseif lost then r.saves = false; warn("Another server has this record now") end
+	elseif lost then r.saves = false; warn("Another visit has this record now") end
 	r.writing = false
 end
 function Save.close(player)

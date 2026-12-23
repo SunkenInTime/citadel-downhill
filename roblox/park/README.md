@@ -14,7 +14,7 @@ Open the place in Studio and press Play. After a Luau-only change, `node roblox/
 
 Three lines leave the citadel. **Royal Road** winds down the west side past the lake and over a viaduct. **Dragon Run** goes straight over the canyon, through a dragon's skeleton, along the village roofs and off the hill to the harbour. **Cloud Line** is trampolines and hot-air balloons. Each starts beside a nest and ends at the harbour, where eggs hatch, your dragons live and coins are spent. The cable car flies you back up.
 
-A **chain** grows with every trick, bounce, grind, drift and big landing. It only runs down while you roll along doing nothing, and a crash loses it. Banking a chain of n pays n² coins. Everybody sees everybody's chain over their head.
+A **chain** grows with every trick, bounce, grind, drift and big landing. It only runs down while you roll along doing nothing, and a crash loses it. Banking a chain of n pays n² coins, up to 60. Everybody sees everybody's chain over their head.
 
 ## How it is made
 
@@ -42,6 +42,7 @@ After changing a kit: `bash art/run.sh <kit>`, then `node art/world/models.mjs -
 
 - `node scripts/sim_island.mjs` rides every line headless, fast and slow, under the race's rules. Nothing on a line may crash a rider who keeps to it. If one does, fix the line, not the rules. `node scripts/sim_cloudline.mjs` rides Cloud Line from 72 different starts.
 - `pwsh -File roblox/tests/studio.ps1 -Test park -TimeoutSeconds 160` runs two players in Studio.
+- `node roblox/tests/save.mjs` runs the save code against a pretend data store.
 - `-Test heist` runs two players and one egg: one steals it and crashes, the other picks it up, brings it home and gets paid.
 - In Studio, set `Goto` on your Player to `"x y z heading speed"` to start anywhere, or `Auto` to `"easy"`, `"jumps"` or `"sky"` to be ridden down a line. With `Flair` set first, that rider does the tricks the egg asks for. `Crash` crashes, and `Her` reads out what the mother is up to. From the server's side, `Rich` on the Player (`"5000 12 4"`: coins, eggs home, best grade) skips ahead, and `Turn` on the workspace (0 to 7) holds one arrangement of nests still.
 

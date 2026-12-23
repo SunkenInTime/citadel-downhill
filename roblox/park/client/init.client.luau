@@ -45,7 +45,7 @@ local runs, effects, audio = Runs.new(data, world, Net:WaitForChild("Score")), E
 local lift = nil
 
 chain.onLink = function(n, what) hud:link(n, what) end
-chain.onEnd = function(n, landed) hud:finish(n, landed); if landed and n > 1 then audio:chime(2); runs.coins += n * n; hud:coin(runs.coins) end end
+chain.onEnd = function(n, landed) hud:finish(n, landed); if landed and n > 1 then audio:chime(2); runs.coins += Eggs.chain(n); hud:coin(runs.coins) end end
 local heist
 ride.onEvent = function(e, s)
 	chain:event(e, s)

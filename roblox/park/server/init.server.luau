@@ -3,7 +3,7 @@
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local Park = RS:WaitForChild("Park")
-local Units, Pose = require(Park.Units), require(Park.Pose)
+local Units, Pose, Eggs = require(Park.Units), require(Park.Pose), require(Park.Eggs)
 local Save, Heist = require(script.Save), require(script.Heist)
 local S = Units.studs
 local START = Vector3.new(0, 201, 0) * S
@@ -115,8 +115,8 @@ chain.OnServerEvent:Connect(function(player, action, value)
 		if n < 2 or value ~= true then return end
 		local stats = player.leaderstats
 		stats["Best Chain"].Value = math.max(stats["Best Chain"].Value, n)
-		if r.ready then r.data.coins += math.min(60, n * n); r.record.dirty = true; Heist.tell(player, r)
-		else r.early = (r.early or 0) + math.min(60, n * n) end
+		if r.ready then r.data.coins += Eggs.chain(n); r.record.dirty = true; Heist.tell(player, r)
+		else r.early = (r.early or 0) + Eggs.chain(n) end
 	end
 end)
 

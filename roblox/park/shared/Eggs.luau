@@ -70,6 +70,8 @@ Eggs.upgrades = {
 	{ id = "trail", name = "Trail", say = "A new trail", prices = { 120, 120, 120, 120, 120, 120 }, loop = true },
 }
 
+--- What banking a chain of n pays. Both sides ask here, so what is shown is what arrives.
+function Eggs.chain(n) return math.min(60, n * n) end
 function Eggs.gradeAt(notches)
 	local g = 1
 	for i, x in Eggs.grades do if notches >= x.from then g = i end end

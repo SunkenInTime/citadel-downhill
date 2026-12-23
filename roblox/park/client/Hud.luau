@@ -1,5 +1,6 @@
 local TweenService = game:GetService("TweenService")
-local Units = require(game:GetService("ReplicatedStorage").Park.Units)
+local Park = game:GetService("ReplicatedStorage").Park
+local Units, Eggs = require(Park.Units), require(Park.Eggs)
 local Hud = {}
 Hud.__index = Hud
 local FONT = Font.fromEnum(Enum.Font.FredokaOne)
@@ -119,7 +120,7 @@ end
 function Hud:finish(n, landed)
 	self.bar.Visible, self.what.Visible, self.named = false, false, nil
 	if n >= 2 and not self.notice.Visible then
-		self:shout(if landed then `×{n}  +{n * n}` else `Lost ×{n}`, if landed then GOLD else WHITE)
+		self:shout(if landed then `×{n}  +{Eggs.chain(n)}` else `Lost ×{n}`, if landed then GOLD else WHITE)
 	end
 end
 function Hud:coin(n)
