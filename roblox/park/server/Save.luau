@@ -1,9 +1,13 @@
 -- What a player keeps: coins, dragons, upgrades. One key a player, named by their UserId.
--- If saving is not available (an unpublished place, an outage) the game plays on and says so.
-local Players, Stores, RunService = game:GetService("Players"), game:GetService("DataStoreService"), game:GetService("RunService")
+-- One server at a time may write a record. Somebody who leaves and joins again can arrive before the last server has
+-- finished saving, so the record carries a lock: who has it, and when they last said so. A new server waits for it to be
+-- let go, or to go quiet. If saving is not available (an unpublished place, an outage) the game plays on and says so.
+local Stores, RunService = game:GetService("DataStoreService"), game:GetService("RunService")
 local Save = { live = {} }
 local ok, store = pcall(function() return Stores:GetDataStore("Riders", "v1") end)
 local FRESH = { coins = 0, roost = {}, levels = {}, riding = 0, runs = 0, best = {} }
+local US = game:GetService("HttpService"):GenerateGUID(false)
+local EVERY, QUIET, ASK = 60, 150, 5 -- seconds between saves; without one before a lock is anybody's; between asking
 
 local function copy(t)
 	local o = {}
@@ -24,34 +28,68 @@ end
 function Save.load(player)
 	local r = { data = copy(FRESH), saves = false, dirty = false }
 	Save.live[player] = r
-	if ok then
-		local good, value = try(if RunService:IsStudio() then 1 else 4, function() return store:GetAsync("u_" .. player.UserId) end)
-		if good then
+	if not ok then return r end
+	local began = os.clock()
+	repeat
+		local taken = false
+		local good, value = try(if RunService:IsStudio() then 1 else 4, function()
+			return store:UpdateAsync("u_" .. player.UserId, function(old)
+				local lock = type(old) == "table" and old.lock
+				taken = type(lock) == "table" and lock.by ~= US and os.time() - lock.at < QUIET
+				if taken then return nil end
+				local new = if type(old) == "table" then old else {}
+				new.lock = { by = US, at = os.time() }
+				return new, { player.UserId }
+			end)
+		end)
+		if not good then warn("Playing without saving:", value) return r end
+		if not taken then
 			r.saves = true
 			if type(value) == "table" then for k, v in value do if FRESH[k] ~= nil and type(v) == type(FRESH[k]) then r.data[k] = v end end end
-		else warn("Playing without saving:", value) end
-	end
+			-- They may have gone while we waited. Let go of it again.
+			if player.Parent == nil then Save.write(player, true, r) end
+			return r
+		end
+		task.wait(ASK)
+	until player.Parent == nil or os.clock() - began > QUIET + ASK * 2
 	return r
 end
-function Save.write(player)
-	local r = Save.live[player]
-	if not r or not r.saves or not r.dirty then return end
-	r.dirty = false
-	local data = copy(r.data)
-	local good, why = try(3, function() store:UpdateAsync("u_" .. player.UserId, function() return data, { player.UserId } end) end)
-	if not good then r.dirty = true; warn("Could not save", why) end
+--- Save what there is, and say the lock is still ours, or with `last` let it go. One write at a time for each player:
+--- an old one that had to try again must never land on top of a newer one.
+function Save.write(player, last, record)
+	local r = record or Save.live[player]
+	if not r or not r.saves then return end
+	while r.writing do task.wait() end
+	if not r.saves then return end
+	r.writing, r.dirty = true, false
+	local data, lost = copy(r.data), false
+	if not last then data.lock = { by = US, at = os.time() } end
+	local good, why = try(3, function()
+		store:UpdateAsync("u_" .. player.UserId, function(old)
+			local lock = type(old) == "table" and old.lock
+			lost = type(lock) ~= "table" or lock.by ~= US
+			if lost then return nil end
+			return data, { player.UserId }
+		end)
+	end)
+	if not good then r.dirty = true; warn("Could not save", why)
+	elseif lost then r.saves = false; warn("Another server has this record now") end
+	r.writing = false
 end
-function Save.close(player) Save.write(player); Save.live[player] = nil end
+function Save.close(player)
+	Save.write(player, true)
+	Save.live[player] = nil
+end
 task.spawn(function()
 	while true do
-		task.wait(90)
+		task.wait(EVERY)
 		for player in Save.live do task.spawn(Save.write, player) end
 	end
 end)
 game:BindToClose(function()
 	local left = 0
-	for player in Save.live do left += 1; task.spawn(function() Save.write(player); left -= 1 end) end
-	local until_ = os.clock() + 20
+	for player in Save.live do left += 1; task.spawn(function() Save.close(player); left -= 1 end) end
+	local until_ = os.clock() + 25
 	while left > 0 and os.clock() < until_ do task.wait(0.1) end
 end)
 return Save

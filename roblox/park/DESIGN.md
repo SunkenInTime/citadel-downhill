@@ -91,7 +91,7 @@ The dragon you ride with adds to what every egg pays: 5, 10, 20 or 35 per cent.
 
 - No paid randomness, no trading, nothing lost while away.
 - Nobody can touch an egg somebody is carrying. The first family can never be taken at all.
-- If somebody else brings your dropped egg home, you get a quarter of what it paid.
+- If somebody else brings your dropped egg home while you are still there, you get a quarter of what it paid.
 - The server owns eggs, dragons, coins and purchases. Warmth is reported by the rider's machine and checked for sense.
 
 ## The council, and what came of it

@@ -198,6 +198,8 @@ function Heist:on_you(you)
 	if self.onCoins then self.onCoins(you.coins, you.coins - before) end
 	if not you.saves and not self.told then self.told = true; self:pop("Playing without saving", WHITE, nil, 24) end
 end
+--- A coin off the trail. The server counts it too, without saying so each time; the shop should not have to wait to hear.
+function Heist:earned(n) self.you.coins = n; self:restock() end
 function Heist:on_news(text) self.hud:shout(text, WHITE) end
 function Heist:on_bought(id, level)
 	self.audio:chime(3)
@@ -235,7 +237,7 @@ function Heist:on_loose(e)
 	local mine = e.owner == self.me.UserId
 	local t = words(b, 24, if mine then GOLD else WHITE)
 	make("UIStroke", { Thickness = 3, Color = INK }, t)
-	self.loose[e.id] = { egg = egg, e = e, at = p, beam = beam, tag = a, text = t, mine = mine, born = os.clock(), from = if mine then self.fell else nil, asked = 0 }
+	self.loose[e.id] = { free = e.free, egg = egg, e = e, at = p, beam = beam, tag = a, text = t, mine = mine, born = os.clock(), from = if mine then self.fell else nil, asked = 0 }
 end
 function Heist:on_free(id, at) if self.loose[id] then self.loose[id].free = at end end
 function Heist:on_gone(id, why)
@@ -245,7 +247,11 @@ function Heist:on_gone(id, why)
 	if l.egg then l.egg:destroy() end
 	l.beam:Destroy()
 	l.tag:Destroy()
-	if l.mine and why == "home" then self.hud:shout("She took the egg home", Units.tints.red); self.mother:rest() end
+	if l.mine and why == "home" then
+		self.hud:shout("She took the egg home", Units.tints.red)
+		-- Unless there is already another one aboard, and she is after that.
+		if not self.egg then self.mother:rest() end
+	end
 end
 function Heist:on_hatched(h) self.result = h end
 
@@ -321,7 +327,7 @@ function Heist:nestwork(s, now, dt, mine)
 				n.more.TextColor3 = if quietNow then Color3.fromRGB(150, 235, 255) else WHITE
 				reach = { at = n.top + Vector3.new(0, 1.2, 0), k = smooth(Eggs.reach + 3, 3.5, d) }
 				local passed = self.near == i and d > (self.was or 1e9) and d < Eggs.reach
-				if d < Eggs.reach and (self.input.pressed.trick or passed) and self.known then
+				if d < Eggs.reach and (self.input:hit("trick") or passed) and self.known then
 					self.input:take("trick")
 					self:grab(i, s, quietNow)
 				end
@@ -411,6 +417,12 @@ function Heist:warm(list, s, free)
 	else self.audio:warm(e.notches) end
 	self:tell(before)
 end
+--- Has the server counted fewer lights than there are on the egg? It wears what it knows on the avatar.
+function Heist:behind()
+	local c = self.me.Character
+	local code = c and c:GetAttribute("Egg")
+	return code ~= nil and self.egg ~= nil and self.egg.id ~= nil and code % 100 < math.floor(self.egg.notches + 0.001)
+end
 --- Say what would hatch now and how far the next one is. A new grade is a moment.
 function Heist:tell(before)
 	local e = self.egg
@@ -477,9 +489,11 @@ function Heist:drop(s)
 	self.back = nil
 	self.hud:shout("Egg overboard!", Units.tints.orange)
 	self.audio:crack(0.7)
-	self.mother.act = nil
-	self.mother.state, self.mother.snatch = "sleep", nil
+	self.mother:rest()
+	self:tellTime()
 end
+--- The time on the clock waits for the egg to hatch. With no egg left there is nothing to wait for.
+function Heist:tellTime() if self.after then self.after(); self.after = nil end end
 function Heist:strays(s, now, dt)
 	local reach = 3.6 + (self.you.levels.arms or 0) * 1.3
 	for id, l in self.loose do
@@ -534,7 +548,11 @@ function Heist:arrive(s)
 	self.state, self.t, self.result = "hatch", 0, nil
 	self.mother:rest()
 	self.bubble.Enabled, self.gradeBoard.Enabled = false, false
-	self.remote:FireServer("hatch")
+	-- The server hatches what it knows about, so anything it has yet to hear goes first.
+	if self:behind() then
+		self.remote:FireServer("warm", self.egg.notches)
+		task.delay(0.35, function() self.remote:FireServer("hatch") end)
+	else self.remote:FireServer("hatch") end
 	-- Roll to a stop while everybody watches the egg.
 	self.ride.auto = function(b, out) out.steer, out.up, out.down, out.pitch, out.heavy, out.light, out.trick, out.style, out.lightPressed, out.trickPressed, out.stylePressed = 0, 0, if b.speed > 1.5 then 1 else 0, 0, 0, false, false, false, false, false, false end
 	self.audio:heart()
@@ -589,7 +607,7 @@ function Heist:hatching(s, d, dt, now, mine, cam)
 			self.star:pose(rack * CFrame.new(0, up + (pop - 1) * 0.6, 0) * CFrame.Angles(0, -0.9, 0), now, smooth(1.2, 1.6, k), cam.CFrame.Position)
 			if k > 0.95 and not self.sneezed then self.sneezed = true; self.audio:sneeze(); self.sparks:sneeze(self.star.puppet.cfs[1].Position + Vector3.new(0, 1.6, 0), Eggs.families[self.star.family].glow) end
 		end
-		if k > 3.1 or (k > 1 and (self.input.pressed.light or self.input.pressed.up)) then self:finish() end
+		if k > 3.1 or (k > 1 and (self.input:hit("light") or self.input:hit("trick"))) then self:finish() end
 	end
 end
 function Heist:finish()
@@ -659,6 +677,11 @@ function Heist:update(s, d, dt, now, mine, cam, touch, lift)
 		local e = self.egg
 		-- A steady manual warms it too, once in a while.
 		if s.manual and s.mode == "ground" then self.wheel = (self.wheel or 0) + dt; if self.wheel > 1.2 then self.wheel = -1e9; self:warm({ "Manual" }, s) end else self.wheel = 0 end
+		-- Two rewards at once, or one too soon: the server passes over the second. Say it again until it has it.
+		if self:behind() then
+			self.late = (self.late or 0) + dt
+			if self.late > 0.6 then self.late = 0; self.remote:FireServer("warm", e.notches) end
+		else self.late = 0 end
 		-- The egg sits loose on its springs: it leans out of turns, hops over bumps, and shakes when she is close.
 		local v = Vector3.new(d.vx, d.vy, d.vz)
 		local push = if self.vel and dt > 0 then (v - self.vel) / dt else Vector3.zero
@@ -690,6 +713,7 @@ function Heist:update(s, d, dt, now, mine, cam, touch, lift)
 			self.egg, self.state = nil, "free"
 			if self.rack then self.rack:destroy(); self.rack = nil end
 			self.remote:FireServer("snatched")
+			self:tellTime()
 			self.hud:shout("She got it back!", Units.tints.red)
 			self.audio:roar(1)
 		elseif got == "ducked" then self:warm({ "Ducked" }, s, true)

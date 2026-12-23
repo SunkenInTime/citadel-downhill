@@ -73,6 +73,12 @@ local function trial()
 	local t = os.clock()
 	while os.clock() - t < 1.5 do task.wait(); thrown = math.max(thrown, (thief.Character.HumanoidRootPart.Position - bike.Position).Magnitude) end
 	till("free", function() return seen.free end)
+	-- Right beside it and asking, while it is still its owner's: no.
+	at(loose.at[1] + 6, loose.at[2] + 0.5, loose.at[3] + 6, 0, 0)
+	task.wait(0.6)
+	assert(workspace:GetServerTimeNow() < seen.free.b - 0.5, "Too late to ask early")
+	net:FireServer("take", loose.id)
+	task.wait(0.5)
 	local early = carried(me)
 	till("open to me", function() return workspace:GetServerTimeNow() > seen.free.b + 0.3 end)
 	at(loose.at[1], loose.at[2] + 0.5, loose.at[3] + 2, 0, 2)

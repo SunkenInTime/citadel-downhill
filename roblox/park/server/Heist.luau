@@ -7,7 +7,9 @@ local riders, loose, nextId = nil, {}, 0
 local remote
 
 local function clean(egg)
-	return { id = egg.id, family = egg.family, notches = egg.notches, owner = egg.owner and egg.owner.UserId, name = egg.owner and egg.owner.DisplayName, gold = egg.gold, at = egg.at }
+	return { id = egg.id, family = egg.family, notches = egg.notches, owner = egg.owner and egg.owner.UserId, name = egg.owner and egg.owner.DisplayName, gold = egg.gold, at = egg.at,
+		-- When anybody may have it, by the clock everybody shares.
+		free = if egg.at and egg.free then workspace:GetServerTimeNow() + egg.free - os.clock() else nil }
 end
 --- What everybody can see on somebody's bike, worn by the avatar because that is what replicates to all.
 local function wear(player, r)
@@ -31,6 +33,9 @@ local function mark(r) r.record.dirty = true end
 local function gone(egg, why)
 	loose[egg.id] = nil
 	remote:FireAllClients("gone", egg.id, why)
+	-- An egg lost is a run of deliveries over.
+	local r = why == "home" and egg.owner and riders[egg.owner]
+	if r and r.ready and (r.streak or 0) > 0 then r.streak = 0; tell(egg.owner, r) end
 end
 local function near(r, x, z, d) return r.at and (r.at.X - x) ^ 2 + (r.at.Z - z) ^ 2 < d * d end
 
@@ -39,7 +44,7 @@ function act.steal(player, r, nest)
 	local n = Eggs.nests[nest]
 	if r.egg or type(nest) ~= "number" or not n or not near(r, n.x, n.z, 45) then return end
 	-- One egg at a time: the last one left lying about goes home.
-	for _, e in loose do if e.owner == player then gone(e, "home"); r.streak = 0 end end
+	for _, e in loose do if e.owner == player then gone(e, "home") end end
 	local order, gold = Eggs.clutchAt(workspace:GetServerTimeNow())
 	local family = Eggs.offer(order[nest], r.data.roost)
 	nextId += 1

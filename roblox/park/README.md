@@ -47,6 +47,6 @@ After changing a kit: `bash art/run.sh <kit>`, then `node art/world/models.mjs -
 
 A computer loads the whole island in the first few seconds and keeps it. A phone keeps only what is near. Budget: under 200 draw calls and 400k triangles in any view.
 
-Each player's own machine simulates their bike and the server trusts it. The server checks warmth against the clock, and an egg can only be stolen, picked up or hatched by somebody who is there, but a cheat could still ride faster than anybody and pick up coins they never touched. Nothing is sold for Robux, so what they would gain is a place on the leaderboard. That has to change before anything is.
+Each player's own machine simulates their bike and the server trusts it. The server checks warmth against the clock, and an egg can only be stolen, picked up or hatched by somebody who is there, but a cheat could still ride faster than anybody and pick up coins they never touched. Nothing is sold for Robux, so what they would gain is upgrades, paint and a place on the leaderboard that they did not earn. That has to change before anything is.
 
 Saving needs a published place with data stores on. Without one the game says it is not saving and plays on.

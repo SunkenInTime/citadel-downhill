@@ -199,7 +199,9 @@ function plates(k, hit, rows, color, fr = frame(0, 0), c = [0, 0, 0]) {
   }
 }
 /** A smile painted on, thick in the middle. line: [x, z] points across. */
-function smile(k, hit, line, w, off = 0.006) { const fr = frame(0, 0), n = line.length - 1, th = i => w * Math.sin(Math.PI * lerp(0.12, 0.88, i / n)), up = press(hit, [0, 0, 0], fr, line.map(([x, z], i) => [x, z + th(i)]), off), dn = press(hit, [0, 0, 0], fr, line.map(([x, z], i) => [x, z - th(i)]), off); glow(k, () => patch(k, up, dn, 'ink')); }
+function smile(k, hit, corners, w, off = 0.006) {
+  // Three steps to a corner, so the flat faces between them stay in front of a round snout.
+  const line = corners.flatMap((p, i) => (i ? [1 / 3, 2 / 3, 1].map(t => mix([...corners[i - 1], 0], [...p, 0], t).slice(0, 2)) : [p])), fr = frame(0, 0), n = line.length - 1, th = i => w * Math.sin(Math.PI * lerp(0.12, 0.88, i / n)), up = press(hit, [0, 0, 0], fr, line.map(([x, z], i) => [x, z + th(i)]), off), dn = press(hit, [0, 0, 0], fr, line.map(([x, z], i) => [x, z - th(i)]), off); glow(k, () => patch(k, up, dn, 'ink')); }
 /** A laughing mouth: dark inside, pink tongue. */
 function laugh(k, hit, top, drop) {
   const fr = frame(0, 0), n = top.length - 1, low = top.map(([x, z], i) => [x, z - drop * Math.sin((Math.PI * i) / n) ** 0.7]), P = (a, o) => press(hit, [0, 0, 0], fr, a, o);

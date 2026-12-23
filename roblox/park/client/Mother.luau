@@ -35,10 +35,16 @@ function Mother:wake(family, quiet, late, streak, gentle)
 	self.turn = 0
 	self.snatch = nil
 end
+--- Whatever she was doing, she is not doing it any more, and neither is her breath.
+function Mother:stop()
+	local a = self.act
+	if a and a.mouth then a.mouth:Destroy() end
+	self.act = nil
+end
 --- She lost, or the egg is home, or it is lying on the trail: she goes back to bed.
 function Mother:rest()
 	if self.state == "sleep" then return end
-	self.act = nil
+	self:stop()
 	self.snatch = nil
 	self.state, self.t = "sleep", 0
 	for _, s in self.strips do s.part:Destroy(); s.flame:Destroy() end
@@ -177,6 +183,7 @@ function Mother:update(s, d, dt, now, carrying, eye)
 			if self.calm == 0 and not self.snatch then self.lead = math.clamp(self.lead + (pace - self.speed) * dt, if self.gentle then 12 else 0, math.max(self.lead, self.family.behind)) end
 			if self.lead <= 0 and not self.snatch then
 				self.snatch = 0
+				self:stop()
 				self.act = { kind = "dive", t = 0 }
 				self.audio:roar(1)
 			end
@@ -304,7 +311,7 @@ function Mother:draw(here, facing, d, dt, eye)
 				a.mouth.WorldCFrame = CFrame.lookAt(m, a.at)
 				a.breath.Enabled = t > 1.05 and t < 1.8
 			end
-			if t > 4 then if a.mouth then a.mouth:Destroy() end; self.act = nil end
+			if t > 4 then self:stop() end
 		elseif a.kind == "dive" then
 			-- Coming down on you from behind, claws first. A trick sends her up again.
 			local k = if self.snatch then self.snatch / L.snatch else 1

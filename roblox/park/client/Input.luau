@@ -17,7 +17,7 @@ local buttons = {
 }
 
 function Input.new(gui)
-	local self = setmetatable({ held = {}, pressed = {}, released = {}, thumb = Vector2.zero, loaded = -math.huge, flick = false }, Input)
+	local self = setmetatable({ held = {}, pressed = {}, released = {}, fresh = {}, thumb = Vector2.zero, loaded = -math.huge, flick = false }, Input)
 	local context = Instance.new("InputContext")
 	context.Name, context.Priority, context.Sink = "Riding", 2000, true
 	local touch = Instance.new("Frame")
@@ -30,7 +30,7 @@ function Input.new(gui)
 			local bind = Instance.new("InputBinding")
 			bind.KeyCode, bind.Parent = key, action
 		end
-		action.Pressed:Connect(function() self.held[name], self.pressed[name] = true, true end)
+		action.Pressed:Connect(function() self.held[name], self.pressed[name], self.fresh[name] = true, true, true end)
 		action.Released:Connect(function() self.held[name], self.released[name] = nil, true end)
 		action.Parent = context
 		if not spec[2] then continue end
@@ -119,6 +119,9 @@ function Input:thumbStick(parent, UIS)
 	UIS.WindowFocusReleased:Connect(drop)
 end
 
+--- Presses since the last frame, for anything that looks after the physics has had its pick of `pressed`.
+function Input:hit(name) return self.fresh[name] == true end
+function Input:settle() table.clear(self.fresh) end
 function Input:take(name)
 	local was = self.pressed[name]
 	self.pressed[name] = nil

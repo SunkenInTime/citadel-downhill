@@ -66,7 +66,7 @@ runs.onFinish = function(id, name, took, best, coins)
 	effects:confetti(ride.s)
 	audio:chime(4)
 end
-runs.onCoin = function(n, at) hud:coin(n); effects:coin(at); audio:coin() end
+runs.onCoin = function(n, at) hud:coin(n); if heist then heist:earned(n) end; effects:coin(at); audio:coin() end
 -- The lift is a flight back up the cable: the best view of the island there is.
 ride.onLift = function()
 	if lift or (heist and heist.state ~= "free") then return end
@@ -178,6 +178,7 @@ RunService:BindToRenderStep("CrownIsland", Enum.RenderPriority.Camera.Value + 1,
 	if lift then rideLift(dt) else ride:camera(cam, dt, onTouch) end
 	heist:update(s, pose, dt, now % 10000, mine, cam, onTouch, lift ~= nil)
 	if heist.view then cam.CFrame = cam.CFrame:Lerp(heist.view.cf, heist.view.k); cam.FieldOfView += (52 - cam.FieldOfView) * heist.view.k end
+	input:settle()
 	effects:update(s, dt, chain.n, mine and mine.rear, onTouch)
 	audio:update(s, dt, mine and mine.crank)
 	if look then cam.CFrame, cam.Focus, cam.FieldOfView = look, look * CFrame.new(0, 0, -20), 60 end

@@ -54,6 +54,8 @@ local function join(player)
 	local record = Save.load(player)
 	if riders[player] ~= r then return end
 	r.record, r.data, r.saves, r.ready = record, record.data, record.saves, true
+	-- What was picked up while the save was still on its way.
+	if r.early then r.data.coins += r.early; record.dirty = true end
 	-- Studio only: set Rich on the Player, from the server's side, to skip ahead: "coins eggs grade".
 	if game:GetService("RunService"):IsStudio() then
 		player:GetAttributeChangedSignal("Rich"):Connect(function()
@@ -110,7 +112,8 @@ chain.OnServerEvent:Connect(function(player, action, value)
 		if n < 2 or value ~= true then return end
 		local stats = player.leaderstats
 		stats["Best Chain"].Value = math.max(stats["Best Chain"].Value, n)
-		if r.ready then r.data.coins += math.min(60, n * n); r.record.dirty = true; Heist.tell(player, r) end
+		if r.ready then r.data.coins += math.min(60, n * n); r.record.dirty = true; Heist.tell(player, r)
+		else r.early = (r.early or 0) + math.min(60, n * n) end
 	end
 end)
 
@@ -126,7 +129,8 @@ score.OnServerEvent:Connect(function(player, kind, id, took)
 		r.coin = now
 		if r.purse < 1 then return end
 		r.purse -= 1
-		if r.ready then r.data.coins += 1; r.record.dirty = true; player.leaderstats.Coins.Value = r.data.coins end
+		if r.ready then r.data.coins += 1; r.record.dirty = true; player.leaderstats.Coins.Value = r.data.coins
+		else r.early = (r.early or 0) + 1 end
 	elseif kind == "run" and (id == "easy" or id == "jumps" or id == "sky") and type(took) == "number" and took > 15 and took < 3600 then
 		local best = player:GetAttribute("Best_" .. id)
 		if not best or took < best then player:SetAttribute("Best_" .. id, took) end
