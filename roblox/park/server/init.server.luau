@@ -4,6 +4,7 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local Park = RS:WaitForChild("Park")
 local Units, Pose = require(Park.Units), require(Park.Pose)
+local Save, Heist = require(script.Save), require(script.Heist)
 local S = Units.studs
 local START = Vector3.new(0, 201, 0) * S
 
@@ -34,23 +35,44 @@ local function seat(player, character)
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	root.Anchored = true
 	character:SetAttribute("Chain", 0)
+	if riders[player] and riders[player].ready then Heist.wear(player, riders[player]) end
 end
 local function join(player)
 	if riders[player] then return end
-	riders[player] = { packets = 4, last = os.clock(), sent = 0, chain = 0, coin = 0 }
+	local r = { packets = 4, last = os.clock(), sent = 0, chain = 0, coin = 0, stole = 0 }
+	riders[player] = r
 	local stats = Instance.new("Folder")
 	stats.Name = "leaderstats"
-	for _, name in { "Best Chain", "Coins" } do
+	for _, name in { "Dragons", "Coins", "Best Chain" } do
 		local v = Instance.new("IntValue")
 		v.Name, v.Parent = name, stats
 	end
 	stats.Parent = player
 	player.CharacterAdded:Connect(function(c) seat(player, c) end)
 	if player.Character then seat(player, player.Character) end
+	-- Reading a save can take a moment. Riding does not wait for it; eggs do.
+	local record = Save.load(player)
+	if riders[player] ~= r then return end
+	r.record, r.data, r.saves, r.ready = record, record.data, record.saves, true
+	-- Studio only: set Rich on the Player, from the server's side, to skip ahead: "coins eggs grade".
+	if game:GetService("RunService"):IsStudio() then
+		player:GetAttributeChangedSignal("Rich"):Connect(function()
+			local coins, eggs, grade = string.match(player:GetAttribute("Rich") or "", "(%d+) (%d+) (%d+)")
+			if not coins then return end
+			r.data.coins, r.data.roost, r.data.riding, r.data.runs = tonumber(coins), { [grade] = tonumber(eggs) }, tonumber(grade), tonumber(eggs)
+			Heist.tell(player, r)
+		end)
+	end
+	Heist.tell(player, r)
 end
+Heist.start(riders, net)
 Players.PlayerAdded:Connect(join)
-for _, p in Players:GetPlayers() do join(p) end
-Players.PlayerRemoving:Connect(function(p) riders[p] = nil end)
+for _, p in Players:GetPlayers() do task.spawn(join, p) end
+Players.PlayerRemoving:Connect(function(p)
+	Heist.leave(p)
+	riders[p] = nil
+	Save.close(p)
+end)
 
 stream.OnServerEvent:Connect(function(player, packet)
 	local r = riders[player]
@@ -60,6 +82,7 @@ stream.OnServerEvent:Connect(function(player, packet)
 	r.last = now
 	if r.packets < 1 then return end
 	r.packets -= 1
+	r.at = Pose.location(packet)
 	for other in riders do
 		if other ~= player then stream:FireClient(other, player, workspace:GetServerTimeNow(), packet) end
 	end
@@ -87,7 +110,7 @@ chain.OnServerEvent:Connect(function(player, action, value)
 		if n < 2 or value ~= true then return end
 		local stats = player.leaderstats
 		stats["Best Chain"].Value = math.max(stats["Best Chain"].Value, n)
-		stats.Coins.Value += n * n
+		if r.ready then r.data.coins += math.min(60, n * n); r.record.dirty = true; Heist.tell(player, r) end
 	end
 end)
 
@@ -100,7 +123,7 @@ score.OnServerEvent:Connect(function(player, kind, id, took)
 		local now = os.clock()
 		if now - r.coin < 0.03 then return end
 		r.coin = now
-		player.leaderstats.Coins.Value += 1
+		if r.ready then r.data.coins += 1; r.record.dirty = true; player.leaderstats.Coins.Value = r.data.coins end
 	elseif kind == "run" and (id == "easy" or id == "jumps" or id == "sky") and type(took) == "number" and took > 15 and took < 3600 then
 		local best = player:GetAttribute("Best_" .. id)
 		if not best or took < best then player:SetAttribute("Best_" .. id, took) end

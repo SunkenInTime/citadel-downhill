@@ -38,7 +38,13 @@ export function plant(L, { T, near }, H) {
     if (Math.abs(x - 24) < 26 && d > 394 && d < 446) continue;
     const gap = 6.6 + R() * 4 - grove * 2; if (!free(x, d, gap)) continue; const near0 = n < 9;
     const w = noise(x / 30, d / 30, 61) * 26; let m, s = near0 ? 0.95 + R() * 0.3 : 1.15 + R() * 0.75;
-    if (y + w * 0.3 > 151) m = pick(['PineSnowA', 'PineSnowB', 'PineSnowA', 'PineB']); else if (d + w < 560) m = pick(['PineA', 'PineB', 'PineB', 'PineC', 'PineC', d > 330 ? 'OakA' : 'PineA', d > 400 ? 'Birch' : 'PineC']); else if (d + w < 850) m = pick(['AutumnA', 'AutumnB', 'AutumnC', 'AutumnA', 'AutumnB', 'Birch', 'OakB']); else if (y > 9) m = pick(['OakA', 'OakB', 'Blossom', 'OakA', 'PalmB']); else m = pick(['PalmA', 'PalmB', 'PalmA']);
+    // Group species by hillside. Keep one random pick per tree so the next
+    // planting position and the post collision map are unchanged.
+    if (y + w * 0.3 > 151) m = pick(w > 12 ? ['PineB', 'PineC'] : ['PineSnowA', 'PineSnowB']);
+    else if (d + w < 560) m = pick(d > 330 && w > 5 ? ['OakA', 'OakB'] : ['PineA', 'PineB', 'PineC']);
+    else if (d + w < 850) m = pick(w < -5 ? ['AutumnB', 'AutumnA'] : ['AutumnA', 'AutumnC']);
+    else if (y > 9) m = pick(w > 7 ? ['Blossom', 'OakA'] : ['OakA', 'OakB']);
+    else m = pick(['PalmA', 'PalmB', 'PalmA']);
     if (d > 300 && d < 420 && x < -40 && grove > 0.45) m = 'Blossom';
     prop(m, x, y - 0.25 - g * 0.5, d, turn(), s); post(x, d, 0.45, y - 1, y + 5); claim(x, d, gap); trees++;
   }
@@ -57,7 +63,7 @@ export function plant(L, { T, near }, H) {
     const scale = m === 'PineSnowA' ? 0.45 : m === 'Crystal' ? 0.6 : 0.85 + R() * 0.6; prop(m, x, y - 0.06, d, turn(), scale); claim(x, d, m === 'Grass' || m[0] === 'F' ? 1 : 2.2); small++;
   }
   // stones kicked to the side of the trail
-  for (const t of [T.easy, T.jumps]) for (let i = 20; i < t.path.length - 30; i += 3) { if (R() < 0.45) continue; const p = t.path[i], s = R() < 0.5 ? -1 : 1, w = p.half + 0.5 + R() * 1.6, x = p.x + p.dir[1] * w * s, d = p.d - p.dir[0] * w * s; if (off(x, d) < 0.3 || off(x, d) > 2.6 || (d > canyon.d0 - 6 && d < canyon.d1 + 4 && Math.abs(x - 24) < 30) || (d > 632 && d < 850 && t === T.jumps) || (x > viaduct.x0 - 3 && x < viaduct.x1 + 3 && Math.abs(d - viaduct.d) < 12)) continue; prop('RockA', x, H(x, d) - 0.12, d, turn(), 0.18 + R() * 0.26); }
+  for (const t of [T.easy, T.jumps]) for (let i = 20; i < t.path.length - 30; i += 3) { if (R() < 0.45) continue; const p = t.path[i], s = R() < 0.5 ? -1 : 1, w = p.half + 0.5 + R() * 1.6, x = p.x + p.dir[1] * w * s, d = p.d - p.dir[0] * w * s; if (off(x, d) < 0.3 || off(x, d) > 2.6 || (d > canyon.d0 - 6 && d < canyon.d1 + 4 && Math.abs(x - 24) < 30) || (d > 632 && d < 850 && t === T.jumps) || (x > viaduct.x0 - 3 && x < viaduct.x1 + 3 && Math.abs(d - viaduct.d) < 12)) continue; prop('RockA', x, H(x, d) - 0.12, d, turn(), 0.14 + R() * 0.13); }
   for (const [m, x, d, yaw] of [['HouseTallA', -113, 975, 2.7], ['Cottage', -96, 957, 3.0], ['HouseTallB', 113, 975, -2.7], ['Cottage', 96, 957, 3.3], ['HouseTallA', 80, 953, 3.1], ['HouseTallB', -80, 952, 3.2]]) house(m, x, d, yaw, 6.5, 14);
   // ---- the quay: a market along the back, lamps and flags along the water
   for (let i = 0; i < 9; i++) { const x = -112 + i * 28; if (Math.abs(x + 50) < 13 || Math.abs(x - 10) < 14 || Math.abs(x - 44) < 8) continue; const d = 968; if (free(x, d, 4)) { prop(i % 2 ? 'Stall' : 'StallB', x, H(x, d), d, Math.PI + (R() - 0.5) * 0.3); post(x, d, 1.8, 4, 9); claim(x, d, 5); prop(pick(['Barrels', 'Crates', 'Bench', 'Bench']), x + 4.6, H(x + 4.6, d), d + 1, R() * 3); } }

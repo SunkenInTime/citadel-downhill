@@ -5,6 +5,7 @@ local Net = Park:WaitForChild("Net")
 local Units, Pose = require(Park.Units), require(Park.Pose)
 local Data, Meshes, World, Input, Rig, Ride, Chain, Hud, Runs, Effects, Audio = require(script.Data), require(script.Meshes), require(script.World), require(script.Input), require(script.Rig),
 	require(script.Ride), require(script.Chain), require(script.Hud), require(script.Runs), require(script.Effects), require(script.Audio)
+local Heist, Eggs = require(script.Heist), require(Park.Eggs)
 local state = require(Engine.sim.RiderState)
 local me, S = Players.LocalPlayer, Units.studs
 local cam = workspace.CurrentCamera
@@ -40,26 +41,28 @@ local input = Input.new(hud.play)
 local ride = Ride.new({ course = course, top = top, lifts = { { x = -30, z = -1012, r = 5 }, { x = 34, z = -1012, r = 5 } } }, input)
 local chain = Chain.new(Net:WaitForChild("Chain"))
 local stream = Net:WaitForChild("Pose")
-local runs, effects, audio = Runs.new(data, world, Net:WaitForChild("Score")), Effects.new(hud.play), Audio.new()
+local runs, effects, audio = Runs.new(data, world, Net:WaitForChild("Score")), Effects.new(), Audio.new()
 local lift = nil
 
 chain.onLink = function(n, what) hud:link(n, what) end
 chain.onEnd = function(n, landed) hud:finish(n, landed); if landed and n > 1 then audio:chime(2); runs.coins += n * n; hud:coin(runs.coins) end end
+local heist
 ride.onEvent = function(e, s)
 	chain:event(e, s)
 	audio:event(e, s)
+	if heist then heist:event(e, s) end
 	if e.type == "land" then
 		if (e.impact or 0) > 2 then effects:land(s, math.clamp((e.impact - 2) / 13, 0, 1)) end
 	elseif e.type == "bounce" then effects:bounce(s)
 	elseif e.type == "boost" then effects:boost(s) end
 end
-ride.onSplash = function(x, y, z) effects:splashAt(Units.at(x, y, z)); audio:splash(); chain:finish(false) end
-runs.onStart = function(id, name) hud:clear(); hud:shout(name, Units.lines[id]); audio:chime(1) end
+ride.onSplash = function(x, y, z) effects:splashAt(Units.at(x, y, z)); audio:splash(); chain:finish(false); if heist then heist:moved("splash", ride.s) end end
+runs.onStart = function(id, name) hud:clear(); audio:chime(1) end
 runs.onFinish = function(id, name, took, best, coins) hud:result(name, Units.lines[id], took, best, coins); effects:confetti(ride.s); audio:chime(4) end
 runs.onCoin = function(n, at) hud:coin(n); effects:coin(at); audio:coin() end
 -- The lift is a flight back up the cable: the best view of the island there is.
 ride.onLift = function()
-	if lift then return end
+	if lift or (heist and heist.state ~= "free") then return end
 	chain:finish(true)
 	lift = { t = 0 }
 	hud:shout("Going up!")
@@ -71,11 +74,9 @@ local keys = { [Enum.PreferredInput.KeyboardAndMouse] = "W pedal    A D steer   
 	[Enum.PreferredInput.Gamepad] = "RT pedal    LT brake    A hop\nB crouch    X trick    Y + stick flip" }
 local onTouch = false
 local function hint()
-	hud.keys.Text = keys[UIS.PreferredInput] or ""
 	local touch = UIS.PreferredInput == Enum.PreferredInput.Touch
 	onTouch = touch
-	-- On a phone the speed moves up out of the thumbs' way.
-	hud:place(touch)
+	hud:place(touch, keys[UIS.PreferredInput])
 	-- Phones draw a little less far.
 	World.scale, World.keep = if touch then 0.7 else 1, not touch
 end
@@ -102,6 +103,9 @@ stream.OnClientEvent:Connect(function(player, at, packet)
 	if #r.samples > 20 then table.remove(r.samples, 1) end
 end)
 
+heist = Heist.new({ course = course, paths = data.paths, ride = ride, input = input, hud = hud, effects = effects, audio = audio, remote = Net:WaitForChild("Egg"), me = me, rigs = rigs })
+heist.onCoins = function(n) runs.coins = n; hud:coin(n) end
+
 -- In Studio only: set Goto to "x y z heading speed" on yourself to start from anywhere on the island.
 if RunService:IsStudio() then
 	me:GetAttributeChangedSignal("Goto"):Connect(function()
@@ -116,8 +120,8 @@ if RunService:IsStudio() then
 	me:GetAttributeChangedSignal("Auto"):Connect(function()
 		local id = me:GetAttribute("Auto")
 		if not id or id == "" then ride.auto = nil return end
-		ride:place({ x = ({ easy = -32, jumps = 0, sky = 32 })[id], y = 200, z = -16, heading = 0 })
-		ride.auto = require(script.Auto)(id, data)
+		ride:place({ x = ({ easy = -20, jumps = 0, sky = 25 })[id], y = 200, z = -16, heading = 0 })
+		ride.auto = require(script.Auto)(id, data, if me:GetAttribute("Flair") then function() return heist.craving and heist.craving.trick end else nil)
 	end)
 	me:SetAttribute("LoadParts", string.format("began %.1f unpack %.1f meshes %.1f (%d frames, worst %d ms) scenery %.1f", began - boot, t1 - began, t2 - t1, frames, slow * 1000, os.clock() - t2))
 	me:SetAttribute("LoadSeconds", os.clock() - began)
@@ -159,10 +163,12 @@ RunService:BindToRenderStep("CrownIsland", Enum.RenderPriority.Camera.Value + 1,
 	end
 	local run = runs.run
 	local mine = rigs[me] and rigs[me].rig
-	hud:update(chain.left, Chain.hold, s.speed, run and runs.names[run.id], run and runs:clock(s))
+	hud:update(chain.left, Chain.hold, s.z, run and runs:clock(s))
 	if mine then mine:pose(pose, dt, s.apexIn); mine:shade(pose, course) end
 	if lift then rideLift(dt) else ride:camera(cam, dt, onTouch) end
-	effects:update(s, dt, chain.n, mine and mine.rear, cam, onTouch)
+	heist:update(s, pose, dt, now % 10000, mine, cam, onTouch, lift ~= nil)
+	if heist.view then cam.CFrame = cam.CFrame:Lerp(heist.view.cf, heist.view.k); cam.FieldOfView += (52 - cam.FieldOfView) * heist.view.k end
+	effects:update(s, dt, chain.n, mine and mine.rear, onTouch)
 	audio:update(s, dt, mine and mine.crank)
 	if look then cam.CFrame, cam.Focus, cam.FieldOfView = look, look * CFrame.new(0, 0, -20), 60 end
 	debug.profileend()

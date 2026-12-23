@@ -24,12 +24,18 @@ export function layout({ T, H }) {
   const starts = [['easy', -32, 'ROYAL ROAD', 'green'], ['jumps', 0, 'DRAGON RUN', 'orange'], ['sky', 32, 'CLOUD LINE', 'purple']];
   for (const [, x, text, tint] of starts) { prop('StartGate', x, TOP, 42, 0); prop('StartGateTint', x, TOP, 42, 0, 1, tint); for (const s of [-1, 1]) post(x + s * 5.4, 42, 0.8, TOP - 1, TOP + 7); keep(x, 42, 9); props.push(['@sign', x, TOP + 7, -42, 0, 1, text, 0]); }
   for (const s of [-1, 1]) {
-    for (const [x, d] of [[16, 41], [50, 34]]) { prop('Brazier', s * x, TOP, d); post(s * x, d, 1, TOP, TOP + 2); }
+    for (const [x, d] of [[16, 41], [50, 40]]) { prop('Brazier', s * x, TOP, d); post(s * x, d, 1, TOP, TOP + 2); }
     for (const [x, d] of [[16, -30], [40, -30], [58, 6]]) { prop('BannerPole', s * x, H(s * x, d), d, s * 0.3); prop('BannerCloth', s * x, H(s * x, d), d, s * 0.3, 1, s > 0 ? 'blue' : 'red'); post(s * x, d, 0.4, TOP - 3, TOP + 9); }
     prop('Tower', s * 62, H(s * 62, -28) - 1, -28); post(s * 62, -28, 4, TOP - 5, TOP + 24); keep(s * 62, -28, 9);
     for (let k = 0; k < 4; k++) { const x = s * (64.5 + k * 0.5), d = -18 + 12 * k; prop('Wall', x, H(x, d) - 0.8, d, Math.PI / 2 + s * 0.02 * k); block(x, d, 1.3, 6, 0, TOP - 6, TOP + 5); }
   }
   prop('Statue', 0, TOP, -16, Math.PI, 0.8); post(0, -16, 3.2, TOP, TOP + 9); keep(0, -16, 8);
+
+  // Three nests before the gates (roblox/park/shared/Eggs.luau has the same places), and a plinth for each dragon.
+  for (const x of [-25.5, 6.5, 38.5]) { prop('Nest', x, H(x, 31) - 0.06, 31, x * 0.2); keep(x, 31, 4); }
+  for (const x of [0.6, -2.9, 19.4, 22.9]) for (let g = 0; g < 4; g++) { const d = 990 + g * 5.6; prop('HatchPad', x, H(x, d) - 0.02, d, 0, 0.8); post(x, d, 0.95, H(x, d) - 1, H(x, d) + 0.6); keep(x, d, 2); }
+  // The boards behind the shop pads. Heist.luau writes on them.
+  for (const x of [-20, -13, -6, 10, 17, 24]) { prop('HatchSign', x, H(x, 1022) - 0.05, 1022, 0, 1.9); post(x, 1022, 0.7, H(x, 1022) - 1, H(x, 1022) + 4); keep(x, 1021, 4); }
 
   // ---- Dragon Run
   for (const j of jumps) {

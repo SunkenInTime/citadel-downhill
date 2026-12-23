@@ -28,9 +28,9 @@ export function assemble(w, coins = []) {
     cells.get(k)[small ? 'small' : 'near'].push(p);
   }
   const meshes = [...w.meshes]; for (const [k, c] of cells) { const trees = c.near.filter(p => TREE.test(p[0])); if (trees.length) { c.far = 'Woods_' + k; meshes.push(woods(c.far, trees)); } }
-  const used = new Set([...always, ...[...cells.values()].flatMap(c => [...c.near, ...c.small])].map(p => p[0])); for (const m of ['BikeFrame', 'BikeTrim', 'BikeFork', 'BikeWheel', 'BikeCrank', 'BikePedal', 'Coin', 'WindmillSails', 'Gondola', 'Gull']) used.add(m);
+  const used = new Set([...always, ...[...cells.values()].flatMap(c => [...c.near, ...c.small])].map(p => p[0])); for (const m of meshes) if (/^(Mum|Baby|Egg)/.test(m.id)) used.add(m.id); for (const m of ['BikeFrame', 'BikeTrim', 'BikeFork', 'BikeWheel', 'BikeCrank', 'BikePedal', 'Coin', 'WindmillSails', 'Gondola', 'Gull']) used.add(m);
   // What anybody sees from the start line loads first. The rest arrives while they ride.
-  const soon = new Set(['BikeFrame', 'BikeTrim', 'BikeFork', 'BikeWheel', 'BikeCrank', 'BikePedal', 'Coin']); for (const p of [...always, ...[...cells.values()].flatMap(c => [...c.near, ...c.small])]) if (Math.hypot(p[1], p[3] + 30) < 150) soon.add(p[0]);
+  const first = /^(EggShell|EggMark|EggCradle|Mum)/; const soon = new Set([...used].filter(m => first.test(m)).concat(['BikeFrame', 'BikeTrim', 'BikeFork', 'BikeWheel', 'BikeCrank', 'BikePedal', 'Coin'])); for (const p of [...always, ...[...cells.values()].flatMap(c => [...c.near, ...c.small])]) if (Math.hypot(p[1], p[3] + 30) < 150) soon.add(p[0]);
   const rank = m => (m.ground || m.water || m.id === 'SeaFar' ? 0 : soon.has(m.id) ? 1 : m.id.startsWith('Woods_') ? 3 : 2);
   const keep = meshes.filter(m => m.ground || m.water || m.id.startsWith('Woods_') || used.has(m.id)).sort((a, b) => rank(a) - rank(b)), bytes = [], table = []; let at = 0;
   for (const m of keep) {

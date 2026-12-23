@@ -38,6 +38,15 @@ function Rig.new(player)
 	self.holder = Instance.new("Part")
 	self.holder.Name, self.holder.Anchored, self.holder.CanCollide, self.holder.CanQuery = "Hold", true, false, false
 	self.holder.Transparency, self.holder.Size, self.holder.Parent = 1, Vector3.one * 0.2, model
+	-- A trail somebody bought: two points on the back wheel, drawn for everybody.
+	local a, b = Instance.new("Attachment"), Instance.new("Attachment")
+	a.Position, b.Position = Vector3.new(0, 0.3, 0.56) * S, Vector3.new(0, 0.44, 0.56) * S
+	a.Parent, b.Parent = self.holder, self.holder
+	local t = Instance.new("Trail")
+	t.Attachment0, t.Attachment1, t.Lifetime, t.LightEmission, t.LightInfluence, t.FaceCamera, t.Enabled = a, b, 0.5, 0.25, 0, true, false
+	t.Transparency, t.WidthScale = NumberSequence.new(0.25, 1), NumberSequence.new(1, 0.1)
+	t.Parent = self.holder
+	self.trail = t
 	for _, name in { "PedalL", "PedalR" } do add(name, "BikePedal", zero) end
 	local tag = Instance.new("BillboardGui")
 	tag.Size, tag.StudsOffsetWorldSpace, tag.AlwaysOnTop, tag.MaxDistance = UDim2.fromOffset(200, 64), Vector3.new(0, 7.2, 0), false, 420
@@ -61,8 +70,21 @@ function Rig.new(player)
 	return self
 end
 
+--- What they bought at the harbour, worn by the avatar.
+local TRAILS = { "yellow", "pink", "teal", "purple", "red", "green" }
+function Rig:dress()
+	local c = self.character
+	if not c then return end
+	local paint, trail = c:GetAttribute("Paint") or 0, c:GetAttribute("Trail") or 0
+	self.parts[1].Color = Units.bikeColor(self.player.UserId + paint)
+	self.trail:SetAttribute("On", trail > 0)
+	if trail > 0 then self.trail.Color = ColorSequence.new(Units.tints[TRAILS[(trail - 1) % #TRAILS + 1]]) end
+end
 function Rig:attach(character)
 	self.character = character
+	character:GetAttributeChangedSignal("Paint"):Connect(function() self:dress() end)
+	character:GetAttributeChangedSignal("Trail"):Connect(function() self:dress() end)
+	self:dress()
 	character:GetAttributeChangedSignal("Chain"):Connect(self.name)
 	self.name()
 	self.root = character:WaitForChild("HumanoidRootPart", 10)
@@ -180,6 +202,9 @@ function Rig:pose(s, elapsed, lip)
 	workspace:BulkMoveTo(self.parts, cfs, Enum.BulkMoveMode.FireCFrameChanged)
 	self.holder.CFrame = base
 	self.rear, self.front = base * (groups.rear * (axis.rear * S)), base * (groups.front * (axis.front * S))
+	-- Where an egg rides: over the back wheel, behind the saddle.
+	self.rack = base * groups.frame * CFrame.new(Vector3.new(0, 0.75, 0.74) * S)
+	self.trail.Enabled = self.trail:GetAttribute("On") == true and s.speed > 6 and bail == 0 and not reset
 	self.facing, self.up = yaw, (base * groups.frame).UpVector
 
 	if self.body then self.body:pose(self:ride(s, dt, base, groups, feet, {
@@ -238,6 +263,11 @@ function Rig:ride(s, dt, base, groups, feet, w)
 	local x = math.sin(w.hip) * -0.13 * stay + restless * 0.035 - 0.05 * inside * w.drift + math.cos(self.crank) * w.sprint * 0.065
 	local level = lean * mix(mix(0.7, 0.5, w.fast), 0.72, w.drift) + w.sway * 0.9 - restless * 0.07
 	local twist = (s.driftAngle + s.railYaw) * 0.32 + s.whip * PHYS.whipYaw * (1 - w.scrub) * 0.5 - (s.steer * 0.12 + lean * 0.22) * (1 - w.drift)
+	if self.reach and self.reach.k > 0 then
+		local to = base:PointToObjectSpace(self.reach.at)
+		twist -= math.clamp(to.X, -1, 1) * 0.55 * self.reach.k
+		level -= math.clamp(to.X, -1, 1) * 0.35 * self.reach.k
+	end
 	local hips = CFrame.Angles(0, twist * 0.35, 0) * CFrame.Angles(0, 0, level * 0.4 + s.trickRoll * 0.25) * CFrame.Angles(-fold * 0.42, 0, 0)
 	local spine = CFrame.Angles(-fold * 0.58, 0, 0) * CFrame.Angles(0, twist * 0.65, level * 0.6)
 
@@ -257,6 +287,12 @@ function Rig:ride(s, dt, base, groups, feet, w)
 		local free = Vector3.new(side * 0.72, 1.5, -0.25) * S
 		-- One hand lets go first and the other catches first.
 		local off = smooth(if side == -1 then 0 else 0.25, if side == -1 then 0.75 else 1, s.trickHands)
+		local arm = self.reach
+		if arm and arm.k > 0 then
+			-- One arm goes out for something: the one on its side.
+			local to = base:PointToObjectSpace(arm.at)
+			if (to.X > 0) == (side == 1) then grip = grip:Lerp(to, arm.k) end
+		end
 		-- Elbows out and up, the one on the outside of the turn higher.
 		out[name] = { at = grip:Lerp(free, off):Lerp(Vector3.new(side * 1.05, 1.62, 0.1) * S, math.clamp(s.arms, 0, 1)), pole = Vector3.new(side * math.max(-0.05, wide), -0.85 + 0.25 * rush - 0.5 * tuck - side * lean * 0.7, 0.35) }
 	end

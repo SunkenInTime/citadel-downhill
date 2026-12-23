@@ -77,6 +77,32 @@ function Audio:event(e, s)
 	elseif e.type == "boost" or e.type == "driftBoost" then self.gust = 1; self:play("action_jump.mp3", 0.28, 1.7)
 	elseif e.type == "trick" then self:play("volume_slider.ogg", 0.2, 1.1) end
 end
+-- ---- the egg run
+--- Her voice: the falling wind and a splash, slowed until they are something large.
+function Audio:roar(k)
+	self:play("action_falling.ogg", 0.75 * k, 0.42)
+	task.delay(0.05, function() self:play("impact_water.mp3", 0.65 * k, 0.36) end)
+	task.delay(0.9, function() self:play("impact_water.mp3", 0.3 * k, 0.28) end)
+end
+function Audio:grab(quiet) self:play("action_footsteps_plastic.mp3", 0.4, 1.7); if quiet then self:chime(1) end end
+function Audio:strap() self:play("action_footsteps_plastic.mp3", 0.5, 2.2); task.delay(0.09, function() self:play("action_footsteps_plastic.mp3", 0.4, 2.8) end) end
+function Audio:crack(k) self:play("action_footsteps_plastic.mp3", k, 0.9 + math.random() * 0.3) end
+--- Warmer sounds higher, so you can hear how good it is getting.
+function Audio:warm(notches) self:play("volume_slider.ogg", 0.3, 1.1 * 2 ^ (notches / 12)); task.delay(0.07, function() self:play("volume_slider.ogg", 0.24, 1.1 * 2 ^ ((notches + 4) / 12)) end) end
+function Audio:heart() for i = 0, 2 do task.delay(i * 0.6, function() self:play("action_jump_land.mp3", 0.35, 0.5) end) end end
+function Audio:hatch(grade) self:crack(0.9); self:chime(grade + 1); if grade == 4 then task.delay(0.6, function() self:chime(4) end) end end
+function Audio:sneeze() self:play("action_jump.mp3", 0.45, 2.1) end
+--- Wingbeats, faster and louder as she closes. Nil when nobody is chasing.
+function Audio:chase(her, dt)
+	if not her or her.state ~= "chase" then self.beat = 0 return end
+	local near = 1 - math.clamp(her.lead / 60, 0, 1)
+	if her.snatch then near = 1 end
+	self.beat = (self.beat or 0) - dt
+	if self.beat <= 0 then
+		self.beat = 1.25 - near * 0.8
+		if near > 0.12 then self:play("action_jump_land.mp3", 0.06 + near * 0.42, 0.42 + near * 0.08) end
+	end
+end
 function Audio:splash() self:play("impact_water.mp3", 0.7, 1) end
-function Audio:chime(n) for i = 0, n do task.delay(i * 0.09, function() self:play("volume_slider.ogg", 0.32, 1.5 * 2 ^ (({ 0, 4, 7, 12, 16 })[i + 1] / 12)) end) end end
+function Audio:chime(n) for i = 0, math.min(n, 4) do task.delay(i * 0.09, function() self:play("volume_slider.ogg", 0.32, 1.5 * 2 ^ (({ 0, 4, 7, 12, 16 })[i + 1] / 12)) end) end end
 return Audio
