@@ -23,12 +23,15 @@ for (let n = 0; n < 90 / DT && k < plan.length && s.mode !== 'bail'; n++) {
     if (s.y <= landing + 0.05) {
       const v = Math.hypot(s.vx, s.vz), ux = s.vx / v, uz = s.vz / v, yaw = Math.atan2(-ux, -uz), stop = { kind, x: s.x, y: s.y - 0.25, d, yaw };
       if (kind !== 'isle' && kind !== 'last') stop.kind = s.y - g > 30 ? 'balloon' : 'perch';
-      const on = kind === 'isle' || kind === 'last' ? 10 : 1; stop.x += ux * on; stop.d -= uz * on; stop.over = +(s.y - g).toFixed(1);
+      // Riders leave the summit at every speed there is, and the fast ones come down ten metres further on. A bounce always
+      // throws the same distance, so the difference stays with them: the first few are big, and set back.
+      stop.size = [1.4, 1.35, 1.35, 1.3][k];
+      const on = kind === 'isle' || kind === 'last' ? 10 : [5.5, 4, 4, 4][k] ?? 1; stop.x += ux * on; stop.d -= uz * on; stop.over = +(s.y - g).toFixed(1);
       if (kind === 'isle' || kind === 'last') {
         c.decks.push({ kind: 'box', name: 'isle', x: stop.x, z: -stop.d, y0: stop.y, rotY: yaw, cos: Math.cos(yaw), sin: Math.sin(yaw), halfW: 13, len: 16, slope: 0, rampH: 0, rampExp: 1 });
         if (kind === 'isle') c.decks.push({ kind: 'ramp', name: 'ramp', x: stop.x + ux * 4, z: -stop.d + uz * 4, y0: stop.y - 0.02, rotY: yaw, cos: Math.cos(yaw), sin: Math.sin(yaw), halfW: 4, len: 9, slope: 0, rampH: 2, rampExp: 1.84 });
-        if (kind === 'isle') Object.assign(sim.p.placeItem(c, 'boost', stop.x - ux * 2, -stop.d - uz * 2, 900 + k), { y: stop.y });
-      } else Object.assign(sim.p.placeItem(c, 'canvas', stop.x, -stop.d, 900 + k), { y: stop.y, r: stop.kind === 'balloon' ? 7.8 : 7.6, sag: 0.3, kick: 24, toX: s.x - Math.sin(-drift(d + 45)) * 50, toZ: s.z - Math.cos(drift(d + 45)) * 50 });
+        if (kind === 'isle') Object.assign(sim.p.placeItem(c, 'boost', stop.x + ux * 0.8, -stop.d + uz * 0.8, 900 + k), { y: stop.y });
+      } else Object.assign(sim.p.placeItem(c, 'canvas', stop.x, -stop.d, 900 + k), { y: stop.y, r: (stop.kind === 'balloon' ? 7.8 : 7.6) * (stop.size ?? 1), sag: 0.3, kick: 24, toX: s.x - Math.sin(-drift(d + 45)) * 50, toZ: s.z - Math.cos(drift(d + 45)) * 50 });
       c.reindex(); stops.push(stop); k++; hold = 0; console.log(k, stop.kind, 'x', stop.x.toFixed(0), 'd', stop.d.toFixed(0), 'y', stop.y.toFixed(0), 'over ground', stop.over, 'speed', s.speed.toFixed(0));
     }
   }

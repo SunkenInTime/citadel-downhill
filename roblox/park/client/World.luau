@@ -145,7 +145,7 @@ end
 --- Work on the nearest cell that is not as it should be, a few parts a frame, so nothing lands in one lump.
 function World:stream(eye, all)
 	local flat, k = Vector3.new(eye.X, 0, eye.Z), World.scale or 1
-	if #self.wait > 0 or self.sailList then self:settle(if all then 1e9 else 3) end
+	if #self.wait > 0 or self.sailList or #self.cabins == 0 or #self.gulls == 0 then self:settle(if all then 1e9 else 3) end
 	local best, bestD = nil, math.huge
 	for _, c in self.cells do
 		if c.farId and Meshes.parts[c.farId] then c.far = Meshes.clone(c.farId, CFrame.identity); c.farId = nil; c.far.Parent = self.always end

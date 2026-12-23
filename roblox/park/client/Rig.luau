@@ -93,7 +93,12 @@ function Rig:attach(character)
 	humanoid.PlatformStand = true
 	for _, p in character:GetDescendants() do if p:IsA("BasePart") then p.CanCollide, p.CanQuery, p.CanTouch = false, false, false end end
 	for _, name in { "LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head" } do character:WaitForChild(name, 5) end
+	-- Joints arrive in no particular order. Until all of them are here there is nothing to pose.
 	self.body = Body.new(character)
+	while not self.body and self.character == character and character.Parent do
+		task.wait(0.1)
+		self.body = Body.new(character)
+	end
 end
 
 local function lift(f, k) return CFrame.new(f * S) * k * CFrame.new(-f * S) end
@@ -166,7 +171,7 @@ function Rig:pose(s, elapsed, lip)
 	local scrub = s.scrub * (1 - TRICK.scrubYaw)
 	local yaw = s.heading - s.driftAngle - s.railYaw
 	local ahead = mix(DRIFT.pivotFwd, -axis.front.Z, grind)
-	local dip = grind * math.asin(math.min(1, RAIL.rearDrop * s.railScrape / (axis.rear.Z - axis.front.Z)))
+	local dip = grind * math.asin(math.clamp(RAIL.rearDrop * s.railScrape / (axis.rear.Z - axis.front.Z), -1, 1))
 	self.joint = (self.joint + s.speed * dt / GRIND.jointPitch) % 1
 	local knock = grind * (1 + RAIL.knockSlide * railSlide) * math.exp(-self.joint * 5) * math.sin(math.min(1, self.joint * 6) * math.pi)
 	-- A slide turns the bike about its front tyre, so the back steps out.

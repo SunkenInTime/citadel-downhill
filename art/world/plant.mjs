@@ -26,7 +26,7 @@ export function plant(L, { T, near }, H) {
       const [x, d] = side(s * 0.86), out = [p.x + p.dir[1] * (p.half + 13) * s, p.d - p.dir[0] * (p.half + 13) * s]; const outer = Math.abs(p.bend) > 0.006 && s === Math.sign(p.bend) * -1; if (off(x, d) < 1.6 || (H(x, d) - H(...out) < 4 && !outer)) continue;
       const ya = H(x - p.dir[0] * 1.5, d - p.dir[1] * 1.5), yb = H(x + p.dir[0] * 1.5, d + p.dir[1] * 1.5); prop('Fence', x, (ya + yb) / 2 - 0.05, d, Math.atan2(-p.dir[0], p.dir[1]), 1.02, '', Math.atan((yb - ya) / 3)); L.block(x, d, 0.2, 1.6, Math.atan2(-p.dir[0], p.dir[1]), H(x, d) - 1, H(x, d) + 3);
     }
-    if (name === 'easy' && i % 5 === 0 && Math.abs(p.bend) > 0.014 && Math.abs(t.path[Math.max(0, i - 28)].bend) < 0.012 && Math.abs(t.path[Math.max(0, i - 14)].bend) < 0.0145) { const s = p.bend > 0 ? -1 : 1, q = t.path[Math.max(0, i - 6)], w = q.half + 4.6, x = q.x + q.dir[1] * w * s * -1, d = q.d - q.dir[0] * w * s * -1; if (free(x, d, 5)) { const yaw = Math.atan2(-q.dir[0], q.dir[1]) + (p.bend > 0 ? 0 : Math.PI); prop('SignArrow', x, H(x, d), d, yaw); prop('SignArrowTint', x, H(x, d), d, yaw, 1, 'yellow'); claim(x, d, 5); } }
+    if (name === 'easy' && i % 5 === 0 && Math.abs(p.bend) > 0.014 && Math.abs(t.path[Math.max(0, i - 28)].bend) < 0.012 && Math.abs(t.path[Math.max(0, i - 14)].bend) < 0.0145) { const s = p.bend < 0 ? -1 : 1, q = t.path[Math.max(0, i - 6)], w = q.half + 4.6, x = q.x + q.dir[1] * w * s * -1, d = q.d - q.dir[0] * w * s * -1; if (free(x, d, 5)) { const yaw = Math.atan2(-q.dir[0], q.dir[1]) + (p.bend < 0 ? Math.PI : 0); prop('SignArrow', x, H(x, d), d, yaw); prop('SignArrowTint', x, H(x, d), d, yaw, 1, 'yellow'); claim(x, d, 5); } }
   }
 
   // ---- woods

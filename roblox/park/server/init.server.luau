@@ -121,8 +121,11 @@ score.OnServerEvent:Connect(function(player, kind, id, took)
 	if not r then return end
 	if kind == "coin" then
 		local now = os.clock()
-		if now - r.coin < 0.03 then return end
+		-- Two coins can land in one frame, so a few at once are fine. A stream of them is not.
+		r.purse = math.min(8, (r.purse or 8) + (now - r.coin) * 15)
 		r.coin = now
+		if r.purse < 1 then return end
+		r.purse -= 1
 		if r.ready then r.data.coins += 1; r.record.dirty = true; player.leaderstats.Coins.Value = r.data.coins end
 	elseif kind == "run" and (id == "easy" or id == "jumps" or id == "sky") and type(took) == "number" and took > 15 and took < 3600 then
 		local best = player:GetAttribute("Best_" .. id)

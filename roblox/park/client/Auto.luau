@@ -6,6 +6,8 @@ return function(id, data, asks)
 	if id == "sky" then
 		for _, o in data.course.items do if o[2] ~= 24 and (o[1] == "boost" or o[7]) then table.insert(goals, { o[2], o[4] }) end end
 		table.insert(goals, { 44, -990 })
+		-- Up the trail to the ramp first (art/world/plan.mjs), like anybody would.
+		for _, p in { { 32, -40 }, { 34, -60 }, { 37.8, -73 } } do table.insert(goals, p) end
 	else for _, p in data.paths[id] do table.insert(goals, { p[1], p[3] }) end end
 	if id == "sky" then table.sort(goals, function(a, b) return a[2] > b[2] end) end
 	local k, trick, held = 1, nil, 0

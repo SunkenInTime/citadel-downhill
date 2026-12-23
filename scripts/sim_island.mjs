@@ -24,7 +24,8 @@ const follow = path => { let k = 0; return s => { while (k < path.length - 1 && 
 /** As fast as every bend in the next 90 m allows, braking for it in time. */
 const bendy = path => { let at = 0; return s => { while (at < path.length - 1 && (path[at + 1].x - s.x) ** 2 + (path[at + 1].d + s.z) ** 2 <= (path[at].x - s.x) ** 2 + (path[at].d + s.z) ** 2) at++; let v = 24; for (let j = at; j < Math.min(path.length, at + 90); j++) v = Math.min(v, Math.sqrt(9.5 / Math.max(Math.abs(path[j].bend), 0.004) + 9 * (j - at))); return v; }; };
 const stops = w.L.items.filter(o => o[1] !== 24 && (o[0] === 'canvas' && o.length > 6 || o[0] === 'boost')).map(o => ({ x: o[1], d: -o[3] })).sort((a, b) => a.d - b.d);
-const hop = () => { let k = 0; return s => { while (k < stops.length - 1 && stops[k].d < -s.z + 1) k++; return stops[k].d < -s.z + 1 ? { x: 44, d: 990 } : stops[k]; }; };
+/** Up the marked trail to the ramp, as anybody would, and then from one stop to the next. */
+const hop = () => { let k = 0; return s => { const on = T.sky.path.find(p => p.d > -s.z + 7); if (on) return on; while (k < stops.length - 1 && stops[k].d < -s.z + 1) k++; return stops[k].d < -s.z + 1 ? { x: 44, d: 990 } : stops[k]; }; };
 const R = {}; const E = T.easy.path, J = T.jumps.path;
 R.easy = ride('Royal Road', { x: -32, d: 20 }, follow(E), { cruise: bendy(E), until: 975 });
 R.jumps = ride('Dragon Run', { x: 0, d: 10 }, follow(J), { cruise: () => 28 });
@@ -33,6 +34,7 @@ R.slow = ride('  slowly', { x: 0, d: 10 }, follow(J), { cruise: () => 13 });
 R.sky = ride('Cloud Line', { x: 32, d: 20 }, hop());
 R.sky2 = ride('  slow start', { x: 32, d: 48 }, hop());
 R.sky3 = ride('  flat out', { x: 32, d: 5, v: 16 }, hop());
+R.sky4 = ride('  never lifting', { x: 32, d: 12 }, hop(), { cruise: () => 28 });
 if (process.argv.includes('--coins')) {
   const coins = [], put = p => { if (!coins.some(c => Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]) < 4)) coins.push(p.slice(0, 3).map(x => +x.toFixed(2))); };
   for (const t of [R.easy.trace, R.jumps.trace, R.sky.trace]) {

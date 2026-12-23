@@ -62,7 +62,7 @@ export function layout({ T, H }) {
   // Planks: off the ledge, from each roof down to the next, and off the last one. Fast riders fly over them.
   const eave = d => at(run, d).y + 5.2, rows = village.rows, hops = [[631, H(24, 630.5) + 0.02, rows[0] - 9.6, eave(rows[0]) + 0.05]];
   rows.forEach((d, i) => { const n = rows[i + 1]; hops.push(n ? [d + 9.6, eave(d) + 0.1, n - 9.6, eave(n) + 0.05] : [d + 9.6, eave(d) + 0.1, d + 30, at(run, d + 30).y]); });
-  for (const [a, ya, b, yb] of hops) { const slope = (yb - ya) / (b - a), n = Math.max(1, Math.round((b - a) / 5.4)), size = 0.5; deck(village.x, (ya + yb) / 2, (a + b) / 2, 0, 3, (b - a) / 2 + 0.2, slope, 'plank'); for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; prop('Pier', village.x, mix(ya, yb, t) - 0.01, mix(a, b, t), 0, size, '', Math.atan(slope)); } }
+  for (const [a, ya, b, yb] of hops) { const slope = (yb - ya) / (b - a), n = Math.ceil((b - a) / 5.9), size = 0.5; deck(village.x, (ya + yb) / 2, (a + b) / 2, 0, 3, (b - a) / 2 + 0.2, slope, 'plank'); for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; prop('Pier', village.x, mix(ya, yb, t) - 0.01, mix(a, b, t), 0, size, '', Math.atan(slope)); } }
   // ---- the viaduct on the Royal Road
   const vy = x => { const p = T.easy.path.filter(q => q.d > 560 && q.d < 620).reduce((a, b) => (Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b)); return p.y; };
   const ya = vy(viaduct.x0 - 2), yb = vy(viaduct.x1 + 2), bay = (viaduct.x1 - viaduct.x0) / viaduct.bays, vs = (yb - ya) / (viaduct.x1 - viaduct.x0);
@@ -74,11 +74,11 @@ export function layout({ T, H }) {
   JSON.parse(fs.readFileSync(new URL('./skyline.json', import.meta.url), 'utf8')).forEach((o, i, all) => {
     const next = all[i + 1], to = next && [24, next.x, next.d];
     const ux = -Math.sin(o.yaw), ud = Math.cos(o.yaw);
-    if (o.kind === 'balloon') { canvas(o.x, o.y, o.d, 7.8, 0.3, to); prop('BalloonBody', o.x, o.y, o.d, i); prop('BalloonTint', o.x, o.y, o.d, i, 1, hues[i % 8]); }
-    else if (o.kind === 'perch') { canvas(o.x, o.y, o.d, 7.6, 0.3, to); prop('TrampRing', o.x, o.y, o.d); prop('TrampMat', o.x, o.y, o.d); const g = H(o.x, o.d), h = o.y - 2.2 - g; prop('CliffA', o.x, o.y - 2.4 - 22 * Math.max(0.75, (h + 3) / 22), o.d, i, Math.max(0.75, (h + 3) / 22)); keep(o.x, o.d, 11); }
+    if (o.kind === 'balloon') { const big = o.size ?? 1; canvas(o.x, o.y, o.d, 7.8 * big, 0.3, to); prop('BalloonBody', o.x, o.y, o.d, i, big); prop('BalloonTint', o.x, o.y, o.d, i, big, hues[i % 8]); }
+    else if (o.kind === 'perch') { const big = o.size ?? 1; canvas(o.x, o.y, o.d, 7.6 * big, 0.3, to); prop('TrampRing', o.x, o.y, o.d, 0, big); prop('TrampMat', o.x, o.y, o.d, 0, big); const g = H(o.x, o.d), h = o.y - 2.2 - g; prop('CliffA', o.x, o.y - 2.4 - 22 * Math.max(0.75, (h + 3) / 22), o.d, i, Math.max(0.75, (h + 3) / 22)); keep(o.x, o.d, 11 * big); }
     else {
       deck(o.x, o.y, o.d, o.yaw, 13, 16, 0, 'isle'); prop('IsletB', o.x, o.y, o.d, o.yaw + 0.4, 1.35);
-      if (o.kind === 'isle') { items.push(r2('boost', o.x - ux * 2, o.y, -(o.d - ud * 2), 3, 0)); prop('BoostPad', o.x - ux * 2, o.y + 0.02, o.d - ud * 2, o.yaw, 0.8); }
+      if (o.kind === 'isle') { items.push(r2('boost', o.x + ux * 0.8, o.y, -(o.d + ud * 0.8), 3, 0)); prop('BoostPad', o.x + ux * 0.8, o.y + 0.02, o.d + ud * 0.8, o.yaw, 0.8); }
       if (o.kind === 'isle') kicker('S', o.x + ux * 4, o.y - 0.02, o.d + ud * 4, o.yaw);
       else { // the last isle: a long rail down to the harbour
         const a = [o.x + ux * 6, o.y + 0.75, o.d + ud * 6], b = [44, plaza.y + 1, 982], n = 14, pts = [];

@@ -94,6 +94,8 @@ local rigs = {}
 local function add(player)
 	if rigs[player] then return end
 	local r = { rig = Rig.new(player), samples = {}, draw = state:emptySnapshot() }
+	-- Two channels the physics does not have. Blending only fills in what is already there.
+	r.draw.bobTarget, r.draw.bailTime = 0, 0
 	rigs[player] = r
 	local function on(c) task.spawn(function() r.rig:attach(c) end) end
 	player.CharacterAdded:Connect(on)

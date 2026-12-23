@@ -1,5 +1,5 @@
 // Builds Crown Island: ground, course and scenery, written as compact data for the game and as a
-// plain place for a quick look. node art/world/build.mjs
+// plain place for a quick look. pack.mjs and preview.mjs run it.
 import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { sculpt, facet, raster, rounded, sampler, smoothTable, NX, ND, X0, D0 } from './terrain.mjs';
 import { spine } from './plan.mjs';

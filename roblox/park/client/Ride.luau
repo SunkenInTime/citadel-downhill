@@ -6,6 +6,7 @@ local E, Units = RS.Engine, require(RS.Park.Units)
 local new = require(E.lualib_bundle).__TS__New
 local EventBus = require(E.core.events).EventBus
 local step, state, items = require(E.sim.step), require(E.sim.RiderState), require(E.sim.parkItems)
+local tricks = require(E.sim.tricks)
 local RACE = require(E.world.course.raceTrack).RACE
 local ChaseCam = require(script.Parent.ChaseCam)
 local S, DT = Units.studs, 1 / 120
@@ -77,6 +78,9 @@ function Ride:recover()
 	s.x, s.z, s.heading, s.speed = at.x, at.z, at.heading, 4
 	s.y = c:heightAt(at.x, at.z, at.y + 0.5)
 	s.vx, s.vy, s.vz = 0, 0, 0
+	-- Half a flip left over would be the next crash.
+	tricks:resetTricks(s.trick)
+	s.immune = math.max(s.immune, 1)
 	self:cut()
 end
 

@@ -66,8 +66,12 @@ local function trial()
 	till("saw it carried", function() return carried(thief) end)
 	local eggs = 0
 	till("an egg on the bike", function() eggs = 0; for _, m in workspace:GetChildren() do if m.Name == "Egg" and m:IsA("Model") and m:FindFirstChild("Warmth") then eggs += 1 end end return eggs == 1 end)
+	-- A crash has to look like one from outside: thrown well clear of the bike.
+	local bike, thrown = workspace[thief.Name .. "'s bike"].Hold, 0
 	till("saw it dropped", function() return seen.loose end)
 	loose = seen.loose.a
+	local t = os.clock()
+	while os.clock() - t < 1.5 do task.wait(); thrown = math.max(thrown, (thief.Character.HumanoidRootPart.Position - bike.Position).Magnitude) end
 	till("free", function() return seen.free end)
 	local early = carried(me)
 	till("open to me", function() return workspace:GetServerTimeNow() > seen.free.b + 0.3 end)
@@ -77,7 +81,7 @@ local function trial()
 	at(10, 14, -950, 0, 18)
 	till("hatched", function() return seen.hatched end)
 	task.wait(1)
-	return { family = family, early = early or 0, pay = seen.hatched.a.pay, key = (seen.hatched.a.family - 1) * 4 + seen.hatched.a.grade }
+	return { family = family, thrown = thrown, early = early or 0, pay = seen.hatched.a.pay, key = (seen.hatched.a.family - 1) * 4 + seen.hatched.a.grade }
 end
 local ok, data = xpcall(trial, debug.traceback)
 result:FireServer(if ok then "done" else "error", data)
@@ -92,4 +96,5 @@ assert(seen.thief.family == seen.finder.family and seen.finder.family > 1, "Not 
 assert(seen.finder.early == 0, "It was taken while it was still its owner's")
 assert(seen.finder.coins >= seen.finder.pay and seen.finder.dragons == 13, "The finder was not paid")
 assert(seen.thief.coins >= math.floor(seen.finder.pay * 0.25), "No share for the one who stole it")
+assert(seen.finder.thrown > 5, "Nobody else saw the crash: " .. seen.finder.thrown)
 print("CitadelBench PASS")

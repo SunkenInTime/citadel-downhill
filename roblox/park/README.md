@@ -34,13 +34,13 @@ A **chain** grows with every trick, bounce, grind, drift and big landing. It onl
 | `roblox/park/client/Heist.luau` | One rider's side of the egg run. `Mother` is the chase, `Creatures` puts the eggs, babies and mother together from their modelled pieces and moves them, `Joints` is where the pieces meet |
 | `roblox/park/server` | Seats riders, relays poses, keeps chains and best times. `Heist` owns the eggs, dragons, coins and purchases; `Save` keeps them |
 
-After changing a kit: `bash art/run.sh <kit>`, then `node art/world/models.mjs --save`. After moving anything on Cloud Line: `node art/world/sky.mjs`, then `node scripts/sim_island.mjs --coins`.
+After changing a kit: `bash art/run.sh <kit>`, then `node art/world/models.mjs --save`. After moving anything on Cloud Line: `node art/world/sky.mjs`, then `node scripts/sim_cloudline.mjs` and `node scripts/sim_island.mjs --coins`.
 
 `node art/world/preview.mjs` and `bash art/shot.sh <name> "x,d,y" "x,d,y"` draw the island in [Rook](https://github.com/AsyncFinn/rook), an open-source Roblox engine, in a few seconds. Rook ignores mesh vertex colours as released, so apply `art/rook-vertex-colours.patch` first. Set `ROOK` to the player.
 
 ## Checks
 
-- `node scripts/sim_island.mjs` rides every line headless, fast and slow, under the race's rules. Nothing on a line may crash a rider who keeps to it. If one does, fix the line, not the rules.
+- `node scripts/sim_island.mjs` rides every line headless, fast and slow, under the race's rules. Nothing on a line may crash a rider who keeps to it. If one does, fix the line, not the rules. `node scripts/sim_cloudline.mjs` rides Cloud Line from 72 different starts.
 - `pwsh -File roblox/tests/studio.ps1 -Test park -TimeoutSeconds 160` runs two players in Studio.
 - `-Test heist` runs two players and one egg: one steals it and crashes, the other picks it up, brings it home and gets paid.
 - In Studio, set `Goto` on your Player to `"x y z heading speed"` to start anywhere, or `Auto` to `"easy"`, `"jumps"` or `"sky"` to be ridden down a line. With `Flair` set first, that rider does the tricks the egg asks for. `Crash` crashes, and `Her` reads out what the mother is up to. From the server's side, `Rich` on the Player (`"5000 12 4"`: coins, eggs home, best grade) skips ahead, and `Turn` on the workspace (0 to 7) holds one arrangement of nests still.

@@ -10,4 +10,4 @@ for (const [a, b, e] of m.faces) { const A = m.pts[a], B = m.pts[b], C = m.pts[e
   const up = Math.abs(nz) / l, li = Math.max(0, (nx * -0.5 + nd * -0.35 + Math.abs(nz) * 0.75) / l), y = (A[2] + B[2] + C[2]) / 3, cx = (A[0] + B[0] + C[0]) / 3, cd = (A[1] + B[1] + C[1]) / 3, near = s.near[Math.round(cd - D0) * NX + Math.round(cx - X0)];
   let col = y < 0 ? [40, 120, 190] : near < 0.5 ? [214, 160, 110] : up < 0.72 ? [140, 126, 150] : y > 150 ? [240, 246, 255] : y < 5.5 ? [250, 220, 150] : [120, 195, 85]; col = col.map(q => q * (0.35 + 0.8 * li));
   g.fillStyle = g.strokeStyle = `rgb(${col.map(Math.round)})`; g.beginPath(); for (const P of [A, B, C]) g.lineTo(P[0] - X0, P[1] - D0); g.closePath(); g.fill(); g.stroke(); }
-fs.writeFileSync('artifacts/island/shots/map.png', c.toBuffer('image/png'));
+fs.mkdirSync('artifacts/island/shots', { recursive: true }); fs.writeFileSync('artifacts/island/shots/map.png', c.toBuffer('image/png'));

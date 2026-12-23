@@ -82,7 +82,7 @@ export function samplePath(pts) {
     left -= seg;
   }
   const n = out.length; out.forEach((p, i) => { const a = out[Math.max(0, i - 2)], b = out[Math.min(n - 1, i + 2)], l = Math.hypot(b.x - a.x, b.d - a.d); p.dir = [(b.x - a.x) / l, (b.d - a.d) / l]; });
-  out.forEach((p, i) => { const a = out[Math.max(0, i - 6)].dir, b = out[Math.min(n - 1, i + 6)].dir; p.bend = (Math.atan2(a[1] * b[0] - a[0] * b[1], a[0] * b[0] + a[1] * b[1])) / Math.max(1, Math.min(n - 1, i + 6) - Math.max(0, i - 6)) * -1; });
+  out.forEach((p, i) => { const a = out[Math.max(0, i - 6)].dir, b = out[Math.min(n - 1, i + 6)].dir; p.bend = (Math.atan2(a[1] * b[0] - a[0] * b[1], a[0] * b[0] + a[1] * b[1])) / Math.max(1, Math.min(n - 1, i + 6) - Math.max(0, i - 6)); });
   return out;
 }
 function grade(path, name) {
@@ -143,8 +143,8 @@ export function sculpt() {
     const n = near[i];
     if (n < 99 && !isDeck(x, d)) {
       const t = T[names[which[i] - 1]], p = t.path[at[i]], w = across[i] * -1, out = Math.max(0, n);
-      // Lean the trail into its bends and give it something to rail off on the outside.
-      const lean = clamp(p.bend * 9, -0.2, 0.2), outside = Math.sign(w) === Math.sign(p.turn) ? 1 : 0, berm = outside * 2.4 * ss(0.006, 0.017, Math.abs(p.turn));
+      // Lean the trail into its bends and give it something to rail off on the outside. Cloud Line's run-up stays level: it aims the first jump.
+      const level = names[which[i] - 1] === 'sky' ? 0 : 1, lean = level * clamp(p.bend * 9, -0.2, 0.2), outside = level && Math.sign(w) === Math.sign(p.turn) ? 1 : 0, berm = outside * 2.4 * ss(0.006, 0.017, Math.abs(p.turn));
       // The nearest path point is up to half a metre away along the road: follow the grade to where this is.
       const a = t.path[Math.max(0, at[i] - 1)], b = t.path[Math.min(t.path.length - 1, at[i] + 1)], on = clamp((x - p.x) * p.dir[0] + (d - p.d) * p.dir[1], -1, 1);
       const road = p.y + ((b.y - a.y) / Math.max(1, b.s - a.s)) * on + lean * clamp(w, -p.half - 2, p.half + 2) * 0.8 + berm * ss(-1.2, 2.2, n) * ss(7.5, 3.4, n) - 0.12 * ss(-0.4, 0.6, n) * ss(2, 0.8, n) * (1 - outside);

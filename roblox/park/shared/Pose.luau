@@ -16,6 +16,7 @@ local bounds={
 }
 for i,k in fields do limits[i]=bounds[k] or 128 end
 local size = #fields*4
+local TURNS={"heading","pedalPhase","wheelSpin"}
 local Pose={interval=1/20,range=400}
 
 function Pose.pack(s)
@@ -41,6 +42,8 @@ end
 function Pose.unpack(packet)
 	local s={}
 	for i,name in fields do s[name]=buffer.readf32(packet,(i-1)*4) end
+	-- Blending walks an angle round a turn at a time. Somebody else's machine must not be able to make that a long walk.
+	for _,name in TURNS do s[name]%=2*math.pi end
 	return s
 end
 

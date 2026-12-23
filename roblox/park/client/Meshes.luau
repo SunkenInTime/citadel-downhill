@@ -54,13 +54,18 @@ end
 --- few workers overlap them. Each keeps one editable mesh and refills it: that is all the memory it takes.
 --- Returns once the first `need` are in; the rest carry on arriving.
 function Meshes.load(bytes, list, need, progress)
-	local next, done, failed, workers = 1, 0, nil, 0
-	local function finish(m, content)
+	local next, failed, workers = 1, nil, 0
+	local ready = 0
+	local function finish(m, content, index)
 		local ok, part = pcall(shape, content, m)
-		if not ok then failed = part return end
+		if not ok then
+			-- One missing tree is a missing tree. Only what the island cannot start without stops it.
+			if index <= need then failed = part else warn(part) end
+			return
+		end
 		Meshes.parts[m[1]], Meshes.centers[m[1]] = part, Vector3.new(m[6], m[7], m[8]) * S
-		done += 1
-		progress(math.min(1, done / need))
+		if index <= need then ready += 1 end
+		progress(math.min(1, ready / need))
 	end
 	for _ = 1, 7 do
 		local mesh = assets:CreateEditableMesh()
@@ -69,16 +74,20 @@ function Meshes.load(bytes, list, need, progress)
 		task.spawn(function()
 			while next <= #list and not failed do
 				local m = list[next]
+				local index = next
 				next += 1
 				local ok, content = pcall(build, mesh, bytes, m)
-				if not ok then failed = content; warn(content) break end
-				task.spawn(finish, m, content)
+				if ok then task.spawn(finish, m, content, index)
+				else
+					warn(content)
+					if index <= need then failed = content end
+				end
 			end
 			mesh:Destroy()
 		end)
 	end
 	assert(workers > 0, "No memory to build the island")
-	while done < need or not Meshes.parts[list[need][1]] do
+	while ready < need do
 		if failed then error(failed) end
 		task.wait()
 	end

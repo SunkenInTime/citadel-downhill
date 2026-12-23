@@ -81,6 +81,8 @@ try {
     throw "$Test reported a client or mesh error"
   }
   $success = $events | Where-Object { $_ -like 'CitadelBench report {*' }
+  # These two print a report and then judge it.
+  if ($Test -in 'park','heist' -and !($events -contains 'CitadelBench PASS')) { $success = $null }
   if (!$success) {
     $reason = Select-String -LiteralPath $log.FullName -Pattern 'FLog::CreatorError\] (.*)' |
       ForEach-Object { $_.Matches[0].Groups[1].Value } |
